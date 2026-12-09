@@ -769,6 +769,41 @@ _TTS_ENGINES = {
 }
 
 
+async def _realtime_speech_payload(body: bytes) -> dict:
+    try:
+        payload = JSONCodec.loads(body)
+    except (ValueError, TypeError):
+        raise HTTPException(400, 'Invalid JSON payload') from None
+    if not isinstance(payload, dict):
+        raise HTTPException(400, 'Speech payload must be an object.')
+    text = payload.get('input')
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(400, 'Speech input must be nonempty text.')
+    model = await Config.get('audio.tts.model')
+    voice = payload.get('voice') or await Config.get('audio.tts.voice')
+    base_url = await Config.get('audio.tts.openai.api_base_url')
+    if not all(isinstance(value, str) and value.strip() for value in (model, voice, base_url)):
+        raise HTTPException(400, 'Configure the OpenAI Realtime model, voice, and API base URL.')
+    base_url = base_url.strip().rstrip('/')
+    try:
+        url = urlsplit(base_url)
+        valid = (
+            url.scheme in ('http', 'https')
+            and url.hostname
+            and not (url.username or url.password or url.query or url.fragment)
+        )
+        url.port  # Validate a configured port before connecting.
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(400, 'OpenAI Realtime requires an HTTP(S) API base URL without credentials or a query.')
+    payload = {'input': text, 'model': model.strip(), 'voice': voice.strip(), 'api_base_url': base_url}
+    payload['instructions'] = (
+        await Config.get('audio.tts.realtime.prompt_template') or DEFAULT_REALTIME_TTS_PROMPT_TEMPLATE
+    )
+    return payload
+
+
 @router.post('/speech')
 async def speech(request: Request, user=Depends(get_verified_user)):
     engine = await Config.get('audio.tts.engine')
@@ -787,39 +822,8 @@ async def speech(request: Request, user=Depends(get_verified_user)):
         )
 
     body = await request.body()
-    payload = None
     if engine == 'openai-realtime':
-        try:
-            payload = JSONCodec.loads(body)
-        except (ValueError, TypeError):
-            raise HTTPException(400, 'Invalid JSON payload') from None
-        if not isinstance(payload, dict):
-            raise HTTPException(400, 'Speech payload must be an object.')
-        text = payload.get('input')
-        if not isinstance(text, str) or not text.strip():
-            raise HTTPException(400, 'Speech input must be nonempty text.')
-        model = await Config.get('audio.tts.model')
-        voice = payload.get('voice') or await Config.get('audio.tts.voice')
-        base_url = await Config.get('audio.tts.openai.api_base_url')
-        if not all(isinstance(value, str) and value.strip() for value in (model, voice, base_url)):
-            raise HTTPException(400, 'Configure the OpenAI Realtime model, voice, and API base URL.')
-        base_url = base_url.strip().rstrip('/')
-        try:
-            url = urlsplit(base_url)
-            valid = (
-                url.scheme in ('http', 'https')
-                and url.hostname
-                and not (url.username or url.password or url.query or url.fragment)
-            )
-            url.port  # Validate a configured port before connecting.
-        except ValueError:
-            valid = False
-        if not valid:
-            raise HTTPException(400, 'OpenAI Realtime requires an HTTP(S) API base URL without credentials or a query.')
-        payload = {'input': text, 'model': model.strip(), 'voice': voice.strip(), 'api_base_url': base_url}
-        payload['instructions'] = (
-            await Config.get('audio.tts.realtime.prompt_template') or DEFAULT_REALTIME_TTS_PROMPT_TEMPLATE
-        )
+        payload = await _realtime_speech_payload(body)
         name = hashlib.sha256(JSONCodec.dumps({'engine': engine, **payload}).encode('utf-8')).hexdigest()
     else:
         name = hashlib.sha256(
@@ -833,16 +837,14 @@ async def speech(request: Request, user=Depends(get_verified_user)):
             + str(await Config.get('audio.tts.mistral.api_base_url')).encode('utf-8')
             + (b':slim' if USE_SLIM else b'')
         ).hexdigest()
-
-    extension = 'wav' if engine == 'openai-realtime' else 'mp3'
-    file_path = SPEECH_CACHE_DIR.joinpath(f'{name}.{extension}')
-    file_body_path = SPEECH_CACHE_DIR.joinpath(f'{name}.json')
-
-    if payload is None:
         try:
             payload = JSONCodec.loads(body)
         except (ValueError, TypeError):
             raise HTTPException(status_code=400, detail='Invalid JSON payload') from None
+
+    extension = 'wav' if engine == 'openai-realtime' else 'mp3'
+    file_path = SPEECH_CACHE_DIR.joinpath(f'{name}.{extension}')
+    file_body_path = SPEECH_CACHE_DIR.joinpath(f'{name}.json')
 
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail='Invalid JSON payload')
@@ -917,13 +919,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
 
     try:
         response = await handler(request, payload, file_path, file_body_path, user)
-    except asyncio.CancelledError:
-        await release_single_rate_hold(
-            billing_context,
-            reference_type=TTS_HOLD_REFERENCE,
-        )
-        raise
-    except Exception:
+    except (asyncio.CancelledError, Exception):
         await release_single_rate_hold(
             billing_context,
             reference_type=TTS_HOLD_REFERENCE,

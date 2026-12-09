@@ -363,6 +363,17 @@ async def _get_realtime_connection(config: dict) -> tuple[str, dict[str, str]]:
     return ws_url, headers
 
 
+async def _receive_call_auth(ws: WebSocket) -> dict:
+    async with asyncio.timeout(10):
+        raw = await ws.receive_text()
+    if len(raw) > 8192:
+        raise ValueError('Invalid authentication message')
+    auth = JSONCodec.loads(raw)
+    if not isinstance(auth, dict) or auth.get('type') != 'auth' or not isinstance(auth.get('token'), str):
+        raise ValueError('Authentication required')
+    return auth
+
+
 @router.websocket('/realtime')
 async def realtime_call(ws: WebSocket):
     await ws.accept()
@@ -370,13 +381,7 @@ async def realtime_call(ws: WebSocket):
     tasks = []
     user = None
     try:
-        async with asyncio.timeout(10):
-            raw = await ws.receive_text()
-        if len(raw) > 8192:
-            raise ValueError('Invalid authentication message')
-        auth = JSONCodec.loads(raw)
-        if not isinstance(auth, dict) or auth.get('type') != 'auth' or not isinstance(auth.get('token'), str):
-            raise ValueError('Authentication required')
+        auth = await _receive_call_auth(ws)
         token = auth['token']
         redis = getattr(ws.app.state, 'redis', None)
         user = await get_verified_user_by_token(token, redis)

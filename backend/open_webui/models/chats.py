@@ -947,16 +947,9 @@ class ChatTable:
                         },
                     }
                     # The caller built its history from an earlier read; merge so messages saved since then survive.
-                    updated['history'] = self.merge_history(stored.get('history'), chat['history'])
-                    for mid, message in (stored.get('history', {}).get('messages') or {}).items():
-                        if (message.get('user_id') or chat_item.user_id) != chat_item.user_id or (
-                            message.get('role') == 'assistant'
-                            and (
-                                message.get('done') is False or updated['history']['messages'][mid].get('done') is False
-                            )
-                        ):
-                            updated['history']['messages'][mid] = message
-                    updated['history'] = self.merge_history(updated['history'], {})
+                    updated['history'] = self.merge_editor_history(
+                        stored['history'], chat['history'], chat_item.user_id
+                    )
                     self._repair_chat_current_id(updated)
 
                 updated = self._clean_null_bytes(updated)
@@ -1151,6 +1144,17 @@ class ChatTable:
                 current_id = None
 
         return {**(existing_history or {}), **(incoming_history or {}), 'messages': merged, 'currentId': current_id}
+
+    def merge_editor_history(self, stored: dict | None, incoming: dict | None, owner_id: str) -> dict:
+        """Keep other users' messages and in-flight assistant turns when applying an editor patch."""
+        merged = self.merge_history(stored, incoming)
+        for mid, message in ((stored or {}).get('messages') or {}).items():
+            if (message.get('user_id') or owner_id) != owner_id or (
+                message.get('role') == 'assistant'
+                and (message.get('done') is False or merged['messages'][mid].get('done') is False)
+            ):
+                merged['messages'][mid] = message
+        return self.merge_history(merged, {})
 
     @staticmethod
     def delete_message_from_history(history: dict, message_id: str) -> set[str]:

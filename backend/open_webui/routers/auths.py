@@ -685,6 +685,26 @@ async def ldap_auth(
 # Sign In
 
 
+async def _sync_trusted_role(request: Request, user: UserModel, db: AsyncSession) -> UserModel:
+    trusted_role = request.headers.get(WEBUI_AUTH_TRUSTED_ROLE_HEADER, '').lower().strip()
+    if trusted_role in {'admin', 'user', 'pending'}:
+        if user.role != trusted_role:
+            updated_user = await Users.update_user_role_by_id(user.id, trusted_role, db=db)
+            if updated_user:
+                await publish_event(
+                    request,
+                    EVENTS.USER_ROLE_UPDATED,
+                    actor=updated_user,
+                    subject_id=updated_user.id,
+                    source='trusted_header',
+                    data={'role': updated_user.role},
+                )
+                return updated_user
+    elif trusted_role:
+        log.warning(f'Ignoring invalid trusted role header value: {trusted_role}')
+    return user
+
+
 @router.post('/signin', response_model=SigninResult)
 async def signin(
     request: Request,
@@ -740,22 +760,7 @@ async def signin(
                     await Groups.sync_groups_by_group_names(user.id, group_names, db=db)
 
             if WEBUI_AUTH_TRUSTED_ROLE_HEADER:
-                trusted_role = request.headers.get(WEBUI_AUTH_TRUSTED_ROLE_HEADER, '').lower().strip()
-                if trusted_role in {'admin', 'user', 'pending'}:
-                    if user.role != trusted_role:
-                        updated_user = await Users.update_user_role_by_id(user.id, trusted_role, db=db)
-                        if updated_user:
-                            user = updated_user
-                            await publish_event(
-                                request,
-                                EVENTS.USER_ROLE_UPDATED,
-                                actor=updated_user,
-                                subject_id=updated_user.id,
-                                source='trusted_header',
-                                data={'role': updated_user.role},
-                            )
-                elif trusted_role:
-                    log.warning(f'Ignoring invalid trusted role header value: {trusted_role}')
+                user = await _sync_trusted_role(request, user, db)
 
     elif WEBUI_AUTH == False:
         auth_source = 'system'

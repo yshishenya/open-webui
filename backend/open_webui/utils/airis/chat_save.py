@@ -15,16 +15,7 @@ async def save_chat_patch(chat_id: str, user_id: str, form: ChatForm) -> ChatMod
         current = row.chat or {}
         updated = {**current, **form.chat}
         if 'history' in form.chat:
-            updated['history'] = Chats.merge_history(current.get('history'), form.chat.get('history'))
-            for message_id, message in (current.get('history', {}).get('messages') or {}).items():
-                if (message.get('user_id') or row.user_id) != row.user_id or (
-                    message.get('role') == 'assistant'
-                    and (
-                        message.get('done') is False or updated['history']['messages'][message_id].get('done') is False
-                    )
-                ):
-                    updated['history']['messages'][message_id] = message
-            updated['history'] = Chats.merge_history(updated['history'], {})
+            updated['history'] = Chats.merge_editor_history(current.get('history'), form.chat['history'], row.user_id)
             Chats._repair_chat_current_id(updated)
         row.chat = Chats._clean_null_bytes(updated)
         row.title = row.chat.get('title', 'New Chat')

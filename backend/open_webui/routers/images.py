@@ -588,6 +588,23 @@ async def generate_images(request: Request, form_data: CreateImageForm, user=Dep
     return result
 
 
+async def _generation_models(connection: dict, model: str, params: dict, user: UserModel) -> tuple[str, str]:
+    """Resolve provider defaults and check access to the model used for billing."""
+    provider = connection['type']
+    if provider == 'openai':
+        model = params.get('model', model) or DEFAULT_OPENAI_IMAGE_MODEL
+    elif provider == 'gemini':
+        model = model or DEFAULT_GEMINI_IMAGE_MODEL
+    billing_model = model
+    if provider == 'automatic1111' and not model:
+        options = await get_automatic1111_options(connection)
+        billing_model = options.get('sd_model_checkpoint')
+    if not isinstance(billing_model, str) or not billing_model.strip():
+        raise HTTPException(status_code=400, detail='Invalid image model')
+    await check_image_model_access(user, billing_model)
+    return model, billing_model
+
+
 async def image_generations(
     request: Request,
     form_data: CreateImageForm,
@@ -604,17 +621,7 @@ async def image_generations(
     connection_steps = connection_config.get('steps')
     provider = connection['type']
     params = connection_config.get('params') or {}
-    if provider == 'openai':
-        model = params.get('model', model) or DEFAULT_OPENAI_IMAGE_MODEL
-    elif provider == 'gemini':
-        model = model or DEFAULT_GEMINI_IMAGE_MODEL
-    billing_model = model
-    if provider == 'automatic1111' and not model:
-        options = await get_automatic1111_options(connection)
-        billing_model = options.get('sd_model_checkpoint')
-    if not isinstance(billing_model, str) or not billing_model.strip():
-        raise HTTPException(status_code=400, detail='Invalid image model')
-    await check_image_model_access(user, billing_model)
+    model, billing_model = await _generation_models(connection, model, params, user)
 
     size = form_data.size or connection_size
     openai_size = params.get('size', size) if provider == 'openai' else None

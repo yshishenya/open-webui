@@ -153,10 +153,7 @@ async def dispatch_chat_completion(
 
     # Check if user has access to the model
     if not bypass_filter and user.role == 'user':
-        try:
-            await check_model_access(user, model)
-        except Exception as e:
-            raise e
+        await check_model_access(user, model)
 
     # Router model: target already resolved by process_chat_payload.
     # Inject selected_model_id and strategy into the response for the frontend.
@@ -310,10 +307,7 @@ async def dispatch_chat_completion(
                 message_id=metadata.get('message_id'),
                 billing_context=billing_context,
             )
-        except asyncio.CancelledError:
-            await release_billing_hold(billing_context)
-            raise
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             await release_billing_hold(billing_context)
             raise
     else:

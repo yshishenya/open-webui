@@ -84,7 +84,7 @@ from open_webui.utils.access_control.folders import has_folder_access
 from open_webui.utils.ask_user import stage_ask_user_tool_calls
 from open_webui.utils.audit import log_model_usage
 from open_webui.utils.airis.safe_get import deep_get_mapping
-from open_webui.utils.airis.task_error_payload import is_billing_block_http_exception
+from open_webui.utils.airis.task_error_payload import raise_if_billing_blocked
 from open_webui.utils.auth import get_verified_user_by_id
 from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
@@ -905,8 +905,7 @@ async def tool_result_with_citations(name, params, result, tool, model, source_i
     try:
         sources = get_citation_source_from_tool_result(name, params, result, (tool or {}).get('tool_id', ''))
     except Exception as e:
-        if is_billing_block_http_exception(e):
-            raise
+        raise_if_billing_blocked(e)
         log.exception(f'Error extracting citation source: {e}')
         return content
     if sources:
@@ -1378,8 +1377,7 @@ async def chat_completion_tools_handler(
                     )
 
                 except Exception as e:
-                    if is_billing_block_http_exception(e):
-                        raise
+                    raise_if_billing_blocked(e)
                     tool_result = str(e)
 
                 tool_result, tool_result_files, tool_result_embeds = await process_tool_result(
@@ -1459,13 +1457,11 @@ async def chat_completion_tools_handler(
                 await tool_call_handler(result)
 
         except Exception as e:
-            if is_billing_block_http_exception(e):
-                raise
+            raise_if_billing_blocked(e)
             log.debug('Error: %s', e)
             content = None
     except Exception as e:
-        if is_billing_block_http_exception(e):
-            raise
+        raise_if_billing_blocked(e)
         log.debug('Error: %s', e)
         content = None
 
@@ -1894,8 +1890,7 @@ async def chat_image_generation_handler(
                 f'display_file when available. Images: {JSONCodec.dumps(images)}</context>'
             )
         except Exception as e:
-            if is_billing_block_http_exception(e):
-                raise
+            raise_if_billing_blocked(e)
             log.debug(e)
 
             error_message = _get_chat_image_error_message(e)
@@ -1965,8 +1960,7 @@ async def chat_image_generation_handler(
                 f'display_file when available. Images: {JSONCodec.dumps(images)}</context>'
             )
         except Exception as e:
-            if is_billing_block_http_exception(e):
-                raise
+            raise_if_billing_blocked(e)
             log.debug(e)
 
             error_message = _get_chat_image_error_message(e)
@@ -2743,16 +2737,9 @@ async def process_chat_payload(
     features = form_data.pop('features', None) or {}
     extra_params['__features__'] = features
     if features:
-        if 'voice' in features and features['voice']:
-            if await Config.get('system_model.voice.prompt.enable'):
-                template = await Config.get('system_model.voice.prompt_template')
-                if not template:
-                    template = DEFAULT_VOICE_MODE_PROMPT_TEMPLATE
-
-                form_data['messages'] = add_or_update_system_message(
-                    template,
-                    form_data['messages'],
-                )
+        if 'voice' in features and features['voice'] and await Config.get('system_model.voice.prompt.enable'):
+            template = await Config.get('system_model.voice.prompt_template') or DEFAULT_VOICE_MODE_PROMPT_TEMPLATE
+            form_data['messages'] = add_or_update_system_message(template, form_data['messages'])
 
         if not use_builtin_tools and await memory_context_enabled(user, features):
             form_data = await add_memory_context(
@@ -3307,8 +3294,7 @@ async def process_chat_payload(
                     )
                     sources.extend(flags.get('sources', []))
                 except Exception as e:
-                    if is_billing_block_http_exception(e):
-                        raise
+                    raise_if_billing_blocked(e)
                     log.exception(e)
 
     file_context_enabled = is_file_context_enabled(model, metadata)
@@ -3651,8 +3637,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
             tool_call['ended_at'] = time.time()
             tool_call['duration'] = time.perf_counter() - started
     except Exception as e:
-        if is_billing_block_http_exception(e):
-            raise
+        raise_if_billing_blocked(e)
         result = {'error': str(e)}
     tool_call['status'] = 'failed' if _is_tool_result_error(result) else 'completed'
     return params, result, tool, tool_type
@@ -5058,9 +5043,7 @@ async def streaming_chat_response_handler(
                 if form_data['messages'][-1]['role'] == 'assistant':
                     last_assistant_message = get_last_assistant_message(form_data['messages'])
             except Exception as e:
-                if is_billing_block_http_exception(e):
-                    raise
-                pass
+                raise_if_billing_blocked(e)
 
             initial_content = (
                 message.get('content', '') if message else last_assistant_message if last_assistant_message else ''
@@ -6192,8 +6175,7 @@ async def streaming_chat_response_handler(
                         except (asyncio.CancelledError, KeyboardInterrupt):
                             raise
                         except Exception as e:
-                            if is_billing_block_http_exception(e):
-                                raise
+                            raise_if_billing_blocked(e)
                             done = 'data: [DONE]' in line
                             if done:
                                 pass
@@ -6852,8 +6834,7 @@ async def streaming_chat_response_handler(
                         else:
                             break
                     except Exception as e:
-                        if is_billing_block_http_exception(e):
-                            raise
+                        raise_if_billing_blocked(e)
                         error_content = get_message_error_content(e)
                         log.exception('Tool-call continuation failed: %s', error_content)
                         await emit_message_error(error_content)
@@ -6969,8 +6950,7 @@ async def streaming_chat_response_handler(
                                                 resultLines[idx] = f'![Output Image]({image_url})'
                                         ci_output['result'] = '\n'.join(resultLines)
                         except Exception as e:
-                            if is_billing_block_http_exception(e):
-                                raise
+                            raise_if_billing_blocked(e)
                             ci_output = str(e)
 
                         ci_item['output'] = ci_output
@@ -7034,8 +7014,7 @@ async def streaming_chat_response_handler(
                             else:
                                 break
                         except Exception as e:
-                            if is_billing_block_http_exception(e):
-                                raise
+                            raise_if_billing_blocked(e)
                             error_content = get_message_error_content(e)
                             log.exception('Code interpreter continuation failed: %s', error_content)
                             await emit_message_error(error_content)
@@ -7283,8 +7262,7 @@ async def streaming_chat_response_handler(
                     ctx['assistant_message'] = message
                     await outlet_filter_handler(ctx)
             except Exception as e:
-                if is_billing_block_http_exception(e):
-                    raise
+                raise_if_billing_blocked(e)
                 log.exception('Chat completion stream failed mid-response: %s', e)
                 # Separate the error frame from any unfinished upstream event.
                 yield f'\n\ndata: {JSONCodec.dumps({"error": {"message": "Chat completion stream failed"}})}\n\n'
