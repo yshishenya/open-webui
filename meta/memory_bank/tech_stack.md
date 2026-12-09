@@ -37,6 +37,8 @@
 
 The Open WebUI v0.14.0 integration follows upstream pins for pydantic-monty 1.6.0, asyncssh 2.24.1, icalendar 7.3.0, olefile 0.47 and redis-py 8.2.0. The Airis production CPU lock retains the native Torch trio listed above.
 
+The browser app bridge in @modelcontextprotocol/ext-apps 2.0.4 requires @modelcontextprotocol/client 2.5.0 and Zod 4.6.7 at runtime. These peers are declared explicitly because the production build uses npm ci --legacy-peer-deps.
+
 ## Core Stack
 
 ### Backend

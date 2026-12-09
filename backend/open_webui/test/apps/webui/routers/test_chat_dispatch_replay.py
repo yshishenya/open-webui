@@ -109,12 +109,22 @@ def test_note_chat_replay_preserves_edits_and_distinct_intents(dispatch_api: Dis
     first = client.post(url, headers=headers)
     assert first.status_code == 200
     chat_id = first.json()['id']
-    updated = asyncio.run(
-        Chats.update_chat_by_id(chat_id, {'title': 'User title', 'history': {'messages': {}, 'currentId': None}})
-    )
-    assert updated is not None
+    chat_url = f'/api/v1/chats/{chat_id}'
+    updated = client.post(chat_url, headers=headers, json={'chat': {'title': 'User title'}})
+    assert updated.status_code == 200, updated.text
+    message_id = str(uuid4())
+    message = {'id': message_id, 'role': 'user', 'content': 'Saved note question'}
+    appended = client.post(f'{chat_url}/messages', headers=headers, json={'messages': {message_id: message}})
+    assert appended.status_code == 200 and appended.json() is True
+    readback = client.get(chat_url, headers=headers)
+    assert readback.status_code == 200, readback.text
+    history = readback.json()['chat']['history']
+    assert history['currentId'] == message_id
+    assert history['messages'][message_id]['content'] == message['content']
+
     replay = client.post(url, headers=headers)
     assert replay.status_code == 200 and replay.json()['chat']['title'] == 'User title'
+    assert replay.json()['chat']['history'] == history
     new_intent = client.post(f'/api/v1/notes/{note.id}/chat?operation_id={uuid4()}', headers=headers)
     legacy = client.post(f'/api/v1/notes/{note.id}/chat', headers=headers)
     assert new_intent.status_code == legacy.status_code == 200

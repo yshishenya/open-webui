@@ -167,7 +167,7 @@
 		}
 	};
 
-	const moveNoteHandler = async (note, folderId: string | null) => {
+	const moveNoteHandler = async (note: NoteSearchItem, folderId: string | null) => {
 		const res = await updateNoteFolderIdById(localStorage.token, note.id, folderId).catch(
 			(error) => {
 				toast.error(`${error}`);
@@ -357,7 +357,7 @@
 	};
 
 	// The text around the first search hit, shown beside the title like a chat's search snippet.
-	const searchSnippet = (note, search: string) => {
+	const searchSnippet = (note: NoteSearchItem, search: string) => {
 		const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
 		const md: string = note.data?.content?.md ?? '';
 		if (!words.length || !md) return '';
@@ -428,7 +428,7 @@
 
 	let dragged = false;
 
-	const onDragOver = (e) => {
+	const onDragOver = (e: DragEvent) => {
 		e.preventDefault();
 
 		// Check if a file is being dragged.

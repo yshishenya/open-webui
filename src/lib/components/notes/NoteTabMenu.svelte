@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { NoteDownloadType } from '$lib/utils/airis/notes';
 	import { getContext } from 'svelte';
 	import type { NotePage } from '$lib/apis/notes';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -16,7 +17,8 @@
 	export let onMoveTo: (page: NotePage) => void;
 	export let onMove: (id: string, direction: number) => void;
 	export let onCopyLink: (id: string) => void;
-	export let onDownload: (id: string, type: string) => void;
+	const formats: NoteDownloadType[] = ['md', 'txt', 'pdf'];
+	export let onDownload: (id: string, type: NoteDownloadType) => void;
 	$: siblings = pages.filter((p) => (p.parent_id ?? null) === (page.parent_id ?? null));
 	$: index = siblings.findIndex((p) => p.id === page.id);
 </script>
@@ -56,7 +58,7 @@
 			<button class="w-full text-start px-3 py-1.5" on:click={() => onCopyLink(page.id)}
 				>{$i18n.t('Copy page link')}</button
 			>
-			{#each ['md', 'txt', 'pdf'] as format}
+			{#each formats as format}
 				<button class="w-full text-start px-3 py-1.5" on:click={() => onDownload(page.id, format)}
 					>{$i18n.t('Download page')} (.{format})</button
 				>

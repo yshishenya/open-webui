@@ -8,6 +8,7 @@ import {
 	prepareNoteChatOperation,
 	completeNoteChatOperation
 } from '../src/lib/utils/airis/notes';
+import { contentHash, noteCommentText } from '$lib/components/comments/anchors';
 import { webcrypto } from 'node:crypto';
 
 const editorPath = 'src/lib/components/notes/NoteEditor.svelte';
@@ -77,7 +78,9 @@ it('note backing creation retries the original operation after a lost response',
 		noteChatCreating: false,
 		noteChatId: null,
 		noteChats: [],
-		showNoteChat: false,
+		destroyed: false,
+		getNoteChatsById: vi.fn().mockResolvedValue([]),
+		prepareNoteChatOperation: vi.fn(),
 		createNoteChatById: vi
 			.fn()
 			.mockRejectedValueOnce(new Error('lost response'))
@@ -116,7 +119,9 @@ it.each(['account', 'note', 'draft'])(
 			noteChatDraftKey: '00000000-0000-4000-8000-000000000001',
 			noteChatCreating: false,
 			noteChats: [] as object[],
-			showNoteChat: false,
+			destroyed: false,
+		getNoteChatsById: vi.fn().mockResolvedValue([]),
+		prepareNoteChatOperation: vi.fn(),
 			createNoteChatById: vi.fn().mockReturnValue(response.promise),
 			getNoteChatsById: vi.fn().mockResolvedValue([]),
 			completeNoteChatOperation: vi.fn(),
@@ -213,7 +218,10 @@ const setup = () => {
 		saveTimers: new Map<string, number>(),
 		saveQueues: new Map<string, Promise<void>>(),
 		localStorage: { token: 'test-token', getItem: () => null },
-		$page: { url: new URL('https://fixture.test/notes/A') },
+		$pageUrl: new URL('https://fixture.test/notes/A'),
+		savedCommentHashes: {},
+		contentHash,
+		noteCommentText,
 		$user: { id: 'user' },
 		previousPage: null,
 		activePageId: '',
@@ -600,9 +608,10 @@ it('preserves active collaborator content, accepts newer generations and rejects
 		`(${initializer(editorPath, 'noteEventHandler')})`,
 		eventContext
 	);
-	await update({ id: 'A', title: 'Remote', data: { files: [] }, updated_at: 2 });
+	const publish = (data: object) => update({ data: { type: 'note:updated', data } });
+	await publish({ id: 'A', title: 'Remote', data: { files: [] }, updated_at: 2 });
 	expect(eventContext.note.data.pages[0].content.md).toBe('Local draft');
-	await update({
+	await publish({
 		id: 'A',
 		page: { ...initial, content: { ...initial.content, md: 'Remote same generation' }, revision: 3 }
 	});
@@ -616,9 +625,9 @@ it('preserves active collaborator content, accepts newer generations and rejects
 		revision: 4,
 		content: { ...initial.content, md: 'New generation' }
 	};
-	await update({ id: 'A', page: replacement });
+	await publish({ id: 'A', page: replacement });
 	expect(eventContext.note.data.pages[0]).toEqual(replacement);
-	await update({ id: 'A', page: { ...initial, revision: 1 } });
+	await publish({ id: 'A', page: { ...initial, revision: 1 } });
 	expect(eventContext.note.data.pages[0]).toEqual(replacement);
 });
 it('keeps image compression optional and applies numeric upper bounds with empty settings', async () => {
@@ -641,7 +650,7 @@ it('keeps image compression optional and applies numeric upper bounds with empty
 		{ imageCompression: true, imageCompressionSize: { width: 1200, height: 0 } },
 		{ file: { image_compression: { width: 800, height: 600 } } }
 	);
-	expect(compressImage).toHaveBeenLastCalledWith('image', 800, null);
+	expect(compressImage).toHaveBeenLastCalledWith('image', 800, 600);
 });
 it('lets another note save while A is slow, then recovers the queued A after failure', async () => {
 	const first = deferred<Response>();
@@ -820,16 +829,19 @@ it('opening a pending note restores its operation without a new backing creation
 		noteChatLoading: false,
 		noteChatId: null,
 		noteChatDraftKey: '',
-		showNoteChat: false,
+		destroyed: false,
+		getNoteChatsById: vi.fn().mockResolvedValue([]),
+		prepareNoteChatOperation: vi.fn(),
 		readNoteChatOperation: vi.fn().mockReturnValue('saved-operation'),
 		getNoteChatById: vi.fn(),
 		console: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 		toast: { error: vi.fn() },
 		$i18n: { t: (s: string) => s }
 	};
-	await evaluate<() => Promise<void>>(`(${initializer(editorPath, 'openNoteChat')})`, c)();
+	await evaluate<(id: string) => Promise<void>>(`(${initializer(editorPath, 'loadNoteChat')})`, c)('A');
 	expect(c.noteChatDraftKey).toBe('saved-operation');
-	expect(c.showNoteChat).toBe(true);
+	expect(c.noteChatLoading).toBe(false);
+	expect(c.prepareNoteChatOperation).not.toHaveBeenCalled();
 	expect(c.getNoteChatById).not.toHaveBeenCalled();
 });
 
@@ -842,7 +854,9 @@ it('failed draft transfer keeps the note operation and does not accept its backi
 		noteChatDraftKey: 'operation',
 		noteChatCreating: false,
 		noteChats: [],
-		showNoteChat: false,
+		destroyed: false,
+		getNoteChatsById: vi.fn().mockResolvedValue([]),
+		prepareNoteChatOperation: vi.fn(),
 		createNoteChatById: vi
 			.fn()
 			.mockResolvedValue({ id: 'backing', user_id: 'user', meta: { note_id: 'A' } }),

@@ -79,6 +79,7 @@ type NoteAccessGrant = Record<string, unknown> & {
 };
 export type NoteRecord = Record<string, unknown> & {
 	id: string;
+	folder_id?: string | null;
 	user_id: string;
 	title: string;
 	created_at: number;
@@ -105,6 +106,7 @@ export type NoteData = Record<string, unknown> & {
 };
 export type NoteModelResponse = {
 	id: string;
+	folder_id?: string | null;
 	user_id: string;
 	title: string;
 	data: NoteData | null;
@@ -198,7 +200,8 @@ const normalizePage = (value: unknown): NotePage => {
 	if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string' ||
 		(value.parent_id !== undefined && value.parent_id !== null && typeof value.parent_id !== 'string') ||
 		(value.inherit_note_title !== undefined && typeof value.inherit_note_title !== 'boolean') ||
-		!isContent(value.content) || !Array.isArray(value.versions) || !value.versions.every(isContent) ||
+		!isContent(value.content) ||
+		(value.versions !== undefined && (!Array.isArray(value.versions) || !value.versions.every(isContent))) ||
 		typeof value.revision !== 'number' || !Number.isInteger(value.revision) || value.revision < 0 ||
 		typeof value.generation !== 'number' || !Number.isInteger(value.generation) || value.generation < 0)
 		throw new Error('Invalid note pages');
@@ -209,7 +212,7 @@ const normalizePage = (value: unknown): NotePage => {
 		...(value.parent_id === undefined ? {} : {parent_id: value.parent_id}),
 		...(value.inherit_note_title === undefined ? {} : {inherit_note_title: value.inherit_note_title}),
 		content: normalizePageContent(value.content),
-		versions: value.versions.map(normalizePageContent),
+		...(value.versions === undefined ? {} : { versions: value.versions.map(normalizePageContent) }),
 		revision: value.revision,
 		generation: value.generation
 	};
@@ -255,6 +258,7 @@ export const normalizeNote = (value: unknown): NoteRecord => {
 		...value,
 		id: value.id,
 		user_id: value.user_id,
+		folder_id: typeof value.folder_id === 'string' ? value.folder_id : null,
 		title: value.title,
 		created_at: value.created_at,
 		updated_at: value.updated_at,

@@ -115,6 +115,7 @@ from open_webui.utils.plugin import (
     set_tool_module_in_cache,
     sync_tool_sandbox_engine,
 )
+from open_webui.utils.airis.safe_get import deep_get_mapping
 from open_webui.utils.tether import RelayInterrupted, get_tether_connections
 from open_webui.utils.machines import (
     get_machine_client,
@@ -642,14 +643,14 @@ async def get_tools(request: Request, tool_ids: list[str], user: UserModel, extr
 
 def is_file_context_enabled(model: dict, metadata: dict) -> bool:
     # Calls without a session get no file tools, so they need the file text.
-    return (model.get('info', {}).get('meta', {}).get('capabilities') or {}).get(
+    return deep_get_mapping(model, ('info', 'meta', 'capabilities')).get(
         'file_context',
         metadata.get('params', {}).get('function_calling') == 'legacy' or not metadata.get('session_id'),
     )
 
 
 async def get_attached_knowledge(model: dict, metadata: dict, user: UserModel) -> list[dict]:
-    model_meta = model.get('info', {}).get('meta', {})
+    model_meta = deep_get_mapping(model, ('info', 'meta'))
     knowledge = []
     seen = set()
 
@@ -713,12 +714,12 @@ async def get_builtin_tools(
 
     # Helper to get model capabilities (defaults to True if not specified)
     def get_model_capability(name: str, default: bool = True) -> bool:
-        return (model.get('info', {}).get('meta', {}).get('capabilities') or {}).get(name, default)
+        return deep_get_mapping(model, ('info', 'meta', 'capabilities')).get(name, default)
 
     # Helper to check if a builtin tool category is enabled via meta.builtinTools
     # Defaults to True if not specified (backward compatible)
     def is_builtin_tool_enabled(category: str, default: bool = True) -> bool:
-        builtin_tools = model.get('info', {}).get('meta', {}).get('builtinTools', {})
+        builtin_tools = deep_get_mapping(model, ('info', 'meta', 'builtinTools'))
         return builtin_tools.get(category, default)
 
     # Helper to check user-level feature permission (admins always pass)
@@ -757,7 +758,7 @@ async def get_builtin_tools(
     async def has_user_chat_permission(permission_key: str) -> bool:
         return await has_user_permission(f'chat.{permission_key}')
 
-    gestures = (model.get('info', {}).get('meta', {}).get('voice_avatar') or {}).get('gestures', [])
+    gestures = deep_get_mapping(model, ('info', 'meta', 'voice_avatar')).get('gestures', [])
     event_call = extra_params.get('__event_call__')
     if (
         features.get('voice')

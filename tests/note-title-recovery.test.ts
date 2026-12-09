@@ -45,6 +45,7 @@ const setup = (fetch: typeof globalThis.fetch, title: string = 'Исходный
 		$i18n: { t: (text: string): string => text },
 		console: { error: vi.fn() },
 		tick: vi.fn().mockResolvedValue(undefined),
+		document: { body: {}, activeElement: null },
 		changeDebounceHandler: vi.fn()
 	};
 	const code = `const generateOpenAIChatCompletion = ${initializer('src/lib/apis/openai/index.ts', 'generateOpenAIChatCompletion')}; (${initializer('src/lib/components/notes/NoteEditor.svelte', 'generateTitleHandler')})`;

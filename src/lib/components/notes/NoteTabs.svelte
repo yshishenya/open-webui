@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { NoteDownloadType } from '$lib/utils/airis/notes';
 	import { getContext, tick } from 'svelte';
 	import Sortable from 'sortablejs';
 	import type { NotePage, NotePageOperation } from '$lib/apis/notes';
@@ -26,7 +27,7 @@
 	export let onSelect: (id: string) => Promise<void>;
 	export let onAction: (operation: Omit<NotePageOperation, 'revision'>) => Promise<string | null>;
 	export let onCopyLink: (id: string) => void;
-	export let onDownload: (id: string, type: string) => void;
+	export let onDownload: (id: string, type: NoteDownloadType) => void;
 	export let onClose: () => void;
 	let collapsed = new Set<string>();
 	$: rows = tabRows(pages, collapsed);

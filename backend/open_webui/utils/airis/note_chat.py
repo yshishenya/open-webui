@@ -45,7 +45,11 @@ async def create_or_replay_note_chat(
             or meta.get('note_id') != note_id
         ):
             raise HTTPException(409, detail={'error': 'note_chat_operation_conflict'})
-        return ChatModel.model_validate(row)
+        # The chat row only contains metadata. Rebuild history from its message rows.
+        chat = await Chats.get_chat_by_id(chat_id, db=db)
+        if chat is None:
+            raise HTTPException(503, detail={'error': 'note_chat_creation_unavailable'})
+        return chat
     except SQLAlchemyError as error:
         log.error(
             'Note chat creation unavailable user_id=%s note_id=%s error_type=%s', user_id, note_id, type(error).__name__

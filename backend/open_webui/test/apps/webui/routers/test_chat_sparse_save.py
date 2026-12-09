@@ -112,8 +112,16 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     assert 'messages' not in committed
 
     # Neighbour changes between edits must survive a later sparse save.
-    edited_sibling = {**sibling, 'content': 'Neighbour updated', 'favorite': True}
-    save(edited_sibling, [edited_user, edited_sibling])
+    favorite = {**sibling, 'favorite': True}
+    save(favorite, [edited_user, favorite])
+    edited_sibling = {**favorite, 'content': 'Neighbour updated'}
+    result = client.post(
+        f'/api/v1/chats/{chat_id}/messages/{sibling["id"]}',
+        headers=headers,
+        json={'content': edited_sibling['content']},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()['chat']['history']['messages'][sibling['id']] == edited_sibling
     output = [
         {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Structured answer'}]}
     ]

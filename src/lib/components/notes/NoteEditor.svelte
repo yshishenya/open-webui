@@ -95,6 +95,7 @@
 	import { refreshFolderChatLists } from '$lib/stores/chatList';
 
 	import { prepareNoteChatOperation, readNoteChatOperation, completeNoteChatOperation, type NoteRecord, type NoteFile, type NoteEvent, type NoteDownloadType } from '$lib/utils/airis/notes';
+	import type MessageInput from '$lib/components/chat/MessageInput.svelte';
 	import type { Editor } from '@tiptap/core';
 	import type { SavedChat, FrontendConfig } from '$lib/utils/airis/frontend-contracts';
 	import type { Settings } from '$lib/stores';
@@ -381,6 +382,7 @@
 	// Editable notes comment from the formatting toolbar instead of the floating selection button.
 	$: selectionCommentsEnabled = commentsEnabled && !!note?.write_access;
 	const commentOnSelection = async () => {
+		if (!note) return;
 		const selected = selectedComment();
 		if (!selected) {
 			currentNoteComments = { resource_type: 'note', resource_id: note.id };
@@ -398,12 +400,12 @@
 	let noteChatId: string | null = null;
 	let noteChatExpanded = false;
 	let noteChatExpandButtonElement: HTMLButtonElement;
-	let noteChatMessageInput = null;
+	let noteChatMessageInput: MessageInput | undefined;
 	// The chat composer records audio; in a note chat it lands in the note instead of the message.
 	$: noteAudioHandler = note?.write_access ? (file: File) => inputFileHandler(file) : null;
 	// Opening a note lands in its body; the docked chat composer no longer takes focus.
 	let focusedNoteId = '';
-	const focusOpenedNote = (instance) => {
+	const focusOpenedNote = (instance: Editor | null) => {
 		if (!instance || instance.isDestroyed || !note?.id || note.id === focusedNoteId) return;
 		focusedNoteId = note.id;
 		if (note.write_access && !$mobile && document.activeElement === document.body)
@@ -510,14 +512,16 @@
 	};
 
 	const moveHandler = async (folderId: string | null) => {
-		const previous = note.folder_id;
-		const res = await updateNoteFolderIdById(localStorage.token, id, folderId).catch((e) => {
+		if (!note || note.id !== id) return;
+		const movingNote = note;
+		const previous = movingNote.folder_id;
+		const res = await updateNoteFolderIdById(localStorage.token, movingNote.id, folderId).catch((e) => {
 			toast.error(`${e}`);
 			return null;
 		});
 		if (!res) return;
 
-		note.folder_id = folderId;
+		if (note === movingNote) note.folder_id = folderId;
 		toast.success($i18n.t('Note moved successfully'));
 		for (const moved of [previous, folderId]) if (moved) void refreshFolderChatLists(moved);
 	};
@@ -1041,8 +1045,12 @@ ${content}
 		}
 	};
 
-	const noteEventHandler = async (event) => {
-		const { type, data } = event?.data ?? {};
+	const noteEventHandler = async (event: { data?:
+		| { type: 'note:updated'; data: NoteEvent }
+		| { type: 'note:presence'; data: Parameters<typeof presenceEventHandler>[0] }
+	}) => {
+		if (!event?.data) return;
+		const { type, data } = event.data;
 		if (!data) return;
 		if (type === 'note:presence') {
 			presenceEventHandler(data);
@@ -1067,7 +1075,7 @@ ${content}
 				note.data.pages = note.data.pages.map((p) => (p.id === remote.id ? remote : p));
 				if (remote.id === activePageId && !note.write_access)
 					editor?.commands.setContent(
-						remote.content.json || remote.content.html || marked.parse(remote.content.md)
+						remote.content.json || remote.content.html || marked.parse(remote.content.md, { async: false })
 					);
 			}
 			return;
@@ -1176,6 +1184,7 @@ ${content}
 					</div>
 				</div>
 			{:else if note && note.id === id && activePage}
+				{@const shownNote = note}
 				<div class=" w-full flex flex-col {loading ? 'opacity-20' : ''}">
 					<div class="shrink-0 w-full flex justify-between items-center px-1.5 md:px-3">
 						<div class="w-full min-w-0 flex items-center">
@@ -1318,18 +1327,18 @@ ${content}
 										contentClass="w-[min(24rem,calc(100vw-2rem))] h-[min(36rem,calc(100dvh-6rem))] rounded-3xl border border-base-100/50 dark:border-base-800/50 bg-base-0 dark:bg-base-900 shadow-lg overflow-hidden! z-50"
 										onOpenChange={(open) => {
 											if (!open) currentNoteComments = null;
-											else currentNoteComments ??= { resource_type: 'note', resource_id: note.id };
+											else currentNoteComments ??= { resource_type: 'note', resource_id: shownNote.id };
 										}}
 									>
 										<CommentButton
 											className="flex items-center justify-center p-1 bg-transparent hover:bg-base-0/5 transition rounded-lg"
 											onComment={(request) =>
 												(currentNoteComments = currentNoteComments ? null : request)}
-											resource={{ resource_type: 'note', resource_id: note.id }}
+											resource={{ resource_type: 'note', resource_id: shownNote.id }}
 										/>
 										<div slot="content" class="h-full">
 											{#if currentNoteComments}
-												{#key `${$user.id}:${note.id}:${currentNoteComments.comment_id ?? ''}`}
+												{#key `${$user?.id}:${note.id}:${currentNoteComments.comment_id ?? ''}`}
 													<CommentsPanel
 														bind:view={currentNoteComments}
 														onClose={() => (currentNoteComments = null)}
@@ -1353,7 +1362,7 @@ ${content}
 									}}
 									onCopyLink={async () => {
 										const baseUrl = window.location.origin;
-										const res = await copyToClipboard(`${baseUrl}/notes/${note.id}`);
+										const res = await copyToClipboard(`${baseUrl}/notes/${shownNote.id}`);
 
 										if (res) {
 											toast.success($i18n.t('Copied link to clipboard'));
@@ -1406,7 +1415,7 @@ ${content}
 										<div class="ms-1.5">
 											<AccessButton
 												on:click={() => {
-													savedAccessGrants = structuredClone(note.access_grants ?? []);
+													savedAccessGrants = structuredClone(shownNote.access_grants ?? []);
 													showAccessControlModal = true;
 												}}
 												disabled={note?.user_id !== $user?.id && $user?.role !== 'admin'}
@@ -1506,6 +1515,7 @@ ${content}
 					</div>
 
 					{#if previousPage}
+						{@const recoveryPage = previousPage}
 						<div
 							role="status"
 							class="mx-3 mt-2 mb-1 flex items-center gap-3 rounded-xl bg-base-50 px-3 py-1.5 text-xs text-base-600 dark:bg-base-850 dark:text-base-300"
@@ -1520,8 +1530,8 @@ ${content}
 								class="shrink-0 text-base-900 transition hover:underline dark:text-base-100"
 								on:click={() =>
 									saveAs(
-										new Blob([previousPage.content.md], { type: 'text/markdown' }),
-										`${previousPage.title}.md`
+										new Blob([recoveryPage.content.md], { type: 'text/markdown' }),
+										`${recoveryPage.title}.md`
 									)}>{$i18n.t('Download')}</button
 							>
 							<button
@@ -1551,7 +1561,7 @@ ${content}
 								}}
 								pages={note.data.pages.map((page) =>
 									page.id === 'main' && page.inherit_note_title !== false
-										? { ...page, title: note.title || $i18n.t('Untitled') }
+										? { ...page, title: shownNote.title || $i18n.t('Untitled') }
 										: page
 								)}
 								activeId={activePageId}
@@ -1595,12 +1605,12 @@ ${content}
 									class:hidden={showSource}
 									use:commentSurface={{
 										resource_type: 'note',
-										resource_id: note.id,
+										resource_id: shownNote.id,
 										target_type: 'note_page',
 										target_id: activePageId,
 										surface_id: activePageId,
 										content_hash: () =>
-											note.write_access
+											shownNote.write_access
 												? contentHash(noteCommentText(activePage.content))
 												: savedCommentHashes[activePageId],
 										toolbar_id: selectionCommentsEnabled ? `note-${note.id}-formatting` : undefined,
@@ -1608,7 +1618,7 @@ ${content}
 										onComment: (target) =>
 											(currentNoteComments = {
 												resource_type: 'note',
-												resource_id: note.id,
+												resource_id: shownNote.id,
 												...target
 											})
 									}}
@@ -1663,7 +1673,7 @@ ${content}
 											onFilePaste={() => {}}
 											on:paste={(event) => {
 												const e = event.detail.event || event;
-												const pasted = Array.from(e.clipboardData?.files ?? []);
+												const pasted = e instanceof ClipboardEvent ? Array.from(e.clipboardData?.files ?? []) : [];
 												if (pasted.length) {
 													e.preventDefault();
 													inputFilesHandler(pasted);
