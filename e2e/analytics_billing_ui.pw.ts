@@ -179,8 +179,9 @@ test('a failed report and a still immature report do not show zero conversion', 
 		route.fulfill({ status: 503, json: { detail: 'unavailable' } })
 	);
 	await page.goto(`/admin/analytics${dates}`);
-	await expect(page.getByRole('alert')).toContainText('Не удалось загрузить отчёт');
-	await expect(page.getByText('0%')).not.toBeVisible();
+	const overview = page.getByTestId('product-overview');
+	await expect(overview.getByRole('alert')).toContainText('Не удалось загрузить отчёт');
+	await expect(overview.getByText(/(?:^|[^\d.,])0\s*%/)).toHaveCount(0);
 	await page.unroute('**/api/v1/analytics/funnel-report?*');
 	await page.route('**/api/v1/analytics/funnel-report?*', (route) =>
 		route.fulfill({
@@ -198,7 +199,9 @@ test('a failed report and a still immature report do not show zero conversion', 
 	);
 	await page.getByRole('button', { name: 'Применить', exact: true }).click();
 	await expect(
-		page.getByText('Результат за 7 дней пока недоступен', { exact: true })
+		overview
+			.getByRole('region', { name: 'Результат завершённых наблюдений' })
+			.getByText('Результат за 7 дней пока недоступен', { exact: true })
 	).toBeVisible();
 });
 
