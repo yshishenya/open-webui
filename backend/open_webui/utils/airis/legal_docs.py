@@ -19,7 +19,7 @@ LEGAL_DOCS: tuple[LegalDoc, ...] = (
         key="terms_offer",
         title="Лицензионный договор‑оферта",
         url="/terms",
-        version="2026-02-05",
+        version="2026-12-09",
         required=True,
     ),
     LegalDoc(

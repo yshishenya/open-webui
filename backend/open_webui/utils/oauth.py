@@ -1634,11 +1634,12 @@ class OAuthManager:
                 auth_config, db, email, oauth_data, provider, request, self, sub, token, user_data
             )
 
-            from open_webui.utils.airis.social_account import require_active_social_account, verify_social_address
+            from open_webui.utils.airis.social_account import require_active_social_account
 
-            await require_active_social_account(user, db)
-            if provider == 'yandex':
-                await verify_social_address(user, db)
+            provider_email = user_data.get('email') if provider == 'yandex' else None
+            await require_active_social_account(
+                user, db, provider_email=provider_email if isinstance(provider_email, str) else None
+            )
 
             jwt_token = create_token(
                 data={'id': user.id},

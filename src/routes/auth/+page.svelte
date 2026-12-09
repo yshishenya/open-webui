@@ -45,6 +45,7 @@
 	let form = null;
 	let requestedMode: string | null = null;
 	let signupEnabled = true;
+	let verificationNotice = '';
 	let passwordAuthEnabled = false;
 	let emailSignInEnabled = false;
 	let ldapSignInEnabled = false;
@@ -57,7 +58,7 @@
 	let password = '';
 	let confirmPassword = '';
 	let legalAccepted = false;
-	let productEmailsOptIn = false;
+	let productEmailsOptIn = true;
 
 	let ldapUsername = '';
 			let panel: 'choice' | 'email' = 'choice';
@@ -159,7 +160,7 @@
 			return;
 		}
 
-		const sessionUser = await userSignUp(
+		const registration = await userSignUp(
 			name,
 			email,
 			password,
@@ -171,7 +172,13 @@
 			return null;
 		});
 
-		await setSessionUser(sessionUser);
+		if (registration?.verification_required) {
+			verificationNotice = `Откройте ссылку из письма на ${email}, чтобы войти в Airis. Ссылка действует 24 часа.`;
+			mode = 'signin';
+			password = '';
+			confirmPassword = '';
+			trackEvent('signup_completed', { method: 'auth', source: analyticsSource() });
+		}
 	};
 
 	const ldapSignInHandler = async () => {
@@ -184,6 +191,7 @@
 
 	const submitHandler = async () => {
 		if (submitting) return;
+		verificationNotice = '';
 		if (mode === 'signup') {
 			trackSignupStart('email');
 		}
@@ -888,7 +896,9 @@
 											{/if}
 											</div>
 											<div class="mt-2 text-sm text-white/60">
-												{#if mode === 'signup'}
+												{#if verificationNotice}
+													<span role="status">{verificationNotice}</span>
+												{:else if mode === 'signup'}
 													{$i18n.t('This may take a minute')}
 												{:else if mode === 'ldap'}
 													{$i18n.t('Username and Password')}

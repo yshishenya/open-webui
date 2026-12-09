@@ -6,6 +6,7 @@
 
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { verifyEmail } from '$lib/apis/auths/email_verification';
+	import { sanitizeRedirectPath } from '$lib/utils/airis/return_to';
 	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { WEBUI_NAME } from '$lib/stores';
 
@@ -31,7 +32,10 @@
 			const res = await verifyEmail(token);
 			localStorage.token = res.session.token;
 			// Reload the app so all account-specific stores use the new session.
-			window.location.replace('/');
+			const returnPath = sanitizeRedirectPath(localStorage.getItem('redirectPath'));
+			localStorage.removeItem('redirectPath');
+			const target = new URL(returnPath || '/', window.location.origin);
+			window.location.replace(target.origin === window.location.origin ? target.href : '/');
 			success = true;
 			message = res.message;
 			toast.success(res.message);

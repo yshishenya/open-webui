@@ -74,7 +74,7 @@ test.describe('Welcome Hero', () => {
 		const timestamp = Date.now();
 		const user = {
 			name: `Preset User ${timestamp}`,
-			email: `preset-${timestamp}@example.com`,
+			email: `fullpaths-preset-${timestamp}@airis.you`,
 			password: 'password'
 		};
 		if (!(await registerUser(request, user))) {
@@ -103,7 +103,7 @@ test.describe('Welcome Hero', () => {
 		const timestamp = Date.now();
 		const user = {
 			name: `Preset Auth ${timestamp}`,
-			email: `preset-auth-${timestamp}@example.com`,
+			email: `fullpaths-preset-auth-${timestamp}@airis.you`,
 			password: 'password'
 		};
 		if (!(await registerUser(request, user))) {

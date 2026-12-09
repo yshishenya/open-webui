@@ -22,7 +22,7 @@ async def signup_token(client: httpx.AsyncClient, database: async_sessionmaker[A
     user_id = await signup(client, False)
     async with database() as db:
         tokens = await EmailVerificationTokens.get_tokens_by_user_id(user_id, db=db)
-    client.cookies.clear()  # The mail opens in a different browser, with no signup session.
+    assert not client.cookies
     return tokens[0].token
 
 
@@ -108,9 +108,39 @@ async def test_signup_password_is_preserved_on_signin(
                 'privacy_accepted': True,
             },
         )
-        assert registered.status_code == 200, registered.text
+        assert registered.status_code == 202, registered.text
+        assert 'token' not in registered.json() and 'set-cookie' not in registered.headers
+        blocked = await client.post('/api/v1/auths/signin', json={'email': 'password@airis.you', 'password': password})
+        assert blocked.status_code == 403 and 'set-cookie' not in blocked.headers
+        assert smtp.send_message.await_count == 1
+        async with queue_database() as session:
+            links = await EmailVerificationTokens.get_tokens_by_user_id(registered.json()['id'], db=session)
+        verified = await client.post('/api/v1/auths/verify-email', json={'token': links[0].token})
+        assert verified.status_code == 200
         client.cookies.clear()
         result = await client.post('/api/v1/auths/signin', json={'email': 'password@airis.you', 'password': password})
         assert result.status_code == 200 and result.json()['id'] == registered.json()['id']
         wrong = await client.post('/api/v1/auths/signin', json={'email': 'password@airis.you', 'password': 'wrong'})
         assert wrong.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_password_signin_refreshes_expired_link_without_opening_session(
+    app: FastAPI, queue_database: async_sessionmaker[AsyncSession], smtp: AsyncMock
+) -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://test.invalid') as client:
+        old_token = await signup_token(client, queue_database)
+        async with queue_database() as session:
+            await session.execute(
+                update(EmailVerificationToken)
+                .where(EmailVerificationToken.token == old_token)
+                .values(expires_at=int(time.time()) - 1)
+            )
+            await session.commit()
+        credentials = {'email': 'lifecycle@airis.you', 'password': 'Test-lifecycle-4829!'}
+        for attempt in range(2):
+            result = await client.post('/api/v1/auths/signin', json=credentials)
+            assert result.status_code == 403 and not client.cookies
+        assert smtp.send_message.await_count == 2
+        expired = await client.post('/api/v1/auths/verify-email', json={'token': old_token})
+        assert expired.status_code == 400 and not client.cookies

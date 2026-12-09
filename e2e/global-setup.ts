@@ -1,3 +1,4 @@
+import { verifyFixtureEmail } from './helpers/fixture-email';
 import { chromium, request, type APIRequestContext } from '@playwright/test';
 import { adminUser } from './helpers/auth';
 import fs from 'node:fs/promises';
@@ -124,9 +125,9 @@ const globalSetup = async (): Promise<void> => {
 		if (signupResponse.status() === 400) {
 			const payload = (await signupResponse.json().catch(() => null)) as { detail?: string } | null;
 			if (payload?.detail === EMAIL_TAKEN_DETAIL) {
-				// If someone already has `admin@example.com` but with unknown password, create a unique
+				// If someone already has `fullpaths-ordinary-admin@airis.you` but with unknown password, create a unique
 				// user so the rest of the e2e suite can still run.
-				user = { ...adminUser, email: `e2e+${Date.now()}@example.com` };
+				user = { ...adminUser, email: `fullpaths-ordinary-admin-${Date.now()}@airis.you` };
 				const retrySignupResponse = await requestContext.post(signupUrl, {
 					data: { ...user, terms_accepted: true, privacy_accepted: true }
 				});
@@ -142,6 +143,7 @@ const globalSetup = async (): Promise<void> => {
 			throw new Error(`User signup failed: status=${signupResponse.status()}`);
 		}
 
+		await verifyFixtureEmail(requestContext, user.email);
 		const retrySigninResponse = await requestContext.post(signinUrl, {
 			data: { email: user.email, password: user.password }
 		});
