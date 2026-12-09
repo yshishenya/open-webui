@@ -3,9 +3,12 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { join } from 'node:path';
 import { parse } from 'svelte/compiler';
-import { writable } from 'svelte/store';
+import { tick } from 'svelte';
+import { createClassComponent } from 'svelte/legacy';
+import Artifacts from '$lib/components/chat/Artifacts.svelte';
+import { readable, writable } from 'svelte/store';
 import ts from 'typescript';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 const script = (path: string): ts.SourceFile => {
 	const source = readFileSync(join(process.env.AIRIS_TEST_ARTIFACT_ROOT ?? '.', path), 'utf8');
@@ -19,54 +22,59 @@ const script = (path: string): ts.SourceFile => {
 	);
 };
 
-const rig = (code: string | null = null) => {
+const rig = () => {
 	const parsed = script('src/lib/components/chat/Artifacts.svelte');
-	const artifactCode = writable<string | null>(code);
-	const artifactContents = writable<{ type: string; content: string }[]>([
-		{ type: 'iframe', content: '<p>first</p>' },
-		{ type: 'svg', content: '<svg>second</svg>' },
-		{ type: 'iframe', content: '<p>third</p>' }
-	]);
-	let mounted: () => () => void = () => {
-		throw new Error('Missing mount');
-	};
-	const context = {
-		artifactCode,
-		artifactContents,
-		showControls: { set: vi.fn() },
-		showArtifacts: { set: vi.fn() },
-		getContext: () => ({ t: (value: string) => value }),
-		createEventDispatcher: () => vi.fn(),
-		onMount: (callback: typeof mounted): void => {
-			mounted = callback;
-		},
-		window,
-		document,
-		URL,
-		Blob,
-		console: { log: vi.fn(), info: vi.fn(), error: vi.fn() },
-		toast: { error: vi.fn() },
-		$i18n: { t: (value: string): string => value },
-		$chatId: 'fixture'
-	};
-	const codeText = parsed.statements
-		.filter((statement) => !ts.isImportDeclaration(statement))
-		.map((statement) => statement.getText(parsed).replace(/^export /, ''))
-		.join('\n');
+	const handlers = parsed.statements
+		.filter(ts.isVariableStatement)
+		.filter((statement) =>
+			statement.declarationList.declarations.some((decl) =>
+				['iframeElement', 'iframeLoadHandler', 'showFullScreen'].includes(decl.name.getText(parsed))
+			)
+		);
+	const toast = { error: vi.fn() };
 	const api = runInNewContext(
 		ts.transpileModule(
-			`${codeText}\n({iframeLoadHandler,showFullScreen,navigateContent,selection:()=>selectedContentIdx,setFrame:value=>iframeElement=value})`,
+			handlers.map((statement) => statement.getText(parsed)).join('\n') +
+				'\n({iframeLoadHandler, showFullScreen, setFrame: value => iframeElement = value})',
 			{ compilerOptions: { target: ts.ScriptTarget.ES2022 } }
 		).outputText,
-		context
+		{ window, URL, toast, $i18n: { t: (value: string) => value } }
 	) as {
 		iframeLoadHandler: () => void;
-		showFullScreen: () => void | Promise<void>;
-		navigateContent: (direction: 'prev' | 'next') => void;
-		selection: () => number;
+		showFullScreen: () => Promise<void>;
 		setFrame: (frame: HTMLIFrameElement) => void;
 	};
-	return { ...context, api, mount: () => mounted() };
+	return { api, toast };
+};
+
+const instances: ReturnType<typeof createClassComponent>[] = [];
+afterEach(async () => {
+	instances.splice(0).forEach((instance) => instance.$destroy());
+	await tick();
+	document.body.replaceChildren();
+	vi.restoreAllMocks();
+});
+
+const mountPreview = (code?: string) => {
+	const stop = vi.fn();
+	const contents = writable(
+		['first', 'second', 'third'].map((content) => ({ type: 'iframe', content })),
+		() => stop
+	);
+	const instance = createClassComponent({
+		component: Artifacts,
+		props: { artifacts: contents, selection: code ? { code } : null },
+		target: document.body,
+		context: new Map([['i18n', readable({ t: (key: string) => key })]])
+	});
+	instances.push(instance);
+	const shown = () => document.querySelector('iframe')?.getAttribute('srcdoc');
+	const button = (label: string) => {
+		const node = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+		if (!node) throw new Error(`Missing ${label}`);
+		return node;
+	};
+	return { contents, instance, shown, button, stop };
 };
 
 it('ignores detached and origin-isolated frames without trying to read their events', () => {
@@ -154,33 +162,38 @@ it('registers one drag blocker rather than adding one on every hover', () => {
 	}
 });
 
-it('opens the requested version on first mount and keeps navigation within available versions', () => {
-	const r = rig('<p>first</p>');
-	const dispose = r.mount();
-	expect(r.api.selection()).toBe(0);
-	r.api.navigateContent('next');
-	expect(r.api.selection()).toBe(1);
-	r.api.navigateContent('prev');
-	r.api.navigateContent('prev');
-	expect(r.api.selection()).toBe(0);
-	r.artifactCode.set('<svg>second</svg>');
-	expect(r.api.selection()).toBe(1);
-	dispose();
-	r.artifactCode.set('<p>third</p>');
-	expect(r.api.selection()).toBe(1);
+it('opens the requested version and keeps navigation within available versions', async () => {
+	const r = mountPreview('first');
+	await tick();
+	expect(r.shown()).toBe('first');
+	expect(r.button('Previous version').disabled).toBe(true);
+	r.button('Next version').click();
+	await tick();
+	expect(r.shown()).toBe('second');
+	r.button('Previous version').click();
+	await tick();
+	expect(r.shown()).toBe('first');
+	r.instance.$set({ selection: { code: 'third' } });
+	await tick();
+	expect(r.shown()).toBe('third');
+	expect(r.button('Next version').disabled).toBe(true);
+	r.instance.$destroy();
+	instances.splice(instances.indexOf(r.instance), 1);
+	expect(r.stop).toHaveBeenCalledOnce();
 });
 
-it('clamps selection when history shrinks and closes empty content', () => {
-	const r = rig();
-	const dispose = r.mount();
-	expect(r.api.selection()).toBe(2);
-	r.artifactContents.set([{ type: 'iframe', content: 'remaining' }]);
-	expect(r.api.selection()).toBe(0);
-	r.artifactContents.set([]);
-	expect(r.api.selection()).toBe(0);
-	expect(r.showArtifacts.set).toHaveBeenCalledWith(false);
-	expect(r.showControls.set).toHaveBeenCalledWith(false);
-	dispose();
+it('clamps selection when history shrinks and shows the empty tab when no artifacts remain', async () => {
+	const r = mountPreview();
+	await tick();
+	expect(r.shown()).toBe('third');
+	r.contents.set([{ type: 'iframe', content: 'remaining' }]);
+	await tick();
+	expect(r.shown()).toBe('remaining');
+	expect(r.button('Previous version').disabled).toBe(true);
+	r.contents.set([]);
+	await tick();
+	expect(document.querySelector('iframe, button')).toBeNull();
+	expect(document.body.textContent).toContain('No HTML, CSS, or JavaScript content found.');
 });
 
 it.each(['requestFullscreen', 'webkitRequestFullscreen', 'msRequestFullscreen'])(
@@ -207,24 +220,28 @@ it.each(['requestFullscreen', 'webkitRequestFullscreen', 'msRequestFullscreen'])
 );
 
 it('does not put artifact code into preview or subscription logs', async () => {
-	const r = rig();
-	const dispose = r.mount();
-	r.artifactContents.set([{ type: 'iframe', content: 'Private artifact words' }]);
+	const log = vi.spyOn(console, 'log');
+	const r = mountPreview();
+	const code = 'Private artifact words';
+	r.contents.set([{ type: 'iframe', content: code }]);
+	await tick();
+	expect(r.shown()).toBe(code);
 	const parsed = script('src/lib/components/chat/Messages/ContentRenderer.svelte');
 	const preview = parsed.statements
 		.filter(ts.isVariableStatement)
 		.flatMap((statement) => [...statement.declarationList.declarations])
 		.find((declaration) => declaration.name.getText(parsed) === 'previewHandler');
 	if (!preview) throw new Error('Missing preview handler');
+	const onOpenArtifacts = vi.fn();
 	const invoke = runInNewContext(
 		ts.transpileModule(`const ${preview.getText(parsed)}; previewHandler;`, {
 			compilerOptions: { target: ts.ScriptTarget.ES2022 }
 		}).outputText,
-		{ ...r, showEmbeds: { set: vi.fn() } }
+		{ onOpenArtifacts, console, showEmbeds: { set: vi.fn() } }
 	) as (value: string) => Promise<void>;
-	await invoke('Private artifact words');
-	expect(JSON.stringify(r.console.log.mock.calls)).not.toContain('Private artifact words');
-	dispose();
+	await invoke(code);
+	expect(onOpenArtifacts).toHaveBeenCalledWith(code);
+	expect(JSON.stringify(log.mock.calls)).not.toContain(code);
 });
 
 it('keeps fragment navigation inside srcdoc and contains refused path history', () => {

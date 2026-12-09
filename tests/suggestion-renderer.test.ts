@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import type { SuggestionProps } from '@tiptap/suggestion';
 import type { Props as TippyProps } from 'tippy.js';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import CommandSuggestionList from '../src/lib/components/chat/MessageInput/CommandSuggestionList.svelte';
 import { getSuggestionRenderer } from '../src/lib/components/common/RichTextInput/suggestions';
 
@@ -29,7 +29,14 @@ vi.mock('tippy.js', () => ({
 	}
 }));
 
+afterEach(() => vi.unstubAllGlobals());
+
 it('provides a valid cursor rectangle at start and update when TipTap has no geometry', () => {
+	const disconnect = vi.fn();
+	vi.stubGlobal('ResizeObserver', class {
+		observe(): void {}
+		disconnect = disconnect;
+	});
 	const rectangle = new DOMRect(10, 20, 30, 40);
 	const props: SuggestionProps<unknown, { id: string; label: string }> = {
 		editor: {} as Editor,
@@ -59,6 +66,8 @@ it('provides a valid cursor rectangle at start and update when TipTap has no geo
 		} finally {
 			renderer.onExit?.(props);
 		}
+		expect(disconnect).toHaveBeenCalledOnce();
+		disconnect.mockClear();
 		expect(document.body.childElementCount).toBe(originalChildren);
 	}
 });

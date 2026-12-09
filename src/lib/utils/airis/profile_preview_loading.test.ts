@@ -72,7 +72,7 @@ function fixture(
 			.map((s) => s.getText(ast))
 			.join('\n');
 		const script = ts.transpileModule(
-			'const channels = testStores.channels; const models = testStores.models; const sessionUser = testStores.sessionUser;\n' +
+			'const channels = testStores.channels; const sessionUser = testStores.sessionUser;\n' +
 				code +
 				extra,
 			{ compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }
@@ -88,12 +88,12 @@ function fixture(
 			LinkPreview,
 			browser: true,
 			getContext: runtime.getContext,
+			getChatContext: () => ({ models: readable([]) }),
 			onDestroy: runtime.onDestroy,
 			getUserInfoById: api,
 			goto: vi.fn(),
 			testStores: {
 				channels: readable([]),
-				models: readable([]),
 				sessionUser: readable({ id: 'viewer' })
 			},
 			...dependencies
@@ -105,7 +105,11 @@ function fixture(
 			...Object.keys(globals),
 			common + '\nreturn module.exports.default;'
 		)(
-			(name: string) => (name === 'svelte/internal/client' ? client : {}),
+			(name: string) => {
+				if (name === 'svelte/internal/client') return client;
+				if (name === '$lib/apis/users') return { getUserInfoById: api };
+				return {};
+			},
 			mod,
 			mod.exports,
 			...Object.values(globals)

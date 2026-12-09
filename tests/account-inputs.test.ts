@@ -105,7 +105,7 @@ async function photo(variant = 'default') {
 		}
 	};
 }
-it('forwards explicit native input label and preserves password/autofill/form behavior', async () => {
+it.each([true, false])('forwards the native password attributes with required=%s', async (required) => {
 	const target = document.createElement('form');
 	document.body.append(target);
 	const submit = vi.fn();
@@ -116,6 +116,7 @@ it('forwards explicit native input label and preserves password/autofill/form be
 		props: {
 			id: 'password',
 			name: 'password',
+			required,
 			type: 'password',
 			value: 'secret',
 			autocomplete: 'new-password',
@@ -127,7 +128,7 @@ it('forwards explicit native input label and preserves password/autofill/form be
 		const input = target.querySelector('input')!;
 		expect(input.getAttribute('aria-label')).toBe('New Password');
 		expect(input.autocomplete).toBe('new-password');
-		expect(input.required).toBe(true);
+		expect(input.required).toBe(required);
 		expect(input.name).toBe('password');
 		target.querySelector('button')?.click();
 		await tick();

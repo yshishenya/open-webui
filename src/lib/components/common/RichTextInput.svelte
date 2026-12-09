@@ -595,41 +595,9 @@
 			const newPos = start + nodesToInsert.reduce((sum, node) => sum + node.nodeSize, 0);
 			tr = tr.setSelection(Selection.near(tr.doc.resolve(newPos)));
 		} else {
-			if (text.includes('\n')) {
-				// Keep the first line inline and wrap subsequent lines in paragraphs.
-				const lines = text.split('\n');
-				const nodes = lines.flatMap(
-					(line, index) =>
-						index === 0
-							? (line ? [state.schema.text(line)] : []) // First line is plain text
-							: state.schema.nodes.paragraph.create({}, line ? state.schema.text(line) : undefined) // Subsequent lines are paragraphs
-				);
-
-				// Replace the current word in the pending transaction; dispatch after setting the selection.
-				tr = tr.replaceWith(start, end, nodes);
-
-				let newSelectionPos;
-
-				// Sum node sizes from the insertion point to locate the end of the inserted content.
-				let lastPos = start;
-				for (let i = 0; i < nodes.length; i++) {
-					lastPos += nodes[i].nodeSize;
-				}
-				// Use that boundary to find the nearest valid text selection below.
-				newSelectionPos = lastPos;
-
-				tr = tr.setSelection(TextSelection.near(tr.doc.resolve(newSelectionPos)));
-			} else {
-				tr = tr.replaceWith(
-					start,
-					end, // replace this range
-					text !== '' ? state.schema.text(text) : []
-				);
-
-				tr = tr.setSelection(
-					Selection.near(tr.doc.resolve(start + text.length + 1))
-				);
-			}
+			const nodes = textToNodes(state, text);
+			tr = tr.replaceWith(start, end, nodes);
+			tr = tr.setSelection(Selection.near(tr.doc.resolve(start + text.length)));
 		}
 
 		dispatch(tr);

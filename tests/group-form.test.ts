@@ -56,6 +56,7 @@ vi.mock('$lib/stores', async () => {
 		config: writable({}),
 		settings: writable({}),
 		models: writable([]),
+		baseModels: writable([]),
 		user: writable({ role: 'admin' }),
 		adminGroupCount: writable(0)
 	};
@@ -108,7 +109,7 @@ function button(label: string): HTMLButtonElement {
 		if (saveButton) return saveButton;
 	}
 	const match = [...document.body.querySelectorAll('button')].find(
-		(element) => element.textContent?.trim() === label
+		(element) => (element.getAttribute('aria-label') ?? element.textContent?.trim()) === label
 	);
 	if (!match) throw new Error(`Missing button: ${label}`);
 	return match;
@@ -221,7 +222,7 @@ describe('group save lifecycle', () => {
 		document.body.querySelector<HTMLButtonElement>('button.group')?.click();
 		await settle();
 		await editName('Unsaved name');
-		await click('Delete');
+		await click('Delete group');
 		await click('Confirm');
 		expect(api.remove).toHaveBeenCalledTimes(1);
 		expect(nameInput().value).toBe('Unsaved name');
@@ -418,7 +419,7 @@ describe('saved group lifecycle', () => {
 			document.body.querySelector<HTMLButtonElement>('button.group')?.click();
 			await settle();
 			if (operation === 'delete') {
-				await click('Delete');
+				await click('Delete group');
 				await click('Confirm');
 			} else await save();
 			expect(operation === 'delete' ? api.remove : api.update).toHaveBeenCalledTimes(1);

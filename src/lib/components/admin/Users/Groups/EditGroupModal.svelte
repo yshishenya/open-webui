@@ -168,7 +168,7 @@
 	$: if (show && parent_group_id !== loadedParent) loadInheritance(parent_group_id);
 
 	onMount(() => {
-		selectedTab = tabs.find((tab) => group?.id || !['users', 'preview'].includes(tab)) ?? 'general';
+		selectedTab = navTabs[0]?.id ?? 'general';
 		init();
 	});
 
@@ -183,7 +183,7 @@
 		{ id: 'permissions', label: $i18n.t('Permissions') },
 		{ id: 'users', label: $i18n.t('Users') },
 		{ id: 'preview', label: $i18n.t('Preview') }
-	].filter((tab) => tabs.includes(tab.id));
+	].filter((tab) => tabs.includes(tab.id) && (group?.id || !['users', 'preview'].includes(tab.id)));
 	// FolderModal's tab buttons.
 	const tabButtonClass = (active: boolean) =>
 		`flex items-center gap-1.5 h-7 px-2 md:w-full shrink-0 rounded-lg text-xs text-start transition-colors duration-75 ${

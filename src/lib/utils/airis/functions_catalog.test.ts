@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -65,18 +66,15 @@ it('keeps the shared deadline active during body consumption', async () => {
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-const consumers = [
-	'src/routes/(app)/admin/functions/create/+page.svelte',
-	'src/routes/(app)/admin/functions/edit/+page.svelte',
-	'src/lib/components/chat/Chat.svelte',
-	'src/lib/components/workspace/Models/ModelEditor.svelte',
-	'src/lib/components/chat/Controls/Valves.svelte'
-];
-// Execute the actual complete catalog statement, including its rejection handler.
-const statement = (file: string): string => {
+const modelEditor = 'src/lib/components/workspace/Models/ModelEditor.svelte';
+const consumers = [modelEditor, 'src/lib/components/chat/Controls/Valves.svelte'];
+const componentScript = (file: string): ts.SourceFile => {
 	const source = readFileSync(`${process.env.CATALOG_SOURCE_ROOT ?? '.'}/${file}`, 'utf8');
 	const script = source.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1];
-	const ast = ts.createSourceFile('consumer.ts', script, ts.ScriptTarget.Latest, true);
+	return ts.createSourceFile('consumer.ts', script, ts.ScriptTarget.Latest, true);
+};
+const statement = (file: string): string => {
+	const ast = componentScript(file);
 	let found = '';
 	const visit = (node: ts.Node): void => {
 		if (
@@ -151,10 +149,137 @@ it('ignores a late model-editor catalog after its existing lifetime is cancelled
 		toast: { error },
 		$i18n: { t: (key: string) => key }
 	};
-	const code = ts.transpileModule(`(async () => { ${statement(consumers[3])} })()`, {
+	const code = ts.transpileModule(`(async () => { ${statement(modelEditor)} })()`, {
 		compilerOptions: { target: ts.ScriptTarget.ES2022 }
 	}).outputText;
 	await runInNewContext(code, context);
 	expect(set).not.toHaveBeenCalled();
 	expect(error).not.toHaveBeenCalled();
+});
+
+const invoke = (
+	file: string,
+	names: string[],
+	call: string,
+	context: Record<string, unknown>
+): Promise<unknown> => {
+	const ast = componentScript(file);
+	const declarations = ast.statements
+		.filter(ts.isVariableStatement)
+		.flatMap((s) => [...s.declarationList.declarations]);
+	const source = names
+		.map((name) => {
+			const declaration = declarations.find((d) => d.name.getText(ast) === name);
+			if (!declaration) throw new Error(`Missing ${name} in ${file}`);
+			return `const ${declaration.getText(ast)};`;
+		})
+		.join('\n');
+	return runInNewContext(
+		ts.transpileModule(source + '\n' + call, {
+			compilerOptions: { target: ts.ScriptTarget.ES2022 }
+		}).outputText,
+		context
+	);
+};
+
+it.each(['accepted', 'refused'])(
+	'handles a catalog response (%s) while applying chat defaults',
+	async (result) => {
+		const items = [{ id: 'accepted' }];
+		let published: typeof items | null = null;
+		const set = vi.fn((next: typeof items) => {
+				published = next;
+			}),
+			error = vi.fn();
+		const catalog = vi.fn().mockResolvedValue(items);
+		if (result === 'refused') catalog.mockRejectedValue(new Error('private error'));
+		const pending = invoke(
+			'src/lib/components/chat/Chat.svelte',
+			['setDefaults'],
+			'setDefaults()',
+			{
+				atSelectedModel: null,
+				selectedModels: [],
+				$chatId: '',
+				chatLoadController: new AbortController(),
+				settingDefaults: null,
+				$tools: [],
+				$skills: [],
+				$models: [],
+				get $functions() {
+					return published;
+				},
+				equal: isDeepStrictEqual,
+				functions: { set },
+				getFunctions: catalog,
+				localStorage: { token: 'token' },
+				toast: { error },
+				$i18n: { t: (key: string) => key }
+			}
+		);
+		await expect(pending).resolves.toBeUndefined();
+		expect(catalog).toHaveBeenCalledOnce();
+		if (result === 'accepted') {
+			expect(set).toHaveBeenCalledWith(items);
+			expect(error).not.toHaveBeenCalled();
+		} else {
+			expect(set).not.toHaveBeenCalled();
+			expect(error).toHaveBeenCalledOnce();
+			expect(error.mock.calls[0][0]).not.toContain('private');
+		}
+	}
+);
+
+it.each([
+	['create', 'accepted'],
+	['edit', 'accepted'],
+	['create', 'refused'],
+	['edit', 'refused']
+])('retains the successful %s result with a catalog refresh (%s)', async (action, result) => {
+	const data = { id: 'saved', name: 'Saved', meta: {}, content: '', commit_message: null };
+	const items = [{ id: data.id }];
+	const set = vi.fn(),
+		error = vi.fn();
+	const catalog = vi.fn().mockResolvedValue(items);
+	if (result === 'refused') catalog.mockRejectedValue(new Error('private error'));
+	const create = vi.fn().mockResolvedValue(data),
+		update = vi.fn().mockResolvedValue(data);
+	const context = {
+		editor: { edit: action === 'edit', func: data },
+		data,
+		createNewFunction: create,
+		updateFunctionById: update,
+		extractFrontmatter: () => ({}),
+		compareVersion: () => false,
+		WEBUI_VERSION: 'test',
+		getFunctionList: async () => items,
+		functions: [],
+		_functions: { set },
+		getModels: async () => [],
+		models: { set: vi.fn() },
+		getFunctions: catalog,
+		localStorage: { token: 'token' },
+		toast: { error, success: vi.fn() },
+		$i18n: { t: (key: string) => key }
+	};
+	await expect(
+		invoke(
+			'src/lib/components/admin/Functions.svelte',
+			['reloadEditorFunctions', 'saveHandler'],
+			'saveHandler(data)',
+			context
+		)
+	).resolves.toBe(data);
+	expect(action === 'edit' ? update : create).toHaveBeenCalledOnce();
+	expect(catalog).toHaveBeenCalledOnce();
+	if (action === 'create') expect(context.editor).toBeNull();
+	else expect(context.editor.func.id).toBe(data.id);
+	if (result === 'accepted') {
+		expect(set).toHaveBeenCalledWith(items);
+		expect(error).not.toHaveBeenCalled();
+	} else {
+		expect(set).not.toHaveBeenCalled();
+		expect(error).toHaveBeenCalledOnce();
+		expect(error.mock.calls[0][0]).not.toContain('private');
+	}
 });

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
-import { expect, it } from 'vitest';
+import { canUseTemporaryChats } from '$lib/utils/settings-access';
+import { expect, it, vi } from 'vitest';
 
 const root = process.env.AIRIS_TEST_ARTIFACT_ROOT ?? '.';
 const source = readFileSync(join(root, 'src/lib/components/chat/Navbar.svelte'), 'utf8');
@@ -55,36 +56,44 @@ it('keeps only string banner IDs and tolerates invalid or unavailable persisted 
 	expect(read()).toEqual([]);
 });
 
-it('preserves the one-shot null opt-out and normal temporary-mode initialization', async () => {
-	const chat = readFileSync(join(root, 'src/lib/components/chat/Chat.svelte'), 'utf8');
-	const start = chat.indexOf(
-		"if ($user?.role !== 'admin' && $user?.permissions?.chat?.temporary_enforced)",
-		chat.indexOf('const initNewChat')
-	);
-	const end = chat.indexOf('const availableModels', start);
-	if (start < 0 || end < start) throw new Error('Missing temporary initialization');
-	for (const [initial, defaultEnabled, expected] of [
-		[null, true, false],
-		[false, true, true],
-		[true, true, true],
-		[false, false, false],
-		[true, false, true]
-	] as const) {
-		const context = {
-			$page: { url: new URL('https://chat.test/') },
-			$user: { role: 'user', permissions: { chat: { temporary: true } } },
+it.each([
+	// Explicit choices override the URL, which in turn overrides the default.
+	[false, 'true', true, true, false, false],
+	[true, 'false', false, true, false, true],
+	[undefined, 'false', true, true, false, false],
+	[undefined, 'true', false, true, false, true],
+	[undefined, '', true, true, false, true],
+	[undefined, '', false, true, false, false],
+	[true, 'true', true, false, false, false],
+	[false, 'false', false, true, true, true]
+] as const)(
+	'initializes temporary chat with choice %s, URL %s, default %s, allowed %s and enforced %s',
+	(temporary, param, defaultEnabled, allowed, enforced, expected) => {
+		const chat = readFileSync(join(root, 'src/lib/components/chat/Chat.svelte'), 'utf8');
+		const start = chat.indexOf(
+			"const param = searchParams.get('temporary-chat')",
+			chat.indexOf('const initNewChat')
+		);
+		const end = chat.indexOf('const availableModels', start);
+		const policy = chat.match(/const isTemporaryEnforced = [\s\S]*?;/)?.[0];
+		if (!policy || start < 0 || end < start) throw new Error('Missing temporary initialization');
+		const set = vi.fn();
+		runInNewContext(policy + chat.slice(start, end), {
+			temporary,
+			searchParams: new URLSearchParams(param ? { 'temporary-chat': param } : {}),
+			$user: {
+				role: 'user',
+				permissions: { chat: { temporary: allowed, temporary_enforced: enforced } }
+			},
+			$config: {},
 			$settings: { temporaryChatByDefault: defaultEnabled },
-			$temporaryChatEnabled: initial as boolean | null,
-			temporaryChatEnabled: {
-				set: (value: boolean | null): void => {
-					context.$temporaryChatEnabled = value;
-				}
-			}
-		};
-		await runInNewContext(`(async () => {${chat.slice(start, end)}})()`, context);
-		expect(context.$temporaryChatEnabled).toBe(expected);
+			canUseTemporaryChats,
+			temporaryChat: { set }
+		});
+		expect(set).toHaveBeenCalledOnce();
+		expect(set).toHaveBeenCalledWith(expected);
 	}
-});
+);
 
 it('closes a dismissible banner for the session when persisting it is denied', () => {
 	const start = source.indexOf('on:dismiss={') + 'on:dismiss={'.length;

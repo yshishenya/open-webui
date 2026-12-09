@@ -63,6 +63,7 @@ function load(name = 'MarkdownTokens', fixture: Record<string, unknown> = {}) {
 		).outputText,
 		{
 			getContext: () => ({}),
+			uuidv4: () => 'fixture-uuid',
 			decode,
 			marked,
 			Blob,

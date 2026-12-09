@@ -35,7 +35,8 @@ it('preserves highlighted and literal code across language and content updates',
 		return node;
 	};
 	expect(rendered().textContent).toBe(code);
-	expect(rendered().querySelector('.hljs-keyword')).not.toBeNull();
+	await vi.waitFor(() => expect(rendered().querySelector('.hljs-keyword')).not.toBeNull());
+	expect(rendered().textContent).toBe(code);
 	expect(rendered().querySelector('img, script, [onerror]')).toBeNull();
 	instance.$set({ code: 'let next = 2;\n' });
 	await tick();
