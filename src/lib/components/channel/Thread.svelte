@@ -4,6 +4,7 @@
 		ChannelMessageEvent,
 		ChannelDetail,
 		ChannelDisplayMessage,
+		ChannelMessageResponse,
 		ChannelMessageInput,
 		ChannelPinHandler
 	} from '$lib/utils/airis/channel-types';
@@ -204,12 +205,12 @@
 		}
 	};
 
-	const submitHandler = async ({ content, data, channel_id, parent_id, reply_to_message }: ChannelMessageInput): Promise<void> => {
+	const submitHandler = async ({ content, data, channel_id, parent_id, reply_to_message }: ChannelMessageInput): Promise<ChannelMessageResponse | null> => {
 		if (!channel || (!content && (data?.files ?? []).length === 0)) {
-			return;
+			return null;
 		}
 
-		await sendMessage(localStorage.token, channel_id, {
+		const res = await sendMessage(localStorage.token, channel_id, {
 			parent_id: parent_id ?? undefined,
 			reply_to_id: reply_to_message?.id ?? null,
 			content: content,
@@ -220,7 +221,7 @@
 		});
 
 		if (
-			res?.parent_id === threadId &&
+			res && res.parent_id === threadId &&
 			messages &&
 			!messages.some((message) => message.id === res.id)
 		) {

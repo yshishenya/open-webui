@@ -754,8 +754,6 @@
 			}
 		}
 
-		const chat = $page.url.pathname.includes(`/c/${event.chat_id}`);
-
 		// Skip events from temporary chats that are not the current chat.
 		// This prevents notifications from being sent to other tabs/devices
 		// for privacy, since temporary chats are not meant to be persisted or visible elsewhere.

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { onDestroy, onMount, getContext, tick } from 'svelte';
-	import { v4 as uuidv4 } from 'uuid';
 	import { getBackendConfig, getModels as _getModels } from '$lib/apis';
 	import { catalogLogoImage } from '$lib/utils';
 	import type { Writable } from 'svelte/store';
@@ -42,7 +41,8 @@
 		setToolServerConnections,
 		getMachineConnections,
 		setMachineConnections,
-		getConnectionsConfig, setConnectionsConfig, getTerminalServerConnections, setTerminalServerConnections,
+		getConnectionsConfig,
+		setConnectionsConfig,
 		getConnectorsCatalog,
 		getConnectorAuth
 	} from '$lib/apis/configs';
@@ -52,21 +52,9 @@
 	export let addMachine = '';
 
 	import type {
-		ToolServerConnection,
-		TerminalServerConnection
+		TerminalServerConnection as MachineConnection,
+		ToolServerConnection
 	} from '$lib/utils/airis/frontend-contracts';
-	import { getTerminalServers } from '$lib/apis/terminal';
-	import AddTerminalServerModal from '$lib/components/AddTerminalServerModal.svelte';
-	type TerminalConnection = TerminalServerConnection;
-
-	type MachineConnection = {
-		id?: string;
-		url?: string;
-		name?: string;
-		key?: string;
-		enabled?: boolean;
-		[key: string]: any;
-	};
 
 	let servers: ToolServerConnection[] | null = null;
 	let showConnectionModal = false;
@@ -105,7 +93,8 @@
 	// Machine admin connections
 	let machineConnections: MachineConnection[] | null = null;
 	let showAddMachineModal = false;
-	let editMachineIdx: number | null = null;
+	let editingMachine: MachineConnection | null = null;
+	let savingMachines = false;
 	let addMachineTarget: 'url' | 'local' = 'url';
 	$: if (!showAddMachineModal) addMachineTarget = 'url';
 
@@ -137,11 +126,6 @@
 		connectionsLoaded && knowledgeLoaded && (appsLoaded || !$config?.features?.enable_apps);
 
 	let connectionsConfig: Awaited<ReturnType<typeof getConnectionsConfig>> | null = null;
-	// Terminal server admin connections
-	let terminalConnections: TerminalConnection[] = [];
-	let showAddTerminalModal = false;
-	let editTerminalIdx: number | null = null;
-
 	const updateDirectIntegrations = async (): Promise<void> => {
 		if (destroyed || !connectionsConfig || saving) return;
 		const res = await setConnectionsConfig(localStorage.token, connectionsConfig).catch((error) => {
@@ -206,170 +190,105 @@
 	const deleteConnectionHandler = (idx: number): Promise<boolean> =>
 		saveConnections((servers ?? []).filter((_, i) => i !== idx));
 
-	let savingTerminals = false;
-	let terminalLoaded = false;
-	let terminalLoadError = false;
-	const loadTerminalConnections = async (): Promise<void> => {
-		terminalLoadError = false;
-		try {
-			const res = await getTerminalServerConnections(localStorage.token, loadAbort.signal);
-			if (!destroyed) {
-				terminalConnections = structuredClone(res.TERMINAL_SERVER_CONNECTIONS);
-				terminalLoaded = true;
-			}
-		} catch {
-			if (!destroyed) {
-				terminalLoadError = true;
-				toast.error($i18n.t('Connection failed'));
-			}
-		}
+	const refreshMachineStores = async (): Promise<void> => {
+		const token = localStorage.token;
+		const system = await getMachines(token);
+		if (destroyed || token !== localStorage.token) return;
+		const entries = system.map((machine) => ({
+			...machine,
+			url: `${WEBUI_API_BASE_URL}/machines/${encodeURIComponent(machine.id)}`,
+			key: token
+		}));
+		machines.set(entries);
+		terminalServers.update((current) => [...(current ?? []).filter((t) => !t.id), ...entries]);
 	};
-	const saveTerminalServers = async (
-		next: TerminalConnection[] = terminalConnections
-	): Promise<boolean> => {
-		if (savingTerminals || destroyed || !terminalLoaded) return false;
-		savingTerminals = true;
-		try {
-			const res = await setTerminalServerConnections(localStorage.token, {
-				TERMINAL_SERVER_CONNECTIONS: structuredClone(next)
-			});
-			if (!res || !Array.isArray(res.TERMINAL_SERVER_CONNECTIONS))
-				throw new Error('Failed to save terminals');
-			if (!destroyed) {
-				terminalConnections = res.TERMINAL_SERVER_CONNECTIONS;
-				toast.success($i18n.t('Terminal servers saved'));
-			}
-			try {
-				const system = await getTerminalServers(localStorage.token, loadAbort.signal, true);
-				if (!destroyed)
-					terminalServers.set([
-						...($terminalServers ?? []).filter((t) => !t.id),
-						...system.map((t) => ({
-							id: t.id,
-							url: `${WEBUI_API_BASE_URL}/terminals/${t.id}`,
-							name: t.name,
-							key: localStorage.token,
-							contexts: t.contexts ?? {},
-							config: t.config ?? {}
-						}))
-					]);
-			} catch {
-				if (!destroyed) toast.error($i18n.t('Connection failed'));
-			}
-			return true;
-		} catch {
-			if (!destroyed) toast.error($i18n.t('Failed to save terminal servers'));
-			return false;
-		} finally {
-			savingTerminals = false;
-		}
-	};
-	const addTerminalConnection = (server: TerminalConnection): Promise<boolean> =>
-		saveTerminalServers([
-			...terminalConnections,
-			{ ...server, id: server.id ?? crypto.randomUUID() }
-		]);
-	const updateTerminalConnection = (idx: number, updated: TerminalConnection): Promise<boolean> =>
-		saveTerminalServers(
-			terminalConnections.map((c, i) =>
-				i === idx ? { ...c, ...updated, id: updated.id ?? c.id } : c
-			)
-		);
-	const removeTerminalConnection = (idx: number): Promise<boolean> =>
-		saveTerminalServers(terminalConnections.filter((_, i) => i !== idx));
-	const toggleTerminalConnection = (idx: number): Promise<boolean> =>
-		saveTerminalServers(
-			terminalConnections.map((c, i) => (i === idx ? { ...c, enabled: c.enabled === false } : c))
-		);
-	const submitTerminalConnection = async (
-		c: TerminalConnection & { enabled: boolean }
-	): Promise<boolean> => {
-		const idx = editTerminalIdx;
-		const saved = await (idx === null
-			? addTerminalConnection(c)
-			: updateTerminalConnection(idx, c));
-		return saved;
-	};
-	const deleteTerminalConnection = async (): Promise<boolean> => {
-		const idx = editTerminalIdx;
-		if (idx === null) return false;
-		const saved = await removeTerminalConnection(idx);
-		return saved;
-	};
-	const saveMachines = async () => {
-		const res = await setMachineConnections(localStorage.token, {
-			MACHINE_CONNECTIONS: machineConnections
-		}).catch((err) => {
-			toast.error($i18n.t('Failed to save machines'));
-			return null;
-		});
 
-		if (res) {
+	const saveMachines = async (next: MachineConnection[]): Promise<void> => {
+		if (destroyed || savingMachines || machineConnections === null) {
+			throw new Error($i18n.t('Failed to save machines'));
+		}
+		savingMachines = true;
+		try {
+			const res = await setMachineConnections(localStorage.token, { MACHINE_CONNECTIONS: next });
+			if (destroyed) return;
+			machineConnections = res.MACHINE_CONNECTIONS;
 			toast.success($i18n.t('Machines saved'));
-			await config.set(await getBackendConfig());
-
-			// Refresh the machines store so changes are reflected immediately
-			const systemMachines = await getMachines(localStorage.token);
-			const systemEntries = systemMachines.map((t) => ({
-				...t,
-				url: `${WEBUI_API_BASE_URL}/machines/${t.id}`,
-				name: t.name,
-				key: localStorage.token,
-				config: t.config ?? {}
-			}));
-			machines.set(systemEntries as any);
+			await Promise.all([
+				refreshMachineStores(),
+				getBackendConfig(localStorage.token).then((value) => {
+					if (!destroyed) config.set(value);
+				})
+			]).catch(() => toast.error($i18n.t('Connection failed')));
+		} finally {
+			savingMachines = false;
 		}
 	};
 
-	const addMachineConnection = async (server: MachineConnection) => {
-		if (/^(ssh|local):\/\//.test(String(server.url ?? ''))) {
-			// Installed over SSH or on this computer: the backend already saved the machine.
-			// Reload the list, then apply the rest of the form (name, access, options) to it.
-			const res = await getMachineConnections(localStorage.token).catch(() => null);
-			machineConnections = (res?.MACHINE_CONNECTIONS ?? machineConnections) as MachineConnection[];
-			machineConnections = (machineConnections ?? []).map((c) =>
-				c.id === server.id
-					? {
-							...c,
-							...server,
-							name: server.name || c.name, // an empty Name keeps the default the backend picked
-							url: c.url,
-							key: c.key,
-							ssh: c.ssh,
-							local: c.local
-						}
-					: c
-			);
-			await saveMachines();
-			return;
+	const sameMachine = (a: MachineConnection, b: MachineConnection): boolean =>
+		a === b || Boolean(a.id && a.id === b.id);
+
+	const submitMachine = async (server: MachineConnection): Promise<void> => {
+		const selected = editingMachine;
+		const entries = machineConnections;
+		if (!entries) throw new Error($i18n.t('Failed to load machines'));
+		// SSH and local installs already exist on the backend. Keep their assigned URL and key.
+		if (!selected && (server.ssh || server.local)) {
+			const { MACHINE_CONNECTIONS } = await getMachineConnections(localStorage.token, loadAbort.signal);
+			const installed = MACHINE_CONNECTIONS.find((entry) => entry.id === server.id);
+			if (!installed) throw new Error($i18n.t('Failed to load machines'));
+			const updated = {
+				...installed,
+				...server,
+				name: server.name || installed.name,
+				url: installed.url,
+				key: installed.key,
+				ssh: installed.ssh,
+				local: installed.local
+			};
+			await saveMachines(MACHINE_CONNECTIONS.map((entry) => entry === installed ? updated : entry));
+		} else if (selected) {
+			const current = entries.find((entry) => sameMachine(entry, selected));
+			if (!current) throw new Error($i18n.t('Failed to load machines'));
+			await saveMachines(entries.map((entry) => entry === current ? server : entry));
+		} else {
+			await saveMachines([...entries, server]);
 		}
-		machineConnections = [...(machineConnections ?? []), { ...server, id: server.id ?? uuidv4() }];
-		saveMachines();
 	};
 
-	const updateMachineConnection = (idx: number, updated: MachineConnection) => {
-		machineConnections = (machineConnections ?? []).map((c, i) =>
-			i === idx ? { ...c, ...updated, id: updated.id ?? c.id } : c
-		);
-		saveMachines();
+	const deleteMachine = async (): Promise<void> => {
+		const selected = editingMachine;
+		if (!selected || !machineConnections) return;
+		if (selected.ssh || selected.local) {
+			// AddMachineModal already removed the managed machine through its dedicated endpoint.
+			machineConnections = machineConnections.filter((entry) => !sameMachine(entry, selected));
+			await refreshMachineStores();
+		} else {
+			await saveMachines(machineConnections.filter((entry) => !sameMachine(entry, selected)));
+		}
 	};
 
-	const removeMachineConnection = (idx: number) => {
-		machineConnections = (machineConnections ?? []).filter((_, i) => i !== idx);
-		saveMachines();
+	const toggleMachine = async (machine: MachineConnection): Promise<void> => {
+		if (!machineConnections) return;
+		try {
+			await saveMachines(machineConnections.map((entry) =>
+				sameMachine(entry, machine) ? { ...entry, enabled: entry.enabled === false } : entry
+			));
+		} catch (error) {
+			toast.error(String(error));
+			machineConnections = [...machineConnections];
+		}
 	};
 
 	onMount(async () => {
 		$socket?.on('events', machinesChanged);
 
 		const [machineRes] = await Promise.all([
-			getMachineConnections(localStorage.token).catch(() => null),
-			loadConnections(),
-			loadTerminalConnections()
+			getMachineConnections(localStorage.token, loadAbort.signal).catch(() => null),
+			loadConnections()
 		]);
 		if (destroyed) return;
 		if (machineRes) {
-			machineConnections = (machineRes.MACHINE_CONNECTIONS ?? []) as MachineConnection[];
+			machineConnections = machineRes.MACHINE_CONNECTIONS;
 		} else {
 			toast.error($i18n.t('Failed to load machines'));
 		}
@@ -383,9 +302,10 @@
 	// An SSH install or upgrade finished (here or in another tab): show the machine's new state.
 	const machinesChanged = async (event: { data?: { type?: string } }) => {
 		if (event?.data?.type !== 'machines:changed') return;
-		const res = await getMachineConnections(localStorage.token).catch(() => null);
-		if (res?.MACHINE_CONNECTIONS) {
-			machineConnections = res.MACHINE_CONNECTIONS as MachineConnection[];
+		const previous = machineConnections;
+		const res = await getMachineConnections(localStorage.token, loadAbort.signal).catch(() => null);
+		if (!destroyed && previous === machineConnections && res?.MACHINE_CONNECTIONS) {
+			machineConnections = res.MACHINE_CONNECTIONS;
 		}
 	};
 
@@ -411,37 +331,17 @@
 
 <AddMachineModal
 	bind:show={showAddMachineModal}
-	edit={editMachineIdx !== null}
-	connection={editMachineIdx !== null ? (machineConnections?.[editMachineIdx] ?? null) : null}
+	edit={editingMachine !== null}
+	connection={editingMachine}
 	allowLocal={!(machineConnections ?? []).some((c) => c.local)}
 	initialTarget={addMachineTarget}
-	onSubmit={(c: MachineConnection) => {
-		if (editMachineIdx !== null) {
-			updateMachineConnection(editMachineIdx, c);
-			editMachineIdx = null;
-		} else {
-			addMachineConnection(c);
-		}
-	}}
-	onDelete={() => {
-		if (editMachineIdx !== null) {
-			removeMachineConnection(editMachineIdx);
-			editMachineIdx = null;
-		}
-	}}
+	onSubmit={submitMachine}
+	onDelete={deleteMachine}
 />
 
 {#if showMachine && machineConnection}
 	<UserMachinesModal bind:show={showMachine} {machineId} connections={[machineConnection]} />
 {/if}
-
-<AddTerminalServerModal
-	bind:show={showAddTerminalModal}
-	edit={editTerminalIdx !== null}
-	connection={editTerminalIdx !== null ? terminalConnections[editTerminalIdx] : null}
-	onSubmit={submitTerminalConnection}
-	onDelete={deleteTerminalConnection}
-/>
 
 <form
 	class="flex h-full flex-col justify-between text-sm"
@@ -588,10 +488,10 @@
 							<Tooltip content={$i18n.t('Add Machine')}>
 								<button
 									aria-label={$i18n.t('Add Machine')}
-									disabled={machineConnections === null}
+									disabled={savingMachines || machineConnections === null}
 									class="flex size-6 items-center justify-center rounded-lg text-base-400 transition-colors hover:bg-base-1000/5 hover:text-base-900 disabled:opacity-50 disabled:pointer-events-none dark:text-base-600 dark:hover:bg-base-0/5 dark:hover:text-base-0"
 									on:click={() => {
-										editMachineIdx = null;
+										editingMachine = null;
 										showAddMachineModal = true;
 									}}
 									type="button"
@@ -622,7 +522,7 @@
 												<button
 													type="button"
 													on:click={() => {
-														editMachineIdx = idx;
+														editingMachine = connection;
 														showAddMachineModal = true;
 													}}
 													class="outline-hidden w-full min-w-0 truncate text-start cursor-pointer bg-transparent text-xs text-base-800 dark:text-base-200 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white"
@@ -654,7 +554,7 @@
 												aria-label={$i18n.t('Configure')}
 												class="self-center p-1 bg-transparent hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-lg transition"
 												on:click={() => {
-													editMachineIdx = idx;
+													editingMachine = connection;
 													showAddMachineModal = true;
 												}}
 												type="button"
@@ -672,12 +572,8 @@
 												id={`terminal-${idx}-control`}
 												state={connection?.enabled !== false}
 												ariaLabel={`${$i18n.t('Enabled')}: ${connection.name || (connection.local ? $i18n.t('Local') : connection.url) || $i18n.t('New Machine')}`}
-												on:change={() => {
-													machineConnections = (machineConnections ?? []).map((c, i) =>
-														i === idx ? { ...c, enabled: !(c?.enabled !== false) } : c
-													);
-													saveMachines();
-												}}
+												disabled={savingMachines}
+												on:change={() => toggleMachine(connection)}
 											/>
 										</Tooltip>
 									</div>
@@ -721,109 +617,7 @@
 						{/if}
 					</div>
 				</AdminSettingSection>
-				<AdminSettingSection title={$i18n.t('settings.admin.integrations.sections.terminal.title')}>
-					{#if terminalLoadError}
-						<button type="button" disabled={savingTerminals} on:click={loadTerminalConnections}>{$i18n.t('Retry')}</button>
-					{/if}
-					<div>
-						<div class="mb-2 flex items-center justify-between">
-							<div class="text-xs text-gray-600 dark:text-gray-400">
-								{$i18n.t('settings.admin.integrations.openTerminal.label')}
-							</div>
-
-							<Tooltip content={$i18n.t('settings.admin.integrations.addConnection.label')}>
-								<button
-									aria-label={$i18n.t('settings.admin.integrations.addConnection.label')}
-									class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-900 dark:text-gray-600 dark:hover:bg-white/5 dark:hover:text-white"
-									on:click={() => {
-										editTerminalIdx = null;
-										showAddTerminalModal = true;
-									}}
-									type="button"
-									disabled={savingTerminals || !terminalLoaded}
-								>
-									<Plus />
-								</button>
-							</Tooltip>
-						</div>
-
-						<div class="flex flex-col gap-1.5">
-							{#each terminalConnections as connection, idx}
-								<div class="group/setting-row flex w-full gap-2 items-center">
-									<Tooltip className="w-full relative" content={''} placement="top-start">
-										<div class="flex w-full">
-											<div
-												class="flex-1 relative flex gap-1.5 items-center {connection?.enabled ===
-												false
-													? 'opacity-50'
-													: ''}"
-											>
-												<Tooltip
-													content={$i18n.t('settings.admin.integrations.sections.terminal.title')}
-												>
-													<Cloud className="size-4" strokeWidth="1.5" />
-												</Tooltip>
-
-												<label
-													for={`terminal-${idx}-control`}
-													class="outline-hidden w-full bg-transparent text-xs text-gray-600 dark:text-gray-400 transition-colors duration-150 group-hover/setting-row:text-gray-900 group-focus-within/setting-row:text-gray-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white group-has-[button[id$=-control]:enabled]/setting-row:cursor-pointer group-has-[button[id$=-control]:disabled]/setting-row:cursor-not-allowed"
-												>
-													{connection.name || connection.url || $i18n.t('New Terminal')}
-												</label>
-											</div>
-										</div>
-									</Tooltip>
-
-									<div class="flex gap-1 items-center">
-										<Tooltip content={$i18n.t('Configure')}>
-											<button
-												class="self-center p-1 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 rounded-lg transition"
-												on:click={() => {
-													editTerminalIdx = idx;
-													showAddTerminalModal = true;
-												}}
-												type="button"
-											>
-												<Cog6 />
-											</button>
-										</Tooltip>
-
-										<Tooltip
-											content={connection?.enabled !== false
-												? $i18n.t('Enabled')
-												: $i18n.t('Disabled')}
-										>
-											<Switch
-												id={`terminal-${idx}-control`}
-												state={connection?.enabled !== false}
-												on:change={() => toggleTerminalConnection(idx)}
-												disabled={savingTerminals}
-											/>
-										</Tooltip>
-									</div>
-								</div>
-							{/each}
-						</div>
-
-						{#if terminalConnections.length === 0}
-							<div class="text-[0.6875rem] text-gray-400 dark:text-gray-600">
-								{$i18n.t('No terminal connections configured.')}
-							</div>
-						{/if}
-
-						<div class="mt-1 text-[0.6875rem] text-gray-400 dark:text-gray-600">
-							{$i18n.t(
-								'Connect to Open Terminal instances. Admins and users granted access can use file browsing and terminal tools through these servers.'
-							)}
-						</div>
-						<a
-							class="mt-0.5 block text-[0.6875rem] text-gray-500 underline hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-300"
-							href="https://github.com/open-webui/open-terminal"
-							target="_blank">{$i18n.t('Learn more about Open Terminal')} ↗</a
-						>
-					</div>
-				</AdminSettingSection>
-			</fieldset>
+				</fieldset>
 
 			<AdminSettingSection title={$i18n.t('settings.admin.integrations.sections.knowledge.title')}>
 				<ExternalKnowledge bind:loaded={knowledgeLoaded} />

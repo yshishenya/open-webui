@@ -42,7 +42,7 @@
 	export let edit = false;
 	export let connection: any = null;
 	export let onSubmit: Function = () => {};
-	export let onDelete: () => void = () => {};
+	export let onDelete: () => void | Promise<void> = () => {};
 	// Offer the Local type (experimental): Open WebUI runs Open Terminal on its own server.
 	export let allowLocal = true;
 	/** Type to start on when adding; Local applies only once it is known to be available. */
@@ -135,7 +135,7 @@
 		forwardCookies = connection?.forward_cookies ?? false;
 		path = connection?.path ?? '/openapi.json';
 		serverType = connection?.server_type ?? null;
-		accessGrants = connection?.config?.access_grants ?? [];
+		accessGrants = structuredClone(connection?.config?.access_grants ?? []);
 		chatUploads = connection ? (connection.config?.chat_uploads ?? 'default') : 'filesystem';
 		const current = connection?.ssh ?? connection?.local;
 		openTerminalVersion =
@@ -496,7 +496,7 @@
 					return;
 				}
 			}
-			onDelete();
+			await onDelete();
 			show = false;
 		});
 </script>

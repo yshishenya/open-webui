@@ -2,6 +2,7 @@
 	import type {
 		ChannelDetail,
 		ChannelDisplayMessage,
+		ChannelMessageResponse,
 		ChannelMessageInput,
 		ChannelMessageEvent
 	} from '$lib/utils/airis/channel-types';
@@ -95,7 +96,7 @@
 	export let typingUsers: ChannelMessageEvent['user'][] = [];
 	export let inputLoading = false;
 
-	export let onSubmit: (value: ChannelMessageInput) => void | Promise<void> = () => {};
+	export let onSubmit: (value: ChannelMessageInput) => Promise<ChannelMessageResponse | null> = async () => null;
 	export let onChange: () => void | Promise<void> = () => {};
 	export let onStop: () => void | Promise<void> = () => {};
 

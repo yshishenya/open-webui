@@ -166,19 +166,11 @@ export const setToolServerConnections = async (
 		readToolServersConfig
 	);
 
-export {
-	putOrchestratorPolicy,
-	getOrchestratorPolicy,
-	putOrchestratorLifecycle,
-	getOrchestratorLifecycle,
-	refreshOrchestratorTerminals
-} from '$lib/utils/airis/terminal_connection_request';
-
 /**
  * Detect whether a terminal server URL points to an Orchestrator or a direct
  * Open Terminal instance.
  *
- * - GET {url}/api/v1/policies → 200 → "orchestrator"
+ * - GET {url}/api/v1/terminals/templates → 200 → "orchestrator"
  * - GET {url}/api/config      → 200 → "terminal"
  * - Neither                         → null
  */
@@ -192,9 +184,9 @@ export const detectTerminalServerType = async (
 		headers['Authorization'] = `Bearer ${key}`;
 	}
 
-	// Orchestrators expose a policies API; plain terminals don't.
+	// Orchestrators expose a templates API; plain terminals don't.
 	try {
-		const res = await fetch(`${baseUrl}/api/v1/policies`, { headers });
+		const res = await fetch(`${baseUrl}/api/v1/terminals/templates`, { headers });
 		if (res.ok) return 'orchestrator';
 	} catch {
 		// ignore

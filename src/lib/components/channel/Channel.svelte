@@ -3,7 +3,8 @@
 		ChannelMessageEvent,
 		ChannelDetail,
 		ChannelDisplayMessage,
-		ChannelMessageInput
+		ChannelMessageInput,
+		ChannelMessageResponse
 	} from '$lib/utils/airis/channel-types';
 	import type RichTextInput from '../common/RichTextInput.svelte';
 	import { getPageContext } from '$lib/utils/page';
@@ -370,9 +371,9 @@
 		}
 	};
 
-	const submitHandler = async ({ content, data, channel_id, reply_to_message }: ChannelMessageInput): Promise<void> => {
+	const submitHandler = async ({ content, data, channel_id, reply_to_message }: ChannelMessageInput): Promise<ChannelMessageResponse | null> => {
 		if (!messages || (!content && (data?.files ?? []).length === 0)) {
-			return;
+			return null;
 		}
 
 		const tempId = uuidv4();

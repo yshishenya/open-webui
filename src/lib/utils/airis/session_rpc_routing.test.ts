@@ -54,8 +54,12 @@ const setup = (background = false, extra: Record<string, unknown> = {}) => {
 	const focus = vi.fn(async () => ({ isFocused: !background }));
 	const context = {
 		$chatId: 'temporary:current',
+		$openEmbeddedChatIds: new Set<string>(),
+		$temporaryChat: false,
+		CSS: { escape: (id: string) => id },
+		notify,
 		$socket: { id: 'fixture-session', emit },
-		document: { visibilityState: background ? 'hidden' : 'visible' },
+		document: { visibilityState: background ? 'hidden' : 'visible', querySelector: () => null },
 		window: { electronAPI: { send: focus } },
 		tick: async () => {},
 		isTemporaryChatId,

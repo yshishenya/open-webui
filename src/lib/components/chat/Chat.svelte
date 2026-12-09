@@ -15,6 +15,7 @@
 		type BillingBlockedDetail
 	} from '$lib/utils/airis/billing_block';
 	import { parseWsBillingBlockedDetail } from '$lib/utils/airis/ws_billing_block';
+	import type { GoogleDriveFile } from '$lib/utils/google-drive-picker';
 	import { getChatDispatch } from '$lib/apis/airis/chat_dispatch';
 	import {
 		readPendingDispatch,
@@ -2323,7 +2324,9 @@
 		}
 
 		if (event.chat_id === $chatId) {
+			const eventHistory = history;
 			await tick();
+			if (event.chat_id !== $chatId || history !== eventHistory) return;
 			const type = event?.data?.type ?? null;
 			if (type === 'typing') {
 				const sender = event.user;
@@ -2368,6 +2371,8 @@
 			if (type === 'chat:list') {
 				return;
 			}
+			if ($chatId !== event.chat_id) return;
+			const messageHistory = history;
 			let message = history.messages[event.message_id];
 			if (message) message = { ...message };
 
@@ -2415,7 +2420,7 @@
 						await drainStreamQueues(event.chat_id, false);
 					}
 					return;
-				} else if ((type === 'chat:runs:cancel' || type === 'chat:tasks:cancel')) {
+				} else if (type === 'chat:runs:cancel' || type === 'chat:tasks:cancel') {
 					delete messageStreams[event.message_id];
 					for (const interaction of browserInteractions) {
 						if (interaction.messageId === event.message_id) {
@@ -2427,14 +2432,21 @@
 					if (data?.output) {
 						message.output = data.output;
 					}
+					history.messages[event.message_id] = message;
+					clearContextCompaction(message.id);
 					if (!event.shared && event.message_id === history.currentId) {
+						const hadRuns = !!runIds?.length;
 						runIds = null;
-						finishResponseGroup(history, message.id);
-						clearContextCompaction(message.id);
-						await processNextInQueue($chatId);
+						for (const id of history.messages[message.parentId]?.childrenIds ?? []) {
+							if (history.messages[id]?.parentId === message.parentId) clearContextCompaction(id);
+						}
+						if (finishResponseGroup(history, message.id) || hadRuns) {
+							await processNextInQueue(event.chat_id);
+						}
 					} else {
 						message.done = true;
 					}
+					return;
 				} else if (type === 'chat:message:delta' || type === 'message') {
 					message.content += data.content;
 				} else if (type === 'chat:message' || type === 'replace') {
@@ -2602,7 +2614,9 @@
 					console.log('Unknown message type', data);
 				}
 
-				if (message) history.messages[event.message_id] = message;
+				if (message && event.chat_id === $chatId && history === messageHistory) {
+					history.messages[event.message_id] = message;
+				}
 			}
 		} else {
 			// Non-active chat completion: queue stays in the global store.
@@ -2879,16 +2893,7 @@
 
 	// File upload functions
 
-	const uploadGoogleDriveFile = async (fileData) => {
-		console.log('Starting uploadGoogleDriveFile with:', {
-			id: fileData.id,
-			name: fileData.name,
-			url: fileData.url,
-			headers: {
-				Authorization: `Bearer ${token}`
-			}
-		});
-
+	const uploadGoogleDriveFile = async (fileData: GoogleDriveFile): Promise<void> => {
 		// Validate input
 		if (!fileData?.id || !fileData?.name || !fileData?.url || !fileData?.headers?.Authorization) {
 			throw new Error('Invalid file data provided');
@@ -6189,7 +6194,7 @@
 		if (!responseFailed) toast.error(errorMessage);
 	};
 
-	const stopResponse = async (processQueue = true, messageId = history.currentId) => {
+	const stopResponse = async (processQueue = true, messageId: string | null = history.currentId): Promise<void> => {
 		const responseMessage = messageId ? history.messages[messageId] : null;
 		if (responseMessage && (responseMessage.user_id ?? chat?.user_id ?? $user?.id) !== $user?.id)
 			return;
@@ -6199,33 +6204,53 @@
 		const stoppedHistory = history;
 		const stoppedChatId = $chatId;
 		const stoppedRunIds = runIds;
+		const stoppedController = generationController;
 		const hasRunIds = (runIds?.length ?? 0) > 0;
 		const hasPendingAssistantResponse =
 			!!$chatId &&
 			(hasRunIds || (responseMessage?.role === 'assistant' && responseMessage?.done !== true));
 
 		if (hasRunIds || hasPendingAssistantResponse) {
-			if ($chatId) {
-				await cancelRunsByChatId(localStorage.token, $chatId).catch((error) => {
-					toast.error(`${error}`);
-					return null;
-				});
-			} else {
-				for (const runId of runIds) {
-					const res = await cancelRun(localStorage.token, runId).catch((error) => {
-						toast.error(`${error}`);
-						return null;
-					});
+			try {
+				if (stoppedChatId) {
+					const result = await cancelRunsByChatId(localStorage.token, stoppedChatId);
+					if (result?.status !== true) {
+						toast.error($i18n.t('Something went wrong :/'));
+						return;
+					}
+				} else {
+					for (const id of stoppedRunIds ?? []) {
+						const result = await cancelRun(localStorage.token, id);
+						if (result?.status !== true) {
+							toast.error($i18n.t('Something went wrong :/'));
+							return;
+						}
+					}
 				}
+			} catch (error) {
+				toast.error(`${error}`);
+				return;
 			}
 
-			if (history !== stoppedHistory || $chatId !== stoppedChatId || runIds !== stoppedRunIds) return;
+			if (
+				history !== stoppedHistory ||
+				$chatId !== stoppedChatId ||
+				runIds !== stoppedRunIds ||
+				generationController !== stoppedController
+			) return;
 			runIds = null;
 
-			for (const id of history.messages[responseMessage?.parentId]?.childrenIds ?? []) {
-				if (history.messages[id]?.role === 'assistant') delete messageStreams[id];
+			for (const id of history.messages[responseMessage?.parentId ?? '']?.childrenIds ?? []) {
+				const sibling = history.messages[id];
+				if (sibling?.role === 'assistant' && sibling.parentId === responseMessage?.parentId) {
+					delete messageStreams[id];
+					clearContextCompaction(id);
+				}
 			}
-			if (messageId) delete messageStreams[messageId];
+			if (messageId) {
+				delete messageStreams[messageId];
+				clearContextCompaction(messageId);
+			}
 			finishResponseGroup(history, messageId);
 			history = history;
 
@@ -6746,7 +6771,6 @@
 				timestamp: Date.now()
 			}
 		}}
-		shareEnabled={!!history.currentId}
 		readOnly={isShared}
 		temporary={$temporaryChat}
 		scrollToTop={!isNearTop ? scrollToTop : null}

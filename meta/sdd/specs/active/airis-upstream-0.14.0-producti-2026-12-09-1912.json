@@ -2,7 +2,7 @@
   "spec_id": "airis-upstream-0.14.0-producti-2026-12-09-1912",
   "title": "Airis upstream 0.14.0 production release 2026-12-09",
   "generated": "2026-12-09T18:12:20.821324Z",
-  "last_updated": "2026-12-09T18:14:15.956088Z",
+  "last_updated": "2026-12-09T18:26:22.087498Z",
   "metadata": {
     "template": "simple",
     "complexity": "high",
@@ -25,7 +25,7 @@
         "phase-2"
       ],
       "total_tasks": 4,
-      "completed_tasks": 0,
+      "completed_tasks": 1,
       "metadata": {}
     },
     "phase-1": {
@@ -38,7 +38,7 @@
         "task-1-2"
       ],
       "total_tasks": 2,
-      "completed_tasks": 0,
+      "completed_tasks": 1,
       "metadata": {}
     },
     "phase-2": {
@@ -57,6 +57,26 @@
     "task-1-1": {
       "type": "task",
       "title": "\u0418\u043d\u0442\u0435\u0433\u0440\u0438\u0440\u043e\u0432\u0430\u0442\u044c Open WebUI 0.14.0 \u0438 \u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0430\u0446\u0438\u044e Airis \u0438\u0437 PR 391",
+      "status": "completed",
+      "parent": "phase-1",
+      "children": [],
+      "dependencies": {
+        "blocks": [],
+        "blocked_by": [],
+        "depends": []
+      },
+      "total_tasks": 1,
+      "completed_tasks": 1,
+      "metadata": {
+        "started_at": "2026-12-09T18:14:15.274625Z",
+        "completed_at": "2026-12-09T18:26:20.854191Z",
+        "needs_journaling": true,
+        "status_note": "Both parents verified in f433c7be43, PR 392, no unmerged entries."
+      }
+    },
+    "task-1-2": {
+      "type": "task",
+      "title": "\u0421\u043e\u0431\u0440\u0430\u0442\u044c \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0438\u0442\u043e\u0433\u043e\u0432\u044b\u0439 \u043e\u0431\u0440\u0430\u0437, \u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\u0438\u044e, \u043e\u043f\u043b\u0430\u0442\u0443 \u0438 \u0447\u0430\u0442",
       "status": "in_progress",
       "parent": "phase-1",
       "children": [],
@@ -68,23 +88,9 @@
       "total_tasks": 1,
       "completed_tasks": 0,
       "metadata": {
-        "started_at": "2026-12-09T18:14:15.274625Z"
+        "started_at": "2026-12-09T18:26:22.087300Z",
+        "status_note": "Validating merged frontend and backend, isolated migration completed."
       }
-    },
-    "task-1-2": {
-      "type": "task",
-      "title": "\u0421\u043e\u0431\u0440\u0430\u0442\u044c \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0438\u0442\u043e\u0433\u043e\u0432\u044b\u0439 \u043e\u0431\u0440\u0430\u0437, \u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\u0438\u044e, \u043e\u043f\u043b\u0430\u0442\u0443 \u0438 \u0447\u0430\u0442",
-      "status": "pending",
-      "parent": "phase-1",
-      "children": [],
-      "dependencies": {
-        "blocks": [],
-        "blocked_by": [],
-        "depends": []
-      },
-      "total_tasks": 1,
-      "completed_tasks": 0,
-      "metadata": {}
     },
     "task-2-1": {
       "type": "task",

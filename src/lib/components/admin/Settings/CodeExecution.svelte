@@ -82,9 +82,9 @@
 		'w-full rounded-lg border border-base-100/50 bg-base-50/40 px-2 py-1.5 text-xs text-base-700 outline-hidden transition-colors placeholder:text-base-300 focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:placeholder:text-base-700 dark:focus:border-blue-500';
 
 	const submitHandler = async (): Promise<void> => {
-		await setCodeExecutionConfig(localStorage.token, config);
+		const res = await setCodeExecutionConfig(localStorage.token, config);
 		if (res) {
-			savedConfig = structuredClone(config);
+			savedConfig = structuredClone(res);
 		}
 	};
 
