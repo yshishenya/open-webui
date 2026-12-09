@@ -2075,14 +2075,13 @@ async def _fetch_url(url: str, max_size_mb: int | str | None) -> dict:
                 except ValueError:
                     pass
 
-            if first_chunk:
-                chunks.append(first_chunk)
-                total += len(first_chunk)
-                if max_bytes and total > max_bytes:
-                    raise HTTPException(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        detail=ERROR_MESSAGES.FILE_TOO_LARGE(size=f'{max_size_mb} MB'),
-                    )
+            chunks.append(first_chunk)
+            total += len(first_chunk)
+            if max_bytes and total > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=ERROR_MESSAGES.FILE_TOO_LARGE(size=f'{max_size_mb} MB'),
+                )
 
             async for chunk in iterator:
                 if not chunk:

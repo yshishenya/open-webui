@@ -278,6 +278,17 @@ async def _read_connector_metadata(url: str, origins: set[URL]) -> dict | None:
         return data if isinstance(data, dict) else None
 
 
+def _configured_connector_origins(url: str, connections: list[dict]) -> set[URL]:
+    """Allow private connections only to the saved connector and its configured issuer."""
+    configured = next((c for c in connections if c.get('type') == 'mcp' and c.get('url') == url), None)
+    if not configured or not (configured.get('config') or {}).get('enable', True):
+        return set()
+    origins = {URL(url).origin()}
+    if issuer := (configured.get('info') or {}).get('oauth_server_url'):
+        origins.add(URL(issuer).origin())
+    return origins
+
+
 @router.post('/connectors/auth')
 async def get_connector_auth(request: Request, form_data: ConnectorAuthForm, user=Depends(get_admin_user)):
     """How an MCP server wants to be signed in to, read from the server itself.
@@ -291,14 +302,8 @@ async def get_connector_auth(request: Request, form_data: ConnectorAuthForm, use
 
     url = form_data.url
     connections = await Config.get('tool_server.connections', []) or []
-    # Private targets come only from the selected connector and its configured OAuth issuer.
-    configured = next((c for c in connections if c.get('type') == 'mcp' and c.get('url') == url), None)
     try:
-        origins: set[URL] = set()
-        if configured and (configured.get('config') or {}).get('enable', True):
-            origins.add(URL(url).origin())
-            if issuer := (configured.get('info') or {}).get('oauth_server_url'):
-                origins.add(URL(issuer).origin())
+        origins = _configured_connector_origins(url, connections)
         async with asyncio.timeout(AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST):
             async with _connector_probe(url, origins, initialize=True) as response:
                 fallback = 'bearer' if response.status in (401, 403) else 'none'
