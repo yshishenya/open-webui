@@ -148,6 +148,8 @@ const waitForRender = (element: HTMLElement) =>
 	new Promise<void>((resolve) => {
 		const done = () => {
 			observer.disconnect();
+			clearTimeout(timer);
+			clearTimeout(deadline);
 			resolve();
 		};
 		let timer = setTimeout(done, 1000);
@@ -156,10 +158,11 @@ const waitForRender = (element: HTMLElement) =>
 			timer = setTimeout(done, 1000);
 		});
 		observer.observe(element, { childList: true, subtree: true });
-		setTimeout(done, 10000);
+		const deadline = setTimeout(done, 10000);
 	});
 
-export const saveChatPdf = async (container: HTMLElement, filename: string) => {
+export const saveChatPdf = async (container: HTMLElement | null, filename: string) => {
+	if (!container) throw new Error('Chat preview is unavailable');
 	// Equations, diagrams, and multi-model responses render after the messages mount.
 	await waitForRender(container);
 

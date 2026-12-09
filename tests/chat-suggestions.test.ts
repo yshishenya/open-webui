@@ -5,9 +5,13 @@ import { writable } from 'svelte/store';
 import { expect, it, vi } from 'vitest';
 import Suggestions from '../src/lib/components/chat/Suggestions.svelte';
 import ChatPlaceholder from '../src/lib/components/chat/ChatPlaceholder.svelte';
-import { config, models, user } from '../src/lib/stores';
+import { config, models, refreshActivity, user } from '../src/lib/stores';
 import type { Model, SuggestionPrompt } from '../src/lib/utils/airis/model-types';
 import type { FrontendConfig } from '../src/lib/utils/airis/frontend-contracts';
+
+vi.mock('$lib/apis/activity', () => ({
+	getActivity: async () => ({ items: [], more_waiting: false })
+}));
 
 vi.hoisted(() => {
 	vi.stubGlobal('APP_VERSION', 'test');
@@ -86,6 +90,7 @@ it('selects active model, catalog model or configured defaults on the actual emp
 		},
 		default_prompt_suggestions: [{ title: ['Default task', ''], content: 'Default content' }]
 	};
+	await refreshActivity();
 	config.set(defaults);
 	user.set(null);
 	models.set([

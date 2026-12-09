@@ -104,7 +104,7 @@
 		showFullMessages = true;
 		await tick();
 		try {
-			await saveChatPdf(document.getElementById('full-messages-container')!, filename);
+			await saveChatPdf(document.getElementById('full-messages-container'), filename);
 		} finally {
 			showFullMessages = false;
 		}
