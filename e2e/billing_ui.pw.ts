@@ -20,7 +20,7 @@ const period = { currency: 'RUB', topup_kopeks: 50000, spent_kopeks: 1000, refun
 test.beforeAll(async () => {
 	const api = await request.newContext({ baseURL: apiURL });
 	const response = await api.post('/api/v1/auths/signin', {
-		data: { email: 'analytics-ui-user@example.com', password: 'local-test-only' }
+		data: { email: 'fullpaths-analytics-ui-user@airis.you', password: 'local-test-only' }
 	});
 	expect(response.ok()).toBe(true);
 	token = ((await response.json()) as { token: string }).token;

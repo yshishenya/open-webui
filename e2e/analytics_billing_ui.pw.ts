@@ -1,3 +1,4 @@
+import { verifyFixtureEmail } from './helpers/fixture-email';
 import { test, expect, request, type Page } from '@playwright/test';
 
 // A disposable local app and local accounts only. Provider requests stay blocked.
@@ -56,10 +57,10 @@ test.beforeAll(async () => {
 		throw new Error('Analytics UI fixtures require a disposable local app');
 	const api = await request.newContext({ baseURL: apiURL });
 	for (const [name, email] of [
-		['Admin UI', 'analytics-ui-admin@example.com'],
-		['Ordinary UI', 'analytics-ui-user@example.com']
+		['Admin UI', 'fullpaths-analytics-ui-admin@airis.you'],
+		['Ordinary UI', 'fullpaths-analytics-ui-user@airis.you']
 	]) {
-		await api.post('/api/v1/auths/signup', {
+		const registration = await api.post('/api/v1/auths/signup', {
 			data: {
 				name,
 				email,
@@ -68,6 +69,8 @@ test.beforeAll(async () => {
 				privacy_accepted: true
 			}
 		});
+		expect([202, 400]).toContain(registration.status());
+		if (registration.status() === 202) await verifyFixtureEmail(api, email);
 		const response = await api.post('/api/v1/auths/signin', {
 			data: { email, password: 'local-test-only' }
 		});

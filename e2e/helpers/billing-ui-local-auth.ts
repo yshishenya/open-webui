@@ -15,7 +15,7 @@ export const test = base.extend({
 			throw new Error('Billing UI fixtures require a disposable local app');
 		if (!localToken) {
 			const response = await request.post('/api/v1/auths/signin', {
-				data: { email: 'analytics-ui-user@example.com', password: 'local-test-only' }
+				data: { email: 'fullpaths-analytics-ui-user@airis.you', password: 'local-test-only' }
 			});
 			expect(response.ok()).toBe(true);
 			localToken = ((await response.json()) as { token: string }).token;
