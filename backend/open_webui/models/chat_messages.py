@@ -302,7 +302,8 @@ class ChatMessageTable:
         message.data = {
             key: value
             for key, value in data.items()
-            if key not in ('id', 'user_id', 'output', 'success_checkpoints') and (key not in from_columns or from_columns[key] != value)
+            if key not in ('id', 'user_id', 'output', 'success_checkpoints')
+            and (key not in from_columns or from_columns[key] != value)
         }
         return message
 

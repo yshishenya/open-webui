@@ -13,13 +13,13 @@ from fastapi import HTTPException
 from open_webui.internal.db import Base
 from open_webui.models import chats, groups, users
 from open_webui.models.access_grants import AccessGrant
+from open_webui.models.analytics import AnalyticsBinding, AnalyticsDelivery, AnalyticsEvent, AnalyticsIdentity
+from open_webui.models.billing_wallet import LedgerEntry, Payment, Wallet
 from open_webui.models.chat_views import ChatViewState
 from open_webui.models.comments import Comment, CommentReaction
 from open_webui.models.folder_views import FolderViewState
 from open_webui.models.notifications import Notification
 from open_webui.models.tasks import Task
-from open_webui.models.analytics import AnalyticsBinding, AnalyticsDelivery, AnalyticsEvent, AnalyticsIdentity
-from open_webui.models.billing_wallet import LedgerEntry, Payment, Wallet
 from open_webui.routers import airis_analytics as routes
 from open_webui.utils.airis import analytics as core
 from sqlalchemy import func, select

@@ -1,7 +1,7 @@
 import asyncio
 import base64
-import datetime as dt
 import copy
+import datetime as dt
 import fnmatch
 import hashlib
 import logging
@@ -103,6 +103,7 @@ from open_webui.utils.auth import (
     revoke_user_tokens,
 )
 from open_webui.utils.groups import apply_default_group_assignment
+from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import parse_duration
 from open_webui.utils.validate import validate_image_url
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -146,8 +147,6 @@ class OAuthClientInformationFull(OAuthClientMetadata):
 
     server_metadata: OAuthMetadata | None = None  # Fetched from the OAuth server
 
-
-from open_webui.utils.json_codec import JSONCodec
 
 logging.basicConfig(stream=sys.stdout, level=GLOBAL_LOG_LEVEL)
 log = logging.getLogger(__name__)
@@ -976,7 +975,7 @@ class OAuthSessionRefresher:
                     log.error(f'Failed to refresh token for session {session.id}')
                     return None
 
-            except (aiohttp.ClientError, asyncio.TimeoutError):
+            except (TimeoutError, aiohttp.ClientError):
                 # Transient provider failure: the grant is still valid, keep the session
                 raise
             except Exception as e:
@@ -1336,7 +1335,7 @@ class OAuthClientManager(OAuthSessionRefresher):
                             r.raise_for_status()
                         return None
 
-        except (aiohttp.ClientError, asyncio.TimeoutError):
+        except (TimeoutError, aiohttp.ClientError):
             raise
         except Exception as e:
             log.error(f'Exception during token refresh for client_id {client_id}: {type(e).__name__}')
@@ -1672,7 +1671,7 @@ class OAuthManager(OAuthSessionRefresher):
                             r.raise_for_status()
                         return None
 
-        except (aiohttp.ClientError, asyncio.TimeoutError):
+        except (TimeoutError, aiohttp.ClientError):
             raise
         except Exception as e:
             log.error(f'Exception during token refresh for provider {provider}: {type(e).__name__}')
@@ -1945,7 +1944,7 @@ class OAuthManager(OAuthSessionRefresher):
             headers = {'Accept-Encoding': 'identity'}
             if access_token:
                 headers['Authorization'] = f'Bearer {access_token}'
-            # get_ssrf_safe_session pins the connect-time IP (defeats DNS rebinding); allow_redirects=False keeps validate_url's vet authoritative.
+            # Recheck the destination at connection time.
             async with get_ssrf_safe_session() as session:
                 async with session.get(
                     picture_url,

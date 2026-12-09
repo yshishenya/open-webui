@@ -25,7 +25,7 @@ from open_webui.models.chats import Chats
 from open_webui.models.groups import GroupModel, Groups, GroupHierarchyError
 from open_webui.models.users import UserModel, Users
 from open_webui.runs import stop_item_runs
-from open_webui.utils.auth import decode_token, get_admin_user, get_current_user, get_password_hash, get_verified_user
+from open_webui.utils.auth import get_password_hash
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 

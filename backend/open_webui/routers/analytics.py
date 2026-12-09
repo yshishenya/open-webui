@@ -1,5 +1,5 @@
-import logging
 import datetime as dt
+import logging
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
@@ -416,7 +416,9 @@ async def get_model_overview(
     if start is not None:
         chats = chats.where(ChatMessage.created_at >= start)
     if group_id:
-        chats = chats.where(ChatMessage.user_id.in_(select(GroupMember.user_id).where(GroupMember.group_id == group_id)))
+        chats = chats.where(
+            ChatMessage.user_id.in_(select(GroupMember.user_id).where(GroupMember.group_id == group_id))
+        )
     counts = await Tags.get_tag_counts('chat', chats, db=db)
     tags = sorted(counts, key=lambda tag: (-tag['count'], tag['id']))[:10]
     return ModelOverviewResponse(history=history, tags=[TagEntry(tag=tag['id'], count=tag['count']) for tag in tags])

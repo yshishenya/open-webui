@@ -27,6 +27,7 @@ from open_webui.socket.main import (
     get_event_emitter,
 )
 from open_webui.utils.airis.billing_events import emit_billing_reservation
+from open_webui.utils.audit import log_model_usage
 from open_webui.utils.billing_integration import (
     check_and_enforce_quota,
     estimate_tokens_from_messages,
@@ -35,14 +36,13 @@ from open_webui.utils.billing_integration import (
     track_non_streaming_response,
     track_streaming_response,
 )
-from open_webui.utils.audit import log_model_usage
 from open_webui.utils.chat_id import get_temporary_chat_session_id
 from open_webui.utils.filter import (
     get_filter_functions,
     process_filter_functions,
 )
 from open_webui.utils.json_codec import JSONCodec
-from open_webui.utils.models import check_model_access, get_all_models, add_tether_model
+from open_webui.utils.models import add_tether_model, check_model_access, get_all_models
 from open_webui.utils.payload import apply_system_prompt_to_body, convert_chat_completions_payload_to_ollama
 from open_webui.utils.response import (
     convert_ollama_response_to_chat_completions,

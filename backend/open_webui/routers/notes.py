@@ -28,10 +28,9 @@ from open_webui.models.users import UserModel, UserResponse, Users
 from open_webui.socket.main import close_changed_note_documents, close_note, leave_room_for_users, note_rooms, sio
 from open_webui.utils.access_control import filter_allowed_access_grants, has_permission, validate_access_grants
 from open_webui.utils.access_control.files import has_access_to_note_files
-from open_webui.utils.airis.note_chat import create_or_replay_note_chat, note_chat_id
-
 from open_webui.utils.access_control.folders import has_folder_move_access, has_folder_write_access
 from open_webui.utils.access_control.notes import has_note_access
+from open_webui.utils.airis.note_chat import create_or_replay_note_chat, note_chat_id
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession

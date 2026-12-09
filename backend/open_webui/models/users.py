@@ -295,7 +295,7 @@ class UpdateProfileForm(BaseModel):
     @field_validator('date_of_birth')
     @classmethod
     def check_date_of_birth(cls, v: dt.date | None) -> dt.date | None:
-        if v is not None and v > dt.datetime.now(dt.timezone.utc).date():
+        if v is not None and v > dt.datetime.now(dt.UTC).date():
             raise ValueError('Birth date cannot be in the future')
         return v
 

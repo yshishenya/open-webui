@@ -4,11 +4,11 @@ import asyncio
 
 from _pytest.monkeypatch import MonkeyPatch
 from aiohttp import RequestInfo
-from multidict import CIMultiDictProxy, CIMultiDict
-from yarl import URL
+from multidict import CIMultiDict, CIMultiDictProxy
 from open_webui.constants import ERROR_MESSAGES
 from test.util.abstract_integration_test import AbstractPostgresTest
 from test.util.mock_user import mock_webui_user
+from yarl import URL
 
 
 class _FakeResponse:

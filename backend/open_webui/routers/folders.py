@@ -11,7 +11,7 @@ from open_webui.models.chats import FOLDER_PRIORITIES, NO_FOLDER_PRIORITY, Chats
 from open_webui.models.config import Config
 import re
 from typing import Literal, Optional
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from open_webui.models.chat_views import read_bounded_view
 from open_webui.models.folder_views import FolderViewStateForm, FolderViewStates
 from open_webui.models.folders import (
