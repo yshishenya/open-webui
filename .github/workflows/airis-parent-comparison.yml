@@ -1,0 +1,58 @@
+name: Сравнение линтера Airis с обеими исходными версиями
+on:
+  push:
+    branches: [codex/ci/upstream-v0.14.0-lint-parents]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          set -euo pipefail
+          git checkout --detach HEAD^
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          git fetch --depth 1 origin f8e9e6cef585b4bb83029d717ac4bef47ddb2a28 4881be4648a380237da32a5dc25171ecac2862dc
+          for rev in f8e9e6cef585b4bb83029d717ac4bef47ddb2a28 4881be4648a380237da32a5dc25171ecac2862dc HEAD; do
+            root="$RUNNER_TEMP/$rev"
+            git worktree add --detach "$root" "$rev"
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$root/node_modules"
+            cp .eslintrc.cjs .eslintignore "$root/"
+            (cd "$root"; set +e; node_modules/.bin/eslint . -f json > "$RUNNER_TEMP/$rev.json"; status=$?; test "$status" -lt 2)
+          done
+          python3 - <<'PY'
+          import collections, difflib, json, os
+          from pathlib import Path
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          def read(rev):
+              data = json.loads((tmp / (rev+'.json')).read_text())
+              return {str(Path(d['filePath']).relative_to(tmp/rev)):d['messages'] for d in data if d['messages']}
+          parents = ['f8e9e6cef585b4bb83029d717ac4bef47ddb2a28','4881be4648a380237da32a5dc25171ecac2862dc']
+          def key(d, row): return row,d.get('column'),d.get('ruleId'),d['message']
+          remaining = read('HEAD')
+          for rev in parents:
+              before = read(rev)
+              print(rev, sum(map(len,before.values())))
+              for path in remaining.keys() & before.keys():
+                  lhs = (tmp/rev/path).read_text().splitlines()
+                  rhs = (tmp/'HEAD'/path).read_text().splitlines()
+                  rows = {b+i+1:a+i+1 for a,b,n in difflib.SequenceMatcher(None,lhs,rhs,autojunk=False).get_matching_blocks() for i in range(n)}
+                  inherited = collections.Counter(key(d,d.get('line')) for d in before[path])
+                  added = []
+                  for d in remaining[path]:
+                      k = key(d,rows.get(d.get('line')))
+                      if inherited[k]: inherited[k] -= 1
+                      else: added.append(d)
+                  remaining[path] = added
+          for path, diagnostics in remaining.items():
+              for d in diagnostics:
+                  print(f'{path}:{d.get("line")} {d.get("ruleId")} {d["message"]}')
+          print('Unmatched:', sum(map(len,remaining.values())))
+          PY
