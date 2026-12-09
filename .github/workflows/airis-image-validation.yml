@@ -1,0 +1,15 @@
+name: Проверка результатов CodeQL
+on:
+  push:
+    branches: [codex/ci/upstream-v0.14.0-image]
+permissions:
+  checks: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Список предупреждений по путям
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate 'repos/yshishenya/open-webui/check-runs/148633488991/annotations?per_page=100' --jq '.[] | [.annotation_level,.title,.path,.start_line] | @tsv'
