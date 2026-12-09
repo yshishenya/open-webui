@@ -1,6 +1,6 @@
 <script lang="ts">
 
-	import type { ChannelDisplayMessage } from '$lib/utils/airis/channel-types';
+	import type { ChannelDisplayMessage, ChannelReaction } from '$lib/utils/airis/channel-types';
 	import { getAttachmentSource } from '$lib/utils/airis/attachment_source';
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
@@ -55,6 +55,8 @@
 	export let className = '';
 
 	export let message;
+	let reactions: (ChannelReaction & { reacted?: boolean })[];
+	$: reactions = message?.reactions ?? [];
 	export let channel;
 
 	export let showUserProfile = true;
@@ -775,10 +777,10 @@
 							</div>
 						{/if}
 
-						{#if (message?.reactions ?? []).length > 0}
+						{#if reactions.length > 0}
 							<div>
 								<div class="flex items-center flex-wrap gap-1 mt-1 mb-1">
-									{#each message.reactions as reaction}
+									{#each reactions as reaction}
 										<Tooltip
 											content={reaction.users.length === 0
 												? `${reaction.count} :${reaction.name}:`
@@ -818,7 +820,7 @@
 											<button
 												{disabled}
 												class="flex min-h-6 items-center gap-1.5 text-sm leading-4 transition rounded-lg px-1.5 py-0.5 cursor-pointer {(reaction.reacted ??
-												reaction.users.map((u) => u.id).includes($user?.id))
+												reaction.users.some((u) => u.id === $user?.id))
 													? ` bg-blue-300/10 outline outline-1 ${($settings?.highContrastMode ?? false) ? 'outline-blue-500' : 'outline-blue-500/50'}`
 													: 'bg-base-300/10 dark:bg-base-500/10 hover:outline hover:outline-base-700/30 dark:hover:outline-base-300/30 hover:outline-1'}"
 												on:click={() => {

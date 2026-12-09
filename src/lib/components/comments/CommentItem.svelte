@@ -48,7 +48,8 @@
 			busy = false;
 		}
 	};
-	const react = (name: string) => {
+	const react = (name: string | null) => {
+		if (!name) return;
 		const remove = comment.reactions.some((r) => r.name === name && r.reacted);
 		return action(() =>
 			commentsRequest(

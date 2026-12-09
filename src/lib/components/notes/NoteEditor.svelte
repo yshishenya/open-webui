@@ -1599,7 +1599,7 @@ ${content}
 										readonly={!note?.write_access}
 										bind:value={sourceText}
 										on:input={() => editor?.commands.setContent(marked.parse(sourceText))}
-									/>
+									></textarea>
 								{/if}
 								<div
 									class:hidden={showSource}

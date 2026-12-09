@@ -1,5 +1,11 @@
 // See https://kit.svelte.dev/docs/types#app
 // for information about these interfaces
+declare module 'svelte/elements' {
+	interface SvelteWindowAttributes {
+		'on:comments:updated'?: (event: Event) => void;
+	}
+}
+
 declare global {
 	const APP_VERSION: string;
 	const APP_BUILD_HASH: string;

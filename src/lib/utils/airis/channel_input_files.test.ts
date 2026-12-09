@@ -57,6 +57,7 @@ function input(
 		get: (value: unknown) => value,
 		channelRequestQueues: { update: (callback: (queues: object) => object) => callback({}) },
 		processNextInQueue: vi.fn(),
+		normalizeImageFile: async (file: File) => file,
 		isHeicImage: (file: File) => file.type === 'image/heic',
 		$settings: settings,
 		$config: config,
@@ -183,7 +184,7 @@ it.each([
 		return;
 	}
 	expect(r.upload).not.toHaveBeenCalled();
-	expect(r.readers).toHaveLength(1);
+	await vi.waitFor(() => expect(r.readers).toHaveLength(1));
 	expect(r.readers[0].readAsDataURL).toHaveBeenCalledWith(file);
 	expect(r.convert).toHaveBeenCalledTimes(mode === 'heic' ? 1 : 0);
 	await r.readers[0].onload({

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { compile, parse } from 'svelte/compiler';
+import 'svelte/internal/init-operations';
 import 'svelte/internal/flags/legacy';
 import * as runtime from 'svelte';
 import { createClassComponent } from 'svelte/legacy';

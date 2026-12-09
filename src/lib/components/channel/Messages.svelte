@@ -346,7 +346,7 @@
 										{#key event.reply}
 											<AppChannelReply
 												appId={event.app_id}
-												channelId={channel.id}
+												channelId={event.channel_id}
 												reply={event.reply}
 											/>
 										{/key}

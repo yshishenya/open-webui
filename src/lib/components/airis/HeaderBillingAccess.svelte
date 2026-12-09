@@ -166,7 +166,7 @@
 		(balance?.balance_topup_kopeks ?? 0) + (balance?.balance_included_kopeks ?? 0);
 	$: currency = balance?.currency ?? 'RUB';
 	$: freeAvailable =
-		hasFreeTextQuota(freeInfo) && $models.some((model) => model.info?.meta?.lead_magnet);
+		hasFreeTextQuota(freeInfo) && ($models?.some((model) => model.info?.meta?.lead_magnet) ?? false);
 	$: isLowBalance =
 		balance !== null &&
 		!hasError &&

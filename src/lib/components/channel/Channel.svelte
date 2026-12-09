@@ -376,6 +376,7 @@
 			return null;
 		}
 
+		const version = loadVersion;
 		const tempId = uuidv4();
 
 		const message = {
@@ -408,15 +409,15 @@
 			return null;
 		});
 
+		if (version !== loadVersion || channel_id !== id) return res;
 		const idx = (messages ?? []).findIndex((message) => message.temp_id === tempId);
 		if (idx !== -1) {
 			if (res) {
 				const serverIdx = messages.findIndex((message) => message.id === res.id);
 				if (serverIdx !== -1 && serverIdx !== idx) {
+					const existing = messages[serverIdx];
 					messages[serverIdx] = {
-						...res,
-						...messages[serverIdx],
-						temp_id: null,
+						...(existing.updated_at >= res.updated_at ? existing : res),
 						client_id: messages[idx].client_id ?? messages[idx].id
 					};
 					messages = messages.filter((_, messageIdx) => messageIdx !== idx);

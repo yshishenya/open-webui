@@ -56,7 +56,7 @@ export function consumeEntry(channel: string) {
 	return result;
 }
 export function canUseEncryption(
-	account: SessionUser | undefined,
+	account: SessionUser | null | undefined,
 	features: { enable_channels?: boolean; enable_encrypted_channels?: boolean } | undefined
 ): boolean {
 	return !!(

@@ -32,7 +32,7 @@
 		resource.resource_id &&
 		(resource.resource_type !== 'chat' || isSavedChatId(resource.resource_id))
 	);
-	$: countKey = enabled && !menu ? `${$user.id}:${resourceQuery(resource)}` : '';
+	$: countKey = enabled && $user && !menu ? `${$user.id}:${resourceQuery(resource)}` : '';
 	let count = 0;
 	const loadCount = async (key: string) => {
 		const version = ++requestVersion;

@@ -44,7 +44,7 @@
 	const focusable = new Map<HTMLElement, { tabindex: string | null; description: string | null }>();
 
 	$: surfaces =
-		($surfaceRevision,
+		(void $surfaceRevision,
 		[...getCommentSurfaces()].filter(
 			([, options]) =>
 				options.enabled !== false &&
@@ -115,6 +115,7 @@
 		const item = located.find(({ comment }) => comment.id === created.id);
 		if (item) void reveal([item], item.range.getBoundingClientRect());
 	};
+	type CommentPage = { items: ResourceComment[]; next_cursor: string | null };
 	const load = async (key: string) => {
 		requests.get(key)?.abort();
 		const controller = new AbortController();
@@ -123,10 +124,7 @@
 		let cursor: string | null = null;
 		try {
 			do {
-				const page = await commentsRequest<{
-					items: ResourceComment[];
-					next_cursor: string | null;
-				}>(
+				const page: CommentPage = await commentsRequest<CommentPage>(
 					`/?${key}&anchored=true&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
 					'GET',
 					undefined,

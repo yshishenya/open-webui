@@ -70,7 +70,7 @@
 />
 
 {#snippet panel()}
-	{#if view && enabled}
+	{#if view && enabled && $user}
 		{#key `${$user.id}:${view.resource_type}:${view.resource_id}:${view.comment_id ?? ''}`}
 			{#if modal}
 				<Modal
