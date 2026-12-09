@@ -1,0 +1,28 @@
+name: Проверка кандидата Airis
+on:
+  push:
+    branches: [codex/ci/upstream-v0.14.0-validation]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ['test:frontend', 'check', 'lint:frontend', 'build']
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      NODE_OPTIONS: --max-old-space-size=12288
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git checkout --detach HEAD^
+      - uses: actions/setup-node@v5.0.0
+        with:
+          node-version: '22'
+      - run: npm ci --legacy-peer-deps
+      - run: npm run "${{ matrix.task }}"
