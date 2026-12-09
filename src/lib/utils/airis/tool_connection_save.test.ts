@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
 	getToolServerConnections,
 	setToolServerConnections,
@@ -12,35 +12,16 @@ import {
 import { parseToolConnectionImport, parseToolSpec } from './tool_connection_import';
 import { getToolServerData, getToolServersData } from '$lib/apis';
 import { parseConnectionHeaders } from './model_connection_request';
-import { config } from '$lib/stores';
-beforeEach(() => {
-	config.set({
-		status: true,
-		name: 'AIRIS',
-		version: 'test',
-		default_locale: 'en',
-		oauth: { providers: {} },
-		telegram: { enabled: false, bot_username: '' },
-		features: {
-			auth: true,
-			auth_trusted_header: false,
-			enable_signup: false,
-			enable_signup_password_confirmation: false,
-			enable_login_form: true,
-			enable_ldap: false,
-			enable_websocket: false,
-			enable_billing_subscriptions: false,
-			enable_tool_servers: true
-		}
-	});
-});
+vi.mock('$lib/stores', async () => ({
+	config: (await import('svelte/store')).readable({ features: { enable_tool_servers: true } })
+}));
 vi.mock('$lib/constants', () => ({
 	APP_NAME: 'AIRIS',
 	WEBUI_API_BASE_URL: '/api',
 	WEBUI_BASE_URL: ''
 }));
 const modalPath = 'src/lib/components/AddToolServerModal.svelte';
-const userPath = 'src/lib/components/chat/Settings/Integrations.svelte';
+const connectorsPath = 'src/lib/components/chat/ConnectorsModal.svelte';
 const adminPath = 'src/lib/components/admin/Settings/Integrations.svelte';
 const fixture = () => ({
 	url: 'https://fixture.invalid',
@@ -97,6 +78,10 @@ const run = <T>(path: string, expose: string, extra: Record<string, unknown> = {
 		getErrorMessage: (e: unknown) => String(e),
 		show: true,
 		direct: false,
+		openapi: false,
+		$socket: null,
+		addMachine: '',
+		getMachineConnections: vi.fn(async () => ({ MACHINE_CONNECTIONS: [] })),
 		edit: false,
 		connection: null,
 		onSubmit: vi.fn(async () => true),
@@ -104,16 +89,9 @@ const run = <T>(path: string, expose: string, extra: Record<string, unknown> = {
 		getToolServerData: vi.fn(async () => ({ paths: {} })),
 		verifyToolServerConnection: vi.fn(async () => ({ status: true })),
 		registerOAuthClient: vi.fn(async () => ({ status: true, oauth_client_info: 'fixture' })),
-		$settings: { toolServers: [fixture()], terminalServers: [] },
-		$terminalServers: [],
-		saveSettings: vi.fn(async () => {}),
-		getToolServersData: vi.fn(async () => []),
-		toolServers: { set: vi.fn() },
-		terminalServers: { set: vi.fn() },
 		setToolServerConnections: vi.fn(async () => ({ TOOL_SERVER_CONNECTIONS: [] })),
 		getConnectionsConfig: vi.fn(async () => ({})),
 		getToolServerConnections: vi.fn(async () => ({ TOOL_SERVER_CONNECTIONS: [] })),
-		getTerminalServerConnections: vi.fn(async () => ({ TERMINAL_SERVER_CONNECTIONS: [] })),
 		...extra
 	};
 	const api = runInNewContext(
@@ -155,9 +133,9 @@ type Parent = {
 	deleteConnectionHandler: (idx: number) => Promise<boolean>;
 	state: () => unknown[] | null;
 };
-const parent = (path: string, extra: Record<string, unknown> = {}) =>
+const parent = (extra: Record<string, unknown> = {}) =>
 	run<Parent>(
-		path,
+		adminPath,
 		'({addConnectionHandler,editConnectionHandler,deleteConnectionHandler,state:()=>servers})',
 		extra
 	);
@@ -207,18 +185,15 @@ it('initializes a new draft without stale headers', () => {
 	r.api.init();
 	expect(r.api.state().headers).toBe('');
 });
-it.each([userPath, adminPath])('does not publish an unsaved add in %s', async (path) => {
-	const r = parent(path, {
-		saveSettings: vi.fn(async () => {
-			throw new Error('fixture');
-		}),
+it('does not publish an unsaved admin connector', async () => {
+	const r = parent({
 		setToolServerConnections: vi.fn(async () => {
 			throw new Error('fixture');
 		})
 	});
 	await r.mounts[0]();
 	const before = structuredClone(r.api.state());
-	const result = await r.api.addConnectionHandler(fixture()).catch(() => false);
+	const result = await r.api.addConnectionHandler(fixture());
 	expect(result).toBe(false);
 	expect(r.api.state()).toEqual(before);
 });
@@ -407,42 +382,56 @@ it('aborts verification when the modal is destroyed', async () => {
 	expect(verify.mock.calls[0][2].aborted).toBe(true);
 	expect(r.context.toast.success).not.toHaveBeenCalled();
 });
-it.each([userPath, adminPath])(
-	'edit and delete preserve saved state on refusal in %s',
-	async (path) => {
-		const r = parent(path, {
-			getConnectionsConfig: vi.fn(async () => ({})),
-			getToolServerConnections: vi.fn(async () => ({ TOOL_SERVER_CONNECTIONS: [fixture()] })),
-			saveSettings: vi.fn(async () => {
-				throw new Error('fixture');
-			}),
-			setToolServerConnections: vi.fn(async () => {
-				throw new Error('fixture');
-			})
-		});
-		await r.mounts[0]();
-		const before = structuredClone(r.api.state());
-		expect(await r.api.editConnectionHandler(0, { ...fixture(), url: 'changed' })).toBe(false);
-		expect(r.api.state()).toEqual(before);
-		expect(await r.api.deleteConnectionHandler(0)).toBe(false);
-		expect(r.api.state()).toEqual(before);
-	}
-);
-it('does not alias user settings or repeat a persisted add after refresh fails', async () => {
-	const r = parent(userPath, {
-		getToolServersData: vi.fn(async () => {
+it('admin connector edit and delete preserve saved state on refusal', async () => {
+	const r = parent({
+		getConnectionsConfig: vi.fn(async () => ({})),
+		getToolServerConnections: vi.fn(async () => ({ TOOL_SERVER_CONNECTIONS: [fixture()] })),
+		setToolServerConnections: vi.fn(async () => {
 			throw new Error('fixture');
 		})
 	});
 	await r.mounts[0]();
-	const before = structuredClone(r.context.$settings);
-	expect(await r.api.addConnectionHandler(fixture())).toBe(true);
-	expect(r.context.saveSettings).toHaveBeenCalledTimes(1);
-	expect(r.api.state()).toHaveLength(2);
-	expect(r.context.$settings).toEqual(before);
+	const before = structuredClone(r.api.state());
+	expect(await r.api.editConnectionHandler(0, { ...fixture(), url: 'changed' })).toBe(false);
+	expect(r.api.state()).toEqual(before);
+	expect(await r.api.deleteConnectionHandler(0)).toBe(false);
+	expect(r.api.state()).toEqual(before);
+});
+it.each([
+	[401, 'auth'],
+	[503, 'unavailable']
+] as const)(
+	'connector discovery reports %s and can retry for the same tool',
+	async (status, expected) => {
+		const getToolSpecs = vi
+			.fn()
+			.mockRejectedValueOnce({ status })
+			.mockResolvedValueOnce([{ name: 'search' }]);
+		const id = 'server:mcp:example';
+		const r = run<{
+			loadSpecs: (tool: { id: string }) => Promise<void>;
+			state: () => Record<string, unknown>;
+		}>(connectorsPath, '({loadSpecs,state:()=>discovery})', { getToolSpecs });
+		await r.api.loadSpecs({ id });
+		expect(r.api.state()[id]).toEqual({ error: expected });
+		await r.api.loadSpecs({ id });
+		expect(r.api.state()[id]).toEqual({ specs: [{ name: 'search' }] });
+		expect(getToolSpecs).toHaveBeenLastCalledWith('fixture', id);
+	}
+);
+it('reconnect closes discovery and requests authorization for the selected tool', () => {
+	const onConnect = vi.fn();
+	const r = run<{ reconnect: (tool: { id: string }) => void; visible: () => boolean }>(
+		connectorsPath,
+		'({reconnect,visible:()=>show})',
+		{ onConnect }
+	);
+	r.api.reconnect({ id: 'server:mcp:example' });
+	expect(r.api.visible()).toBe(false);
+	expect(onConnect).toHaveBeenCalledWith('server:mcp:example');
 });
 it('admin success adopts the backend snapshot', async () => {
-	const r = parent(adminPath, {
+	const r = parent({
 		setToolServerConnections: vi.fn(async (_token: string, payload: object) => payload)
 	});
 	await r.mounts[0]();

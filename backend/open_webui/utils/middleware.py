@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 from open_webui.utils.machines import is_machine_ref, machine_id_of, strip_machine_prefix
 from open_webui.config import (
     CODE_INTERPRETER_BLOCKED_MODULES,

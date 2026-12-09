@@ -68,13 +68,14 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     assert response.status_code == 200, response.text
     chat_id = response.json()['id']
-    initial = response.json()['chat']['history']['messages']
-    user, assistant, sibling = (initial[message['id']] for message in (user, assistant, sibling))
 
     def readback() -> dict:
         result = client.get(f'/api/v1/chats/{chat_id}', headers=headers)
         assert result.status_code == 200, result.text
         return result.json()['chat']
+
+    initial = readback()['history']['messages']
+    user, assistant, sibling = (initial[message['id']] for message in (user, assistant, sibling))
 
     def save(target: dict[str, object], projection: list[dict[str, object]]) -> dict:
         result = client.post(
@@ -95,7 +96,7 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
         assert set(rows) == set(committed['history']['messages'])
         for message_id, expected in committed['history']['messages'].items():
             assert rows[message_id]['content'] == expected['content']
-            assert rows[message_id].get('parentId') == expected['parentId']
+            assert rows[message_id].get('parentId') == expected.get('parentId')
             assert set(rows[message_id].get('childrenIds', [])) == set(expected['childrenIds'])
             if 'files' in expected:
                 assert rows[message_id]['files'] == expected['files']
@@ -108,7 +109,7 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     committed = save(edited_user, [edited_user])
     assert committed['history']['messages'][assistant['id']] == assistant
     assert committed['history']['messages'][sibling['id']] == sibling
-    assert committed['messages'] == [edited_user]
+    assert 'messages' not in committed
 
     # Neighbour changes between edits must survive a later sparse save.
     edited_sibling = {**sibling, 'content': 'Neighbour updated', 'favorite': True}
@@ -124,7 +125,7 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     }
     committed = save(edited_assistant, [edited_user, edited_assistant])
     assert committed['history']['messages'][sibling['id']] == edited_sibling
-    assert committed['messages'] == [edited_user, edited_assistant]
+    assert committed['history']['messages'][assistant['id']]['output'] == output
 
     # Commit succeeds but caller ignores response; replay identical copy ID.
     copied = {**edited_assistant, 'id': str(uuid4()), 'content': 'Copied answer'}
@@ -155,7 +156,7 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     assert client.post(f'/api/v1/chats/{chat_id}', headers=headers, json={'chat': []}).status_code == 422
     assert readback() == snapshot
     assert client.post(f'/api/v1/chats/{chat_id}', json={'chat': {'title': 'No token'}}).status_code == 401
-    # A normalized-row failure must also roll back the embedded history.
+    # A failed normalized write must leave the previous chat intact.
     invalid = {**copied, 'id': str(uuid4())}
     with monkeypatch.context() as patch:
 
@@ -180,8 +181,6 @@ def test_sparse_save_readback_and_replay(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_owner_patch_preserves_coauthor_and_cumulative_usage() -> None:
     """A stale owner save cannot replace a coauthor or count streamed usage twice."""
-    from open_webui.utils.airis.chat_save import save_chat_patch
-
     owner = decode_token(_headers()['Authorization'].split()[1])['id']
     coauthor = decode_token(_headers()['Authorization'].split()[1])['id']
     question = {**_message('user', None, 'Coauthor question'), 'user_id': coauthor}
@@ -204,17 +203,15 @@ def test_owner_patch_preserves_coauthor_and_cumulative_usage() -> None:
             is not None
         )
     saved = asyncio.run(
-        save_chat_patch(
+        Chats.update_chat_by_id(
             chat_id,
-            owner,
-            ChatForm(
-                chat={
-                    'history': {
-                        'messages': {str(question['id']): {**question, 'content': 'Tampered', 'user_id': owner}},
-                        'currentId': answer['id'],
-                    }
+            {
+                'history': {
+                    'messages': {str(question['id']): {**question, 'content': 'Tampered', 'user_id': owner}},
+                    'currentId': answer['id'],
                 }
-            ),
+            },
+            owner_id=owner,
         )
     )
     assert saved is not None

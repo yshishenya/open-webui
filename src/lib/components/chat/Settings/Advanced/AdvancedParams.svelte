@@ -434,13 +434,14 @@
 	};
 
 	// Reject a fraction in a step="1" field instead of keeping or rounding it ("32.767" is usually 32767).
-	const setNumber = (key: string, event: Event) => {
+	const setNumber = (key: string, event: Event, commit = true): void => {
 		const input = event.currentTarget as HTMLInputElement;
-		if (input.value === '' || input.validity.stepMismatch || input.validity.badInput) {
+		if (input.value === '' || !input.validity.valid || (key === 'top_k' && !/^\d+$/.test(input.value))) {
 			input.value = `${params[key] ?? ''}`;
 			return;
 		}
-		setParam(key, input.valueAsNumber);
+		if (commit) setParam(key, input.valueAsNumber);
+		else params = { ...params, [key]: input.valueAsNumber };
 	};
 
 	// think accepts booleans as well as effort strings.
@@ -497,6 +498,9 @@
 		<div>
 			<input
 				value={params[param.key]}
+				on:input={(event) => {
+					if (param.key === 'top_k') setNumber(param.key, event, false);
+				}}
 				on:change={(event) => setNumber(param.key, event)}
 				type="number"
 				aria-label={labelOf(param)}

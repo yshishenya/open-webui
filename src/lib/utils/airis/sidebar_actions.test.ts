@@ -65,7 +65,8 @@ const setup = (selectedModels = '[]', active = false) => {
 	});
 	const generateTitle = vi.fn().mockResolvedValue('New title');
 	const updateChatById = vi.fn().mockResolvedValue({ id: 'chat' });
-	const refreshChatList = vi.fn();
+	const refreshSidebar = vi.fn().mockResolvedValue(undefined);
+	const setChatTitle = vi.fn();
 	const dispatch = vi.fn();
 	const error = vi.fn();
 	const result = runInNewContext(
@@ -87,7 +88,8 @@ const setup = (selectedModels = '[]', active = false) => {
 			getChatById,
 			generateTitle,
 			updateChatById,
-			refreshChatList,
+			refreshSidebar,
+			setChatTitle,
 			dispatch,
 			createMessagesList,
 			getOutputText,
@@ -104,7 +106,8 @@ const setup = (selectedModels = '[]', active = false) => {
 		getChatById,
 		generateTitle,
 		updateChatById,
-		refreshChatList,
+		refreshSidebar,
+		setChatTitle,
 		dispatch,
 		error
 	};
@@ -123,6 +126,8 @@ it.each(['read', 'empty', 'generation', 'save', 'empty-save'])(
 		await expect(c.run()).resolves.toBeUndefined();
 		expect(c.state()).toEqual({ generating: false, chatTitle: 'Original', confirmEdit: true });
 		expect(c.error).toHaveBeenCalledOnce();
+		expect(c.setChatTitle).not.toHaveBeenCalled();
+		expect(c.refreshSidebar).not.toHaveBeenCalled();
 		expect(c.dispatch).not.toHaveBeenCalled();
 		if (stage !== 'save' && stage !== 'empty-save') expect(c.updateChatById).not.toHaveBeenCalled();
 	}
@@ -138,6 +143,9 @@ it.each(['{}', 'null', 'true', '[null, 12, {}, ""]', 'invalid'])(
 			{ role: 'assistant', content: 'Answer' }
 		]);
 		expect(c.updateChatById).toHaveBeenCalledWith('fixture', 'chat', { title: 'New title' });
+		expect(c.setChatTitle).toHaveBeenCalledWith('chat', 'New title');
+		expect(c.refreshSidebar).toHaveBeenCalledWith('fixture');
+		expect(c.dispatch).toHaveBeenCalledWith('change');
 		expect(c.state()).toEqual({ generating: false, chatTitle: 'New title', confirmEdit: false });
 	}
 );

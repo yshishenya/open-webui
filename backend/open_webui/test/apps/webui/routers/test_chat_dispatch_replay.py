@@ -16,7 +16,7 @@ import httpx
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from fastapi.testclient import TestClient
-from open_webui import tasks
+from open_webui import runs
 from open_webui.internal import db as native_db
 from open_webui.models.access_grants import AccessGrants
 from open_webui.models.auths import Auths
@@ -256,20 +256,21 @@ def dispatch_api(monkeypatch: pytest.MonkeyPatch) -> DispatchAPI:
     assert model is not None
     monkeypatch.setattr(main.app.state, 'MODELS', {model_id: {'id': model_id, 'name': model.name}})
     monkeypatch.setattr(main.app.state, 'redis', None)
+    monkeypatch.setattr(main, 'get_user_id_from_session_pool', AsyncMock(return_value=user_id))
     scheduled: list[str] = []
 
     async def schedule(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
-        assert task_id is not None
-        scheduled.append(task_id)
+        assert run_id is not None
+        scheduled.append(run_id)
         coroutine.close()
-        return task_id, None
+        return run_id, None
 
-    monkeypatch.setattr(main, 'create_task', schedule)
+    monkeypatch.setattr(main, 'create_run', schedule)
     payload = {
         'model': model_id,
         'operation_id': str(uuid4()),
@@ -324,21 +325,56 @@ async def test_redis_registration_failure_never_starts_coroutine(monkeypatch: py
     async def provider() -> None:
         started.append(True)
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         await asyncio.sleep(0)
         raise RuntimeError('Fixture registration failed')
 
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
-    monkeypatch.setattr(tasks, 'redis_cleanup_task', AsyncMock())
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
+    monkeypatch.setattr(runs, 'redis_cleanup_run', AsyncMock())
     redis = Redis()
     try:
         with pytest.raises(RuntimeError, match='Fixture registration failed'):
-            await tasks.create_task(redis, provider(), id='fixture-chat')
+            await runs.create_run(redis, provider(), id='fixture-chat')
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert started == []
     finally:
         await redis.aclose()
+
+
+def test_queued_receipt_survives_disconnect_and_replay(
+    dispatch_api: DispatchAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from open_webui.utils import subagents
+
+    client, headers, payload, scheduled = dispatch_api
+    first = client.post('/api/chat/completions', headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+    chat_id = first.json()['chat_id']
+    parent_id = payload['message_ids'][0]['message_id']
+    operation_id = str(uuid4())
+    queued = {
+        **payload,
+        'chat_id': chat_id,
+        'parent_id': parent_id,
+        'operation_id': operation_id,
+        'queue': True,
+        'message_ids': [{'model_id': payload['model'], 'message_id': str(uuid4())}],
+        'user_message': {**payload['user_message'], 'id': str(uuid4()), 'parentId': parent_id},
+    }
+    monkeypatch.setattr(subagents, 'has_active_runs', AsyncMock(return_value=True))
+    expected = {'status': True, 'queued': True, 'chat_id': chat_id}
+    initial = client.post('/api/chat/completions', headers=headers, json=queued)
+    assert initial.status_code == 200, initial.text
+    assert initial.json() == expected
+    lookup = client.get(f'/api/v1/chat/dispatches/{operation_id}', headers=headers)
+    assert lookup.json() == {'state': 'accepted', 'receipt': expected}
+    replay = client.post('/api/v1/chat/completions', headers=headers, json={**queued, 'session_id': 'reconnected'})
+    assert replay.json() == expected
+    messages = asyncio.run(Chats.get_messages_map_by_chat_id(chat_id))
+    assert messages[queued['user_message']['id']]['meta']['status'] == 'pending'
+    assert messages[parent_id]['childrenIds'] == [queued['user_message']['id']]
+    assert len(scheduled) == 1
 
 
 def test_transport_reconnect_and_new_client_replay(dispatch_api: DispatchAPI) -> None:
@@ -396,19 +432,19 @@ def test_other_user_cannot_replay_owners_receipt(dispatch_api: DispatchAPI) -> N
 async def test_concurrent_request_has_one_owner(dispatch_api: DispatchAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     _, headers, payload, scheduled = dispatch_api
     registered, release = asyncio.Event(), asyncio.Event()
-    native = main.create_task
+    native = main.create_run
 
     async def paused(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
         registered.set()
         await release.wait()
-        return await native(redis, coroutine, id=id, task_id=task_id)
+        return await native(redis, coroutine, id=id, run_id=run_id)
 
-    monkeypatch.setattr(main, 'create_task', paused)
+    monkeypatch.setattr(main, 'create_run', paused)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url='http://fixture') as client:
         first = asyncio.create_task(client.post('/api/chat/completions', headers=headers, json=payload))
         await asyncio.wait_for(registered.wait(), timeout=10)
@@ -485,20 +521,20 @@ def test_partial_multi_model_dispatch_is_never_restarted(
     entries = payload['message_ids']
     assert isinstance(entries, list)
     entries.append({'model_id': payload['model'], 'message_id': str(uuid4()), 'modelIdx': 1})
-    native = main.create_task
+    native = main.create_run
 
     async def fail_second(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
         if scheduled:
             coroutine.close()
             raise RuntimeError('Fixture partial registration failure')
-        return await native(redis, coroutine, id=id, task_id=task_id)
+        return await native(redis, coroutine, id=id, run_id=run_id)
 
-    monkeypatch.setattr(main, 'create_task', fail_second)
+    monkeypatch.setattr(main, 'create_run', fail_second)
     client = TestClient(main.app, raise_server_exceptions=False)
     first = client.post('/api/chat/completions', headers=headers, json=payload)
     assert first.status_code == 500
@@ -515,14 +551,14 @@ async def test_registration_cancel_closes_unstarted_work(monkeypatch: pytest.Mon
     async def provider() -> None:
         started.append(True)
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         entered.set()
         await asyncio.Future()
 
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
     redis = Redis()
     work = provider()
-    pending = asyncio.create_task(tasks.create_task(redis, work, id='cancelled-fixture'))
+    pending = asyncio.create_task(runs.create_run(redis, work, id='cancelled-fixture'))
     try:
         await asyncio.wait_for(entered.wait(), 5)
         pending.cancel()
@@ -542,22 +578,22 @@ async def test_registered_work_runs_and_cleans_up(monkeypatch: pytest.MonkeyPatc
         order.append('run')
         return 'result'
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         await asyncio.sleep(0)
         order.append('registered')
 
     cleanup = AsyncMock()
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
-    monkeypatch.setattr(tasks, 'redis_cleanup_task', cleanup)
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
+    monkeypatch.setattr(runs, 'redis_cleanup_run', cleanup)
     redis = Redis() if registered else None
     try:
-        task_id, work = await tasks.create_task(redis, provider(), id='successful-fixture')
+        task_id, work = await runs.create_run(redis, provider(), id='successful-fixture')
         assert await work == 'result'
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert order == (['registered', 'run'] if registered else ['run'])
-        assert task_id not in tasks.tasks
-        assert 'successful-fixture' not in tasks.item_tasks
+        assert task_id not in runs.runs
+        assert 'successful-fixture' not in runs.item_runs
         assert cleanup.await_count == int(registered)
     finally:
         if redis:
@@ -636,6 +672,26 @@ def test_read_receipt_never_dispatches_and_requires_actor(dispatch_api: Dispatch
         assert read.json() == {'state': 'accepted', 'receipt': accepted.json()}
         assert read.headers['cache-control'] == 'no-store'
     assert len(scheduled) == 1
+
+
+def test_legacy_journal_receipt_replays_with_both_id_fields(dispatch_api: DispatchAPI) -> None:
+    from open_webui.models.chat_dispatch import accept_dispatch, reserve_dispatch
+
+    client, headers, payload, scheduled = dispatch_api
+    token = decode_token(headers['Authorization'].split()[1])
+    assert token is not None
+    key = rules.operation_id(payload['operation_id'], [])
+    legacy = {'status': True, 'chat_id': str(uuid4()), 'task_ids': [str(uuid4())]}
+    asyncio.run(reserve_dispatch(token['id'], key, rules.dispatch_hash(payload)))
+    asyncio.run(accept_dispatch(token['id'], key, legacy))
+
+    expected = {**legacy, 'run_ids': legacy['task_ids']}
+    lookup = client.get(f"/api/v1/chat/dispatches/{payload['operation_id']}", headers=headers)
+    replay = client.post('/api/chat/completions', headers=headers, json=payload)
+    assert lookup.status_code == replay.status_code == 200
+    assert lookup.json() == {'state': 'accepted', 'receipt': expected}
+    assert replay.json() == expected
+    assert scheduled == []
 
 
 def test_read_unknown_never_launches_or_expires(dispatch_api: DispatchAPI) -> None:

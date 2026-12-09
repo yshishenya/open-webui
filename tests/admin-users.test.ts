@@ -143,6 +143,8 @@ it('latest request wins and read failure preserves cached rows with a safe error
 		active: true,
 		listAbort: null as AbortController | null,
 		AbortController,
+		roleFilter: 'user',
+		groupFilter: 'staff',
 		users: [{ id: 'cached' }],
 		total: 1,
 		query: '',
@@ -159,6 +161,16 @@ it('latest request wins and read failure preserves cached rows with a safe error
 	const h = setup(['getUserList'], c);
 	const first = h.getUserList();
 	const second = h.getUserList();
+	expect(c.getUsers).toHaveBeenLastCalledWith(
+		'token',
+		'',
+		'name',
+		'asc',
+		'user',
+		'staff',
+		1,
+		expect.any(AbortSignal)
+	);
 	queue[1]({ users: [{ id: 'new' }], total: 2 });
 	await second;
 	queue[0]({ users: [{ id: 'old' }], total: 3 });

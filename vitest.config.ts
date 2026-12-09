@@ -20,6 +20,8 @@ export default defineConfig({
 		}
 	},
 	test: {
+		// Load the compiler with Node instead of transforming its bundled parser in each test run.
+		server: { deps: { external: ['typescript'] } },
 		include: [
 			'src/**/*.{test,spec}.{js,ts,tsx}',
 			'src/**/*.{test,spec}.svelte',

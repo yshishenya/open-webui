@@ -39,7 +39,11 @@ it('preserves reasoning tag choices, text stop sequences and numeric top_k valid
 			await tick();
 			expect(snapshots.at(-1)?.reasoning_tags).toEqual(expected);
 		}
-		control('settings.personal.general.parameters.topK.label').click();
+		const picker = target.querySelector<HTMLInputElement>('input[placeholder="Add parameter"]')!;
+		picker.value = 'top_k';
+		picker.dispatchEvent(new Event('input', { bubbles: true }));
+		await tick();
+		target.querySelector<HTMLButtonElement>('button[aria-label="Add parameter"]')!.click();
 		await tick();
 		const input = target.querySelector<HTMLInputElement>(
 			'input[type="number"][aria-label="settings.personal.general.parameters.topK.label"]'

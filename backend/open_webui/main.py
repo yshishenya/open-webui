@@ -366,7 +366,7 @@ class SPAStaticFiles(StaticFiles):
                         if route_ex.status_code != 404:
                             raise route_ex
 
-                    return await super().get_response('index.html', scope)
+                return await super().get_response('index.html', scope)
             else:
                 raise ex
 
@@ -824,7 +824,7 @@ app.include_router(retrieval.router, prefix='/api/v1/retrieval', tags=['retrieva
 
 app.include_router(configs.router, prefix='/api/v1/configs', tags=['configs'])
 
-from open_webui.env import UVICORN_WORKERS, REDIS_URL
+from open_webui.env import UVICORN_WORKERS
 from open_webui.routers import tether
 
 app.include_router(tether.router, prefix='/api/v1/tether', tags=['tether'])
@@ -1121,17 +1121,7 @@ async def chat_completion(
 ) -> Response | dict[str, object]:
     from open_webui.utils.airis.chat_dispatch import dispatch_chat
 
-    result = await dispatch_chat(request, form_data, user, _chat_completion)
-    if (
-        isinstance(result, dict)
-        and result.get('status') is True
-        and result.get('chat_id')
-        and isinstance(result.get('task_ids'), list)
-        and 'run_ids' not in result
-    ):
-        # Stored Airis receipts use the former name, including receipts issued before this upgrade.
-        return {**result, 'run_ids': result['task_ids']}
-    return result
+    return await dispatch_chat(request, form_data, user, _chat_completion)
 
 
 async def _chat_completion(  # noqa: C901
@@ -1540,13 +1530,11 @@ async def _chat_completion(  # noqa: C901
                                     'currentId': all_assistant_ids[0] if all_assistant_ids else user_message_id,
                                     'messages': history_messages,
                                 },
-                                'messages': (
-                                    [
+                                'messages': [
                                     {'role': 'user', 'content': user_message.get('content', '')},
                                 ]
                                 if user_message_id
-                                    else []
-                                ),
+                                else [],
                                 'files': metadata.get('files') or [],
                                 'tags': [],
                                 'timestamp': int(time.time() * 1000),
@@ -1999,16 +1987,12 @@ async def _chat_completion(  # noqa: C901
                 user,
                 per_model_metadata,
                 resolved_model,
-                (
                 tasks
                 if idx == 0
                 else {
-                        k: v
-                        for k, v in (tasks or {}).items()
-                        if k not in (TASKS.TITLE_GENERATION, TASKS.TAGS_GENERATION)
-                    }
-                    or None
-                ),
+                    k: v for k, v in (tasks or {}).items() if k not in (TASKS.TITLE_GENERATION, TASKS.TAGS_GENERATION)
+                }
+                or None,
             )
             if is_internal:
                 subagent_results.append(await process)

@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request
 from open_webui.models.chat_dispatch import accept_dispatch, reserve_dispatch
 from open_webui.models.users import UserModel
 from open_webui.utils.airis.task_success import operation_id
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, TypeAdapter, computed_field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
@@ -20,10 +20,28 @@ DispatchResult = Response | dict[str, object]
 ChatHandler = Callable[[Request, dict[str, object], UserModel], Awaitable[DispatchResult]]
 
 
-class DispatchReceipt(BaseModel):
+class StartedDispatchReceipt(BaseModel):
     status: Literal[True]
-    task_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
     chat_id: str = Field(min_length=1)
+    run_ids: list[Annotated[str, Field(min_length=1)]] = Field(
+        min_length=1, validation_alias=AliasChoices('run_ids', 'task_ids')
+    )
+
+    @computed_field
+    @property
+    def task_ids(self) -> list[str]:
+        """Older clients and journal entries use the original field name."""
+        return self.run_ids
+
+
+class QueuedDispatchReceipt(BaseModel):
+    status: Literal[True]
+    chat_id: str = Field(min_length=1)
+    queued: Literal[True]
+
+
+DispatchReceipt = QueuedDispatchReceipt | StartedDispatchReceipt
+receipt_adapter = TypeAdapter(DispatchReceipt)
 
 
 def dispatch_identity(request: Request, payload: dict[str, object]) -> str | None:
@@ -81,9 +99,9 @@ async def dispatch_chat(
         if not owned:
             if row.receipt is None:
                 raise HTTPException(409, detail={'error': 'dispatch_pending_or_unknown'})
-            return DispatchReceipt.model_validate(row.receipt).model_dump()
+            return receipt_adapter.validate_python(row.receipt).model_dump()
         result = await handler(request, payload, user)
-        receipt = DispatchReceipt.model_validate(result).model_dump()
+        receipt = receipt_adapter.validate_python(result).model_dump()
         await accept_dispatch(user.id, key, receipt)
         return receipt
     except SQLAlchemyError as error:

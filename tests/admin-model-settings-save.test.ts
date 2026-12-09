@@ -50,6 +50,11 @@ function settings() {
 		modelIds: ['first', 'second'],
 		defaultCapabilities: { vision: false },
 		defaultFeatureIds: [],
+		toolIds: ['tool-one'],
+		machineId: 'machine-one',
+		metaMachineIdOf: (meta: { machineId?: string }) => meta.machineId,
+		tools: { set: vi.fn() },
+		getTools: vi.fn().mockResolvedValue([]),
 		builtinTools: {},
 		configuredParams: [['temperature', 0.7]],
 		promptSuggestions: [{ content: 'Retained draft' }],
@@ -160,7 +165,13 @@ it.each([
 		expect(context.dirty).toBe(false);
 		expect(context.setModelsConfig).toHaveBeenLastCalledWith(
 			'fixture',
-			expect.objectContaining(current)
+			expect.objectContaining({
+				...current,
+				DEFAULT_MODEL_METADATA: expect.objectContaining({
+					toolIds: ['tool-one'],
+					machineId: 'machine-one'
+				})
+			})
 		);
 		expect(context.savedSnapshot).toBe('after');
 		expect(context.toast.success).toHaveBeenCalledTimes(1);

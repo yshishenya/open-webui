@@ -90,6 +90,7 @@ const rig = (text = JSON.stringify([wrapped])) => {
 			jobs,
 			getContext: () => ({}),
 			onDestroy: (fn: () => void) => destroy.push(fn),
+			$chatId: 'current-chat',
 			$i18n: { t: (key: string) => key },
 			importChats: api,
 			refreshSidebar: refresh,

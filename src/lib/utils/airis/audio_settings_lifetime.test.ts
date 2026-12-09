@@ -51,6 +51,9 @@ const rig = (admin = false) => {
 	const mount: (() => unknown)[] = [];
 	const destroy: (() => void)[] = [];
 	const context = {
+		tick: async () => {},
+		settings: {},
+		structuredClone,
 		AbortController,
 		createEventDispatcher: () => vi.fn(),
 		getContext: () => ({}),

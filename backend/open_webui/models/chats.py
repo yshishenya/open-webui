@@ -49,7 +49,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import case, exists
+from sqlalchemy.sql import case
 from sqlalchemy.sql.expression import bindparam
 
 log = logging.getLogger(__name__)

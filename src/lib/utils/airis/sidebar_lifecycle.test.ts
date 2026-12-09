@@ -88,6 +88,7 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 		const window = events();
 		const socket = { on: vi.fn(), off: vi.fn() };
 		const folderCleanup = vi.fn();
+		const chatActiveEventHandler = vi.fn();
 		const cleanup = (
 			evaluate(mount.expression.arguments[0].getText(parsed), {
 				localStorage: { getItem: () => '245', sidebar: 'true' },
@@ -108,7 +109,7 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 				onTouchEnd: vi.fn(),
 				onFocus: vi.fn(),
 				onBlur: vi.fn(),
-				chatActiveEventHandler: vi.fn(),
+				chatActiveEventHandler,
 				refreshChatRows: vi.fn(),
 				initSidebarData: vi.fn(),
 				chatListRequestGeneration: 0,
@@ -119,13 +120,43 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 		expect(typeof cleanup).toBe('function');
 		expect(unsubscribers).toHaveLength(4);
 		expect(window.addEventListener).toHaveBeenCalledTimes(4);
-		expect(socket.on).toHaveBeenCalledTimes(2);
+		expect(socket.on.mock.calls).toEqual([['events', chatActiveEventHandler]]);
 		(cleanup as () => void)();
 		unsubscribers.forEach((stop) => expect(stop).toHaveBeenCalledTimes(1));
 		expect(window.removeEventListener.mock.calls).toEqual(window.addEventListener.mock.calls);
 		expect(socket.off.mock.calls).toEqual(socket.on.mock.calls);
 		expect(folderCleanup).toHaveBeenCalledTimes(1);
 	}
+});
+
+it('refreshes channels, teams and chats on reconnect and releases the subscription on unmount', () => {
+	const restoreMount = parsed.statements
+		.filter(ts.isExpressionStatement)
+		.map((statement) => statement.expression)
+		.filter(ts.isCallExpression)
+		.find(
+			(call) =>
+				call.expression.getText(parsed) === 'onMount' &&
+				call.arguments[0].getText(parsed).includes('onSocketRestored')
+		);
+	if (!restoreMount) throw new Error('Missing sidebar reconnect hook');
+	const unsubscribe = vi.fn();
+	const onSocketRestored = vi.fn<[() => void], () => void>().mockReturnValue(unsubscribe);
+	const context = {
+		onSocketRestored,
+		initChannels: vi.fn(),
+		initTeams: vi.fn(),
+		refreshChatRows: vi.fn()
+	};
+	const mount = evaluate(restoreMount.arguments[0].getText(parsed), context) as () => () => void;
+	const teardown = mount();
+	expect(context.refreshChatRows).not.toHaveBeenCalled();
+	onSocketRestored.mock.calls[0][0]();
+	for (const refresh of [context.initChannels, context.initTeams, context.refreshChatRows]) {
+		expect(refresh).toHaveBeenCalledOnce();
+	}
+	teardown();
+	expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
 it('replacement sidebar elements own and release their drop handlers', () => {
