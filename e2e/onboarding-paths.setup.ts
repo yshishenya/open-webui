@@ -1,6 +1,6 @@
 import { expect, request, type FullConfig } from '@playwright/test';
 
-import { verifyFixtureEmail } from './onboarding-paths.fixture';
+import { verifyFixtureEmail } from './helpers/fixture-email';
 
 export default async function setup(config: FullConfig): Promise<void> {
 	const baseURL = config.projects[0].use.baseURL;

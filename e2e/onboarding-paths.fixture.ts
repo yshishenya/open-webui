@@ -4,9 +4,10 @@ import {
 	request as apiRequest,
 	test as base,
 	type APIRequestContext,
-	type APIResponse,
 	type Page
 } from '@playwright/test';
+
+import { verifyFixtureEmail } from './helpers/fixture-email';
 
 export type Account = { id: string; email: string; password: string; token: string };
 type Facts = {
@@ -72,19 +73,6 @@ export async function state(client: APIRequestContext, recipient = ''): Promise<
 	const response = await client.get('/_fixture/state', { params: { recipient } });
 	expect(response.ok()).toBe(true);
 	return response.json() as Promise<State>;
-}
-export async function verifyFixtureEmail(client: APIRequestContext, email: string): Promise<APIResponse> {
-	const captured = await state(client, email);
-	const verification = captured.mail
-		.flatMap((mail) => mail.text.match(/https?:\/\/[^\s<>]+/g) || [])
-		.find((url) => url.includes('/verify-email'));
-	expect(verification).toBeTruthy();
-	const url = new URL(verification!);
-	const token =
-		new URLSearchParams(url.hash.slice(1)).get('token') ?? url.searchParams.get('token');
-	const verified = await client.post('/api/v1/auths/verify-email', { data: { token } });
-	expect(verified.ok()).toBe(true);
-	return verified;
 }
 export async function facts(client: APIRequestContext, account: Account): Promise<Facts> {
 	const response = await client.get(`/_fixture/facts/${account.id}`);

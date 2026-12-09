@@ -21,7 +21,7 @@ test('registration reaches the signup API with the default avatar without Canvas
 		.first()
 		.click();
 	await page.locator('input[autocomplete="name"]').fill('Canvas Signup');
-	await page.locator('input[autocomplete="email"]').fill(`canvas-${Date.now()}@example.com`);
+	await page.locator('input[autocomplete="email"]').fill(`fullpaths-canvas-${Date.now()}@airis.you`);
 	await page.locator('input[type="password"]').fill('password');
 	await page.locator('#legal-accept').check();
 	const response = page.waitForResponse(
@@ -56,7 +56,7 @@ test('account name update reaches the profile API without Canvas', async ({ page
 	expect((await profile.json()).name).toBe('Canvas Profile');
 	expect(errors).toEqual([]);
 	const restored = await request.post('/api/v1/auths/signin', {
-		data: { email: 'admin@example.com', password: 'password' }
+		data: { email: 'fullpaths-ordinary-admin@airis.you', password: 'password' }
 	});
 	const session = await restored.json();
 	const reset = await request.post('/api/v1/auths/update/profile', {

@@ -1,3 +1,4 @@
+import { verifyFixtureEmail } from './fixture-email';
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
@@ -6,7 +7,7 @@ const signupUrl = new URL('/api/v1/auths/signup', baseURL).toString();
 
 export const adminUser = {
 	name: 'Admin User',
-	email: 'admin@example.com',
+	email: 'fullpaths-ordinary-admin@airis.you',
 	password: 'password'
 };
 
@@ -33,6 +34,7 @@ export const registerUser = async (
 	}
 
 	expect([202, 400]).toContain(response.status());
+	if (response.status() === 202) await verifyFixtureEmail(request, user.email);
 	return true;
 };
 

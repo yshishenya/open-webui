@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fixtureVerificationLink } from './helpers/fixture-email';
 import { registerUser } from './helpers/auth';
 
 const exampleNames = ['написать текст', 'разобраться в теме', 'составить план'];
@@ -116,7 +117,7 @@ for (const name of exampleNames) {
 	test(`draft survives login: ${name}`, async ({ page, request }) => {
 		const credentials = {
 			name: 'Guide User',
-			email: `guide-${Date.now()}@example.com`,
+			email: `fullpaths-guide-${Date.now()}@airis.you`,
 			password: 'guide-test-password'
 		};
 		expect(await registerUser(request, credentials)).toBe(true);
@@ -155,7 +156,7 @@ for (const name of exampleNames) {
 test('unavailable explicit model never selects a paid default', async ({ page, request }) => {
 	const credentials = {
 		name: 'Guide Missing Model',
-		email: `guide-missing-${Date.now()}@example.com`,
+		email: `fullpaths-guide-missing-${Date.now()}@airis.you`,
 		password: 'guide-test-password'
 	};
 	expect(await registerUser(request, credentials)).toBe(true);
@@ -194,13 +195,15 @@ test('draft survives new account registration', async ({ page }) => {
 		'http://localhost'
 	);
 	await page.getByRole('textbox', { name: 'Name', exact: true }).fill('New Guide User');
-	await page
-		.getByRole('textbox', { name: 'Email', exact: true })
-		.fill(`guide-signup-${Date.now()}@example.com`);
+	const email = `fullpaths-guide-signup-${Date.now()}@airis.you`;
+	await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
 	await page.getByPlaceholder('Enter Your Password').fill('guide-test-password');
 	await page.locator('#legal-accept').check();
-	await expect(page.getByRole('checkbox', { name: /Хочу получать советы/ })).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: /Хочу получать советы/ })).toBeChecked();
 	await page.getByRole('button', { name: 'Create Account', exact: true }).click();
+	await expect(page.getByRole('status')).toContainText('Откройте ссылку');
+	const link = await fixtureVerificationLink(page.request, email);
+	await page.goto(link.pathname + link.search + link.hash);
 	await expect(page.getByLabel(/^(Send a Message|How can I help you today\?)$/)).toContainText(
 		redirect.searchParams.get('q') ?? ''
 	);
