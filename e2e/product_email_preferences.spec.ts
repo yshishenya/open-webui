@@ -44,21 +44,39 @@ test('public unsubscribe keeps GET passive and strips its token before any boots
 	expect(forbidden).toEqual([]);
 });
 
-test('registration presents a separate unchecked optional choice', async ({ page }) => {
-	await page.goto('/auth?form=1');
-	await page
-		.getByRole('button', { name: /sign up|зарегистрироваться|create account/i })
-		.first()
-		.click();
+test('registration submits the optional email choice with the same signup button', async ({ page }) => {
+	const choices: boolean[] = [];
+	await page.route('**/api/v1/auths/signup', async (route) => {
+		choices.push(route.request().postDataJSON().product_emails_opt_in);
+		await route.fulfill({ status: 202, json: { verification_required: true, id: 'test' } });
+	});
+	await page.goto('/auth?form=signup');
 	const choice = page.getByRole('checkbox', { name: /Хочу получать советы/ });
 	await expect(choice).not.toBeChecked();
-	await expect(page.locator('#legal-accept')).not.toBeChecked();
-	await choice.check();
+	await expect(page.getByRole('button', { name: /Создать аккаунт и подписаться/ })).toHaveCount(0);
 	await expect(page.locator('#legal-accept')).not.toBeChecked();
 	await expect(page.getByRole('link', { name: 'Условия согласия', exact: true })).toHaveAttribute(
 		'href',
 		'/documents/product-email-consent'
 	);
+	for (const action of ['enter', 'subscribe'] as const) {
+		await page.locator('#name').fill('Signup Test');
+		await page.locator('#email').fill('signup@example.org');
+		await page.locator('#password').fill('Test-password-4829!');
+		if (await page.locator('#confirm-password').isVisible()) {
+			await page.locator('#confirm-password').fill('Test-password-4829!');
+		}
+		await page.locator('#legal-accept').check();
+		if (action === 'enter') {
+			await page.locator('#password').press('Enter');
+		} else {
+			await choice.check();
+			await page.locator('form button[type="submit"]').click();
+		}
+		await expect(page.getByRole('status')).toContainText('Откройте ссылку');
+		if (action === 'enter') await page.reload();
+	}
+	expect(choices).toEqual([false, true]);
 });
 
 test.describe('saved account choice', () => {

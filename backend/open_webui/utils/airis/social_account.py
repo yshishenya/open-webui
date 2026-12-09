@@ -10,11 +10,11 @@ from open_webui.internal.db import get_async_db_context
 from open_webui.models.auths import Auth, Auths
 from open_webui.models.config import Config
 from open_webui.models.email_preferences import valid_product_address
-from open_webui.models.email_verification import EmailVerificationTokens
+from open_webui.models.email_verification import EmailVerificationToken, EmailVerificationTokens
 from open_webui.models.users import User, UserModel, Users
 from open_webui.utils.auth import get_password_hash
 from pydantic import BaseModel, EmailStr, StrictStr, TypeAdapter, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
@@ -46,9 +46,13 @@ class VKIdentity(BaseModel):
 
 
 async def require_active_social_account(
-    user: UserModel, db: AsyncSession | None, *, repair_legacy_vk: bool = False
+    user: UserModel,
+    db: AsyncSession | None,
+    *,
+    repair_legacy_vk: bool = False,
+    provider_email: str | None = None,
 ) -> None:
-    """Repair only a provider-authenticated legacy VK user; never reactivate Auth."""
+    """Accept the exact current address supplied by the authenticated provider."""
     async with get_async_db_context(db) as session:
         stored = await session.scalar(select(User).where(User.id == user.id).with_for_update())
         if stored is None:
@@ -62,15 +66,23 @@ async def require_active_social_account(
         if credential is None or not credential.active:
             await session.rollback()
             raise HTTPException(403, detail='Account is unavailable')
+        if (
+            provider_email
+            and provider_email.lower() == stored.email.lower()
+            and valid_product_address(stored.email)
+            and not stored.email_verified
+        ):
+            stored.email_verified = True
+            await session.execute(delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id))
         await session.commit()
 
 
-async def verify_social_address(user: UserModel, db: AsyncSession | None) -> None:
-    """Request proof after login, without repeated mail while a live token exists."""
+async def ensure_verification_link(user: UserModel, db: AsyncSession | None) -> bool:
+    """Submit a proof link at most once per hour on authenticated password attempts."""
     from open_webui.utils.email import email_service
 
     if not valid_product_address(user.email) or not email_service.is_configured():
-        return
+        return False
     try:
         async with get_async_db_context(db) as session:
             stored = await session.scalar(select(User).where(User.id == user.id).with_for_update())
@@ -83,19 +95,24 @@ async def verify_social_address(user: UserModel, db: AsyncSession | None) -> Non
                 or not credential.active
             ):
                 await session.commit()
-                return
+                return False
             now = int(time.time())
             tokens = await EmailVerificationTokens.get_tokens_by_user_id(user.id, db=session)
-            if any(t.email == user.email and t.expires_at > now for t in tokens):
+            if any(
+                token.email == user.email
+                and token.expires_at > now
+                and token.created_at > now - 3600
+                for token in tokens
+            ):
                 await session.commit()
-                return
+                return True
             token = await EmailVerificationTokens.create_verification_token(user.id, user.email, db=session)
-        if token:
-            await email_service.send_verification_email(user.email, user.name, token.token)
+        return bool(token and await email_service.send_verification_email(user.email, user.name, token.token))
     except Exception as error:
         if db is not None:
             await db.rollback()
-        log.error('Social verification user=%s error_type=%s', user.id, type(error).__name__)
+        log.error('Email verification user=%s error_type=%s', user.id, type(error).__name__)
+        return False
 
 
 async def get_or_create_vk_account(name: str, email: str, image: str, subject: str, db: AsyncSession) -> UserModel:

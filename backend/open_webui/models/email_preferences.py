@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import BigInteger, Boolean, Column, Index, String, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-CONSENT_VERSION = 'product-email-v1-2026-10-02'
+CONSENT_VERSION = 'product-email-v2-2026-12-09'
 TOKEN_DAYS = int(os.getenv('AIRIS_EMAIL_UNSUBSCRIBE_TOKEN_DAYS', '180'))
 HISTORY_DAYS = int(os.getenv('AIRIS_EMAIL_CONSENT_HISTORY_DAYS', '730'))
 SUPPRESSION_DAYS = int(os.getenv('AIRIS_EMAIL_SUPPRESSION_DAYS', '365'))

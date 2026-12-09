@@ -38,7 +38,6 @@ from open_webui.utils.airis.social_account import (
     VKIdentity,
     get_or_create_vk_account,
     require_active_social_account,
-    verify_social_address,
 )
 from open_webui.utils.auth import create_token
 from open_webui.utils.email import email_service
@@ -146,8 +145,7 @@ async def vkid_callback(
 
         user = await get_or_create_vk_account(name, email_lower, profile_image_url, vk_user_id, db)
 
-        await require_active_social_account(user, db, repair_legacy_vk=True)
-        await verify_social_address(user, db)
+        await require_active_social_account(user, db, repair_legacy_vk=True, provider_email=email_lower)
 
         # Create JWT token
         expires_delta = parse_duration(await Config.get('auth.jwt_expiry'))
@@ -256,8 +254,7 @@ async def vk_oauth_callback(
 
         user = await get_or_create_vk_account(name, email_lower, profile_image_url, vk_user_id, db)
 
-        await require_active_social_account(user, db, repair_legacy_vk=True)
-        await verify_social_address(user, db)
+        await require_active_social_account(user, db, repair_legacy_vk=True, provider_email=email_lower)
 
         # Billing: lead magnet applies by default; no free plan assignment.
 
