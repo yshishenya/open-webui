@@ -20,6 +20,14 @@ For non-trivial work items, each entry should include a `Spec:` link to a work i
 
 ## Recently Completed (Last 7 Days)
 
+- [x] **[RELEASE] Open WebUI 0.14.0 и регистрация Airis**
+  - Spec: `meta/memory_bank/specs/work_items/2026-12-09__feature__upstream-v0.14.0.md`
+  - Spec: `meta/memory_bank/specs/work_items/2026-12-09__feature__email-signup-and-social-login.md`
+  - Owner: Codex
+  - Branch: `airis_b2c`
+  - Summary: Обновлено хранение истории чатов. Развёрнута регистрация с подтверждением адреса и выбором подписки. Проверены данные при миграции, публичная версия и здоровье сервиса. [Релиз и результаты проверок](https://github.com/yshishenya/open-webui/releases/tag/v2026.12.10.1)
+  - Done: 2026-12-10
+
 - [x] **[BUG][BILLING]** Raise wallet top-up minimum to 500 RUB
   - Spec: `meta/memory_bank/specs/work_items/2026-08-06__bugfix__billing-topup-minimum-500-rub.md`
   - Owner: Codex
