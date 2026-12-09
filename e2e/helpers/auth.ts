@@ -32,7 +32,7 @@ export const registerUser = async (
 		return false;
 	}
 
-	expect([200, 400]).toContain(response.status());
+	expect([202, 400]).toContain(response.status());
 	return true;
 };
 

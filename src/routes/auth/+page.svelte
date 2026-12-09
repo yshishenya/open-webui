@@ -58,7 +58,7 @@
 	let password = '';
 	let confirmPassword = '';
 	let legalAccepted = false;
-	let productEmailsOptIn = false;
+	let productEmailsOptIn = true;
 
 	let ldapUsername = '';
 			let panel: 'choice' | 'email' = 'choice';

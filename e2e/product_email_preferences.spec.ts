@@ -52,14 +52,14 @@ test('registration submits the optional email choice with the same signup button
 	});
 	await page.goto('/auth?form=signup');
 	const choice = page.getByRole('checkbox', { name: /Хочу получать советы/ });
-	await expect(choice).not.toBeChecked();
+	await expect(choice).toBeChecked();
 	await expect(page.getByRole('button', { name: /Создать аккаунт и подписаться/ })).toHaveCount(0);
 	await expect(page.locator('#legal-accept')).not.toBeChecked();
 	await expect(page.getByRole('link', { name: 'Условия согласия', exact: true })).toHaveAttribute(
 		'href',
 		'/documents/product-email-consent'
 	);
-	for (const action of ['enter', 'subscribe'] as const) {
+	for (const action of ['enter', 'unsubscribe'] as const) {
 		await page.locator('#name').fill('Signup Test');
 		await page.locator('#email').fill('signup@example.org');
 		await page.locator('#password').fill('Test-password-4829!');
@@ -70,13 +70,13 @@ test('registration submits the optional email choice with the same signup button
 		if (action === 'enter') {
 			await page.locator('#password').press('Enter');
 		} else {
-			await choice.check();
+			await choice.uncheck();
 			await page.locator('form button[type="submit"]').click();
 		}
 		await expect(page.getByRole('status')).toContainText('Откройте ссылку');
 		if (action === 'enter') await page.reload();
 	}
-	expect(choices).toEqual([false, true]);
+	expect(choices).toEqual([true, false]);
 });
 
 test.describe('saved account choice', () => {

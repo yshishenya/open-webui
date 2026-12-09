@@ -1,5 +1,7 @@
 import { expect, request, type FullConfig } from '@playwright/test';
 
+import { verifyFixtureEmail } from './onboarding-paths.fixture';
+
 export default async function setup(config: FullConfig): Promise<void> {
 	const baseURL = config.projects[0].use.baseURL;
 	if (!baseURL || new URL(baseURL).origin !== 'http://localhost:8082')
@@ -17,7 +19,8 @@ export default async function setup(config: FullConfig): Promise<void> {
 					privacy_accepted: true
 				}
 			});
-			expect(signup.ok()).toBe(true);
+			expect(signup.status()).toBe(202);
+			await verifyFixtureEmail(client, credentials.email);
 			signin = await client.post('/api/v1/auths/signin', { data: credentials });
 		}
 		expect(signin.ok()).toBe(true);

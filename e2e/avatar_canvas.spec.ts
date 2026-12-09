@@ -29,10 +29,10 @@ test('registration reaches the signup API with the default avatar without Canvas
 	);
 	await page.locator('button[type="submit"]').click();
 	const signup = await response;
-	expect(signup.status()).toBe(200);
+	expect(signup.status()).toBe(202);
 	expect(signup.request().postDataJSON().profile_image_url).toBe('/user.png');
-	expect((await signup.json()).profile_image_url).toMatch(/\/profile\/image$/);
-	await expect((await getUserMenuTrigger(page)).first()).toBeVisible();
+	expect((await signup.json()).verification_required).toBe(true);
+	await expect(page.getByRole('status')).toContainText('Откройте ссылку');
 	expect(errors).toEqual([]);
 });
 
