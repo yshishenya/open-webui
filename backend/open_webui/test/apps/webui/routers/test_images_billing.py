@@ -1,7 +1,6 @@
 # ruff: noqa
 
 import asyncio
-import base64
 import time
 from decimal import Decimal
 
@@ -56,13 +55,13 @@ class TestImagesBilling(AbstractPostgresTest):
             Config.upsert(
                 {
                     "image_generation.enable": True,
-                    "image_generation.engine": "comfyui",
-                    "image_generation.model": self.model_id,
-                    "image_generation.size": "512x512",
-                    "image_generation.comfyui.base_url": "http://localhost",
-                    "image_generation.comfyui.api_key": "",
-                    "image_generation.comfyui.workflow": "{}",
-                    "image_generation.comfyui.nodes": [],
+                    "images.connections": [{
+                        "id": "billing", "type": "comfyui", "url": "http://localhost", "key": "",
+                        "config": {
+                            "model_ids": [self.model_id], "size": "512x512", "workflow": "{}",
+                            "access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}],
+                        },
+                    }],
                     "user.permissions": {
                         "features": {"image_generation": True},
                     },
@@ -80,7 +79,7 @@ class TestImagesBilling(AbstractPostgresTest):
 
         monkeypatch.setattr(billing_integration, "ENABLE_BILLING_WALLET", True)
 
-        image_payload = base64.b64encode(b"fake-image").decode("utf-8")
+        image_payload = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
 
         async def fake_comfyui_create_image(*args: object, **kwargs: object) -> dict[str, list[dict[str, str]]]:
             return {

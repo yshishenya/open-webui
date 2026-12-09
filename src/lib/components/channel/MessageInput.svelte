@@ -1081,7 +1081,7 @@
 								{/each}
 							</div>
 						{/if}
-						<MessageComposerShell id="message-input-container" inputId={id}>
+						<MessageComposerShell id="message-input-container" inputId={id ?? undefined}>
 							{#if replyToMessage !== null}
 								<div class="px-3 pt-2 text-start w-full flex flex-col z-10">
 									<div class="flex items-center justify-between w-full">

@@ -181,3 +181,52 @@ async def test_password_signin_refreshes_expired_link_without_opening_session(
         assert smtp.send_message.await_count == 2
         expired = await client.post('/api/v1/auths/verify-email', json={'token': old_token})
         assert expired.status_code == 400 and not client.cookies
+
+
+@pytest.mark.asyncio
+async def test_trusted_header_signup_respects_mfa_without_password_verification(
+    app: FastAPI, smtp: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from open_webui.routers import auths
+
+    monkeypatch.setattr(auths, 'WEBUI_AUTH_TRUSTED_EMAIL_HEADER', 'X-Trusted-Email')
+    await settings.Config.upsert({'auth.mfa.enable': True, 'auth.mfa.allow_trusted_header_bypass': False})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://test.invalid') as client:
+        form = {'email': '', 'password': ''}
+        missing = await client.post('/api/v1/auths/signin', json=form)
+        assert missing.status_code == 400
+        result = await client.post('/api/v1/auths/signin', json=form, headers={'X-Trusted-Email': 'sso@airis.you'})
+        assert result.status_code == 200, result.text
+        assert result.json()['next_step'] == 'enroll' and 'token' not in result.cookies
+        _, _, _, challenge, _ = await mfa.load_challenge(result.json()['challenge_token'], {'enroll'})
+        assert challenge.auth_method == 'trusted_header'
+        smtp.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_password_reset_revokes_session_and_preserves_new_password(
+    app: FastAPI, queue_database: async_sessionmaker[AsyncSession], smtp: AsyncMock
+) -> None:
+    from open_webui.models.password_reset import PasswordResetToken, PasswordResetTokens
+
+    async with queue_database() as db:
+        await db.run_sync(lambda session: PasswordResetToken.__table__.create(session.get_bind()))
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://test.invalid') as client:
+        token = await signup_token(client, queue_database)
+        verified = await client.post('/api/v1/auths/verify-email', json={'token': token})
+        assert verified.status_code == 200
+        user = verified.json()['session']
+        requested = await client.post('/api/v1/auths/request-password-reset', json={'email': user['email']})
+        assert requested.status_code == 200
+        async with queue_database() as db:
+            [link] = await PasswordResetTokens.get_tokens_by_user_id(user['id'], db=db)
+        form = {'token': link.token, 'new_password': '  Новый пароль-2974!  '}
+        changed = await client.post('/api/v1/auths/reset-password', json=form)
+        assert changed.status_code == 200 and 'token' not in changed.cookies
+        assert (await client.get('/api/v1/auths/')).status_code == 401
+        assert (await client.post('/api/v1/auths/reset-password', json=form)).status_code == 400
+        login = await client.post(
+            '/api/v1/auths/signin', json={'email': user['email'], 'password': form['new_password']}
+        )
+        assert login.status_code == 200 and login.json()['id'] == user['id']

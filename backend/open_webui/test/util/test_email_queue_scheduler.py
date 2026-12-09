@@ -48,9 +48,18 @@ async def test_email_poll_runs_with_user_features_disabled(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_feature_poll_keeps_calendar_after_automation_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(automations.Config, 'get', AsyncMock(return_value=True))
+    monkeypatch.setattr(email_queue, 'process_email_queue_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(email_preferences, 'cleanup_product_email_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(task_success, 'reconcile_success_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(timers, 'claim_due_timers', AsyncMock(return_value=[]))
+    monkeypatch.setattr(automations.asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
+    monkeypatch.setattr(
+        automations.Config, 'get', AsyncMock(side_effect=lambda key: key in {'automations.enable', 'calendar.enable'})
+    )
     monkeypatch.setattr(automations.Automations, 'claim_due', AsyncMock(side_effect=RuntimeError('test failure')))
     calendar = AsyncMock()
     monkeypatch.setattr(automations, '_check_calendar_alerts', calendar)
-    await automations._process_scheduled_features(FastAPI())
+    with pytest.raises(asyncio.CancelledError):
+        await automations.scheduler_worker_loop(FastAPI())
+    automations.Automations.claim_due.assert_awaited_once()
     calendar.assert_awaited_once()

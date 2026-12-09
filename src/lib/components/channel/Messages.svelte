@@ -263,9 +263,7 @@
 						}
 					);
 				}}
-				onThread={(id) => {
-					onThread(id);
-				}}
+				{onThread}
 				onReaction={(name) => {
 					const reactionUser = $user;
 					if (!reactionUser || !message.channel_id || !message.reactions) return;
@@ -329,7 +327,7 @@
 							<div
 								class="flex gap-3 px-4 pt-3 pb-2"
 								data-app-reply={event.app_id}
-								dir={$settings?.chatDirection === 'auto' ? undefined : $settings?.chatDirection}
+								dir={$settings?.chatDirection === 'RTL' ? 'rtl' : $settings?.chatDirection === 'LTR' ? 'ltr' : undefined}
 							>
 								<span
 									class="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-lg bg-base-100 dark:bg-base-800"

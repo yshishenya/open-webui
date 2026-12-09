@@ -463,10 +463,11 @@ async def generate_queries(request: Request, form_data: dict, user=Depends(get_v
 
     try:
         return await generate_chat_completion(request, form_data=payload, user=user)
-    except Exception as e:
+    except Exception:
+        log.exception('System model completion failed')
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={'detail': str(e)},
+            content={'detail': ERROR_MESSAGES.DEFAULT()},
         )
 
 
@@ -584,10 +585,11 @@ async def generate_emoji(request: Request, form_data: dict, user=Depends(get_ver
 
     try:
         return await generate_chat_completion(request, form_data=payload, user=user)
-    except Exception as e:
+    except Exception:
+        log.exception('System model completion failed')
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={'detail': str(e)},
+            content={'detail': ERROR_MESSAGES.DEFAULT()},
         )
 
 
@@ -631,8 +633,9 @@ async def generate_moa_response(request: Request, form_data: dict, user=Depends(
 
     try:
         return await generate_chat_completion(request, form_data=payload, user=user)
-    except Exception as e:
+    except Exception:
+        log.exception('System model completion failed')
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={'detail': str(e)},
+            content={'detail': ERROR_MESSAGES.DEFAULT()},
         )

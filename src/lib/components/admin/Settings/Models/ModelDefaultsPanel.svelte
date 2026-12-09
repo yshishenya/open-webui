@@ -50,7 +50,6 @@
 	);
 	$: hasMachine =
 		$appConfig?.features?.enable_machines || $appConfig?.features?.enable_direct_integrations;
-	$: enabledCapabilities = Object.entries(defaultCapabilities ?? {}).filter(([_, value]) => value);
 	$: translatedPromptLocales = Object.entries(promptSuggestionsI18n ?? {})
 		.filter(([, value]) => Array.isArray(value?.suggestion_prompts))
 		.map(([locale]) => locale);
@@ -75,7 +74,7 @@
 		dirty = savedSnapshot !== '' && getSnapshot() !== savedSnapshot;
 	};
 
-	$: (toolIds, machineId, updateDirty());
+	$: void (toolIds, machineId, updateDirty());
 
 	const resetPromptSuggestions = () => {
 		useDefaultPromptSuggestions = true;

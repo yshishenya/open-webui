@@ -13,8 +13,8 @@
 	export let editHandler: () => unknown;
 	export let cloneHandler: () => unknown;
 	// Null hides the item: a shared automation may be view-only, and only its owner (or an admin) deletes it.
-	export let runHandler: () => unknown | null = () => {};
-	export let deleteHandler: () => unknown | null;
+	export let runHandler: (() => unknown) | null = () => {};
+	export let deleteHandler: (() => unknown) | null;
 	export let onClose: () => unknown = () => {};
 
 	export let show = false;

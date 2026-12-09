@@ -6,6 +6,7 @@ export type SuggestionPrompt = { id?: string; content: string; title?: string | 
 // Catalog builders return metadata alone for defaults/arena and omit preset params.
 export type CatalogModelInfo = Omit<Partial<ModelConfig>, 'meta'> & {
 	user_id?: string;
+	updated_at?: number;
 	meta?: ModelMeta | null;
 };
 

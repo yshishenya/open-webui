@@ -101,8 +101,8 @@ def test_native_transcript_selection_and_fallback(monkeypatch: pytest.MonkeyPatc
     original_init = YouTubeTranscriptApi.__init__
     proxies: list[dict[str, str]] = []
 
-    def init(api: YouTubeTranscriptApi, *, proxy_config: object = None) -> None:
-        original_init(api, proxy_config=proxy_config)
+    def init(api: YouTubeTranscriptApi, *, proxy_config: object = None, http_client: Session | None = None) -> None:
+        original_init(api, proxy_config=proxy_config, http_client=http_client)
         proxies.append(dict(api._fetcher._http_client.proxies))
 
     monkeypatch.setattr(YouTubeTranscriptApi, '__init__', init)

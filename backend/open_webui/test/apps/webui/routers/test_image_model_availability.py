@@ -41,7 +41,16 @@ class TestImageModelAvailability(AbstractPostgresTest):
                     'image_generation.enable': True,
                     'image_generation.engine': 'openai',
                     'image_generation.model': 'image-test',
-                    'image_generation.size': '1024x1024',
+                    'images.connections': [{
+                        'id': 'test', 'type': 'openai', 'url': 'https://images.invalid', 'key': '',
+                        'config': {
+                            'model_ids': ['image-test', 'override-image'],
+                            'size': '1024x1024', 'edit_size': '1024x1024',
+                            'access_grants': [{'principal_type': 'user', 'principal_id': '*', 'permission': 'read'}],
+                        },
+                    }],
+                    'image_generation.default_model': 'test:image-test',
+                    'images.edit.default_model': 'test:image-test',
                     'images.edit.enable': True,
                     'images.edit.engine': 'openai',
                     'images.edit.model': 'image-test',

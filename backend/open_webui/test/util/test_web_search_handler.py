@@ -76,7 +76,7 @@ async def test_search_query_boundary(
     monkeypatch.setattr(middleware, 'generate_queries', generate)
     monkeypatch.setattr(middleware, 'process_web_search', web_search)
     monkeypatch.setattr(middleware, 'get_sources_from_items', sources)
-    monkeypatch.setattr(middleware.Config, 'get_many', AsyncMock(return_value={}))
+    monkeypatch.setattr(middleware.Config, 'get_many', AsyncMock(side_effect=lambda *keys: dict.fromkeys(keys)))
     form = {'model': 'fixture-model', 'messages': [{'role': 'user', 'content': 'question'}]}
     original = copy.deepcopy(form)
     extra = {'__event_emitter__': events, '__chat_id__': 'fixture-chat'}

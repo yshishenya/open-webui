@@ -465,7 +465,7 @@
 					>
 						{#if message?.reply_to_message?.meta?.model_id}
 							<img
-								src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${message.reply_to_message.meta.model_id}&v=${$models.find((model) => model.id === message.reply_to_message.meta.model_id)?.info?.updated_at}`}
+								src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${message.reply_to_message.meta.model_id}&v=${$models?.find((model) => model.id === message.reply_to_message.meta.model_id)?.info?.updated_at}`}
 								alt={message.reply_to_message.meta.model_name ??
 									message.reply_to_message.meta.model_id}
 								class="size-4 ms-0.5 rounded object-cover"
@@ -473,7 +473,7 @@
 									// LICENSE covers this Open WebUI fallback logo.
 									// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 									// https://docs.openwebui.com/license.
-									if (!e.currentTarget.src.endsWith('/favicon.png'))
+									if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
 										e.currentTarget.src = '/favicon.png';
 								}}
 							/>
@@ -528,14 +528,14 @@
 						{#if showUserProfile}
 							{#if message?.meta?.model_id}
 								<img
-									src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${message.meta.model_id}&v=${$models.find((model) => model.id === message.meta.model_id)?.info?.updated_at}`}
+									src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${message.meta.model_id}&v=${$models?.find((model) => model.id === message.meta.model_id)?.info?.updated_at}`}
 									alt={message.meta.model_name ?? message.meta.model_id}
 									class="size-6 mt-0.5 object-cover rounded-md"
 									on:error={(e) => {
 										// LICENSE covers this Open WebUI fallback logo.
 										// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 										// https://docs.openwebui.com/license.
-										if (!e.currentTarget.src.endsWith('/favicon.png'))
+										if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
 											e.currentTarget.src = '/favicon.png';
 									}}
 								/>

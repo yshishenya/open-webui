@@ -38,7 +38,7 @@
 
 	let messages: ChannelDisplayMessage[] | null = null;
 	let loadVersion = 0;
-	let loading: Promise<void> = Promise.resolve();
+	let loading: Promise<unknown> | null = null;
 	let searchAnchor = '';
 	let top = false;
 
@@ -225,7 +225,7 @@
 			messages &&
 			!messages.some((message) => message.id === res.id)
 		) {
-			messages = [{ ...res, user: $user, reply_to_message: reply_to_message ?? null }, ...messages];
+			messages = [res, ...messages];
 		}
 
 		return res;

@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 @pytest.mark.asyncio
 async def test_vk_callback_rechecks_disabled_signup(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(oauth, 'ENABLE_OAUTH_SIGNUP', True)
+    signup_policy = AsyncMock(return_value=True)
+    monkeypatch.setattr(oauth.Config, 'get', signup_policy)
     monkeypatch.setattr(oauth, 'VK_CLIENT_ID', 'isolated-vk-client')
     monkeypatch.setattr(oauth, 'VK_CLIENT_SECRET', 'isolated-vk-secret')
     monkeypatch.setattr(oauth, 'generate_oauth_state', lambda: 'isolated-vk-state')
@@ -38,7 +39,7 @@ async def test_vk_callback_rechecks_disabled_signup(monkeypatch: pytest.MonkeyPa
         assert 'state=isolated-vk-state' in started.headers['location']
         stored.assert_awaited_once_with('isolated-vk-state', 'vk')
 
-        monkeypatch.setattr(oauth, 'ENABLE_OAUTH_SIGNUP', False)
+        signup_policy.return_value = False
         callback = await client.get(
             '/api/v1/oauth/vk/callback', params={'state': 'isolated-vk-state', 'code': 'isolated-code'}
         )
@@ -48,3 +49,4 @@ async def test_vk_callback_rechecks_disabled_signup(monkeypatch: pytest.MonkeyPa
         validated.assert_not_awaited()
         profile.assert_not_awaited()
         account.assert_not_awaited()
+        signup_policy.assert_awaited_with('oauth.enable_signup')

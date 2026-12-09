@@ -15,7 +15,7 @@ from open_webui.models import config as settings
 from open_webui.models import email_delivery as delivery
 from open_webui.models import email_preferences as prefs
 from open_webui.models import email_verification as verification
-from open_webui.models import groups, legal
+from open_webui.models import groups, legal, password_reset
 from open_webui.models import task_success as successes
 from open_webui.models.users import User
 from open_webui.routers import auths as signup_routes
@@ -85,7 +85,7 @@ async def app(
         # Existing administrators allow ordinary signup without becoming mail candidates.
         await session.execute(update(User).where(User.id.in_(['1', '2'])).values(role='admin'))
         await session.commit()
-    for module in [groups, legal, verification, successes, social_account]:
+    for module in [settings, groups, legal, password_reset, verification, successes, social_account]:
         monkeypatch.setattr(module, 'get_async_db_context', prefs.get_async_db_context)
     monkeypatch.setattr(settings, 'get_async_db', prefs.get_async_db_context)
     monkeypatch.setattr(mfa, 'get_async_db', prefs.get_async_db_context)
@@ -117,7 +117,6 @@ async def app(
     application.state.redis = None
     application.dependency_overrides[get_async_session] = session_dependency
     application.include_router(signup_routes.router, prefix='/api/v1/auths')
-    application.include_router(verification_routes.router, prefix='/api/v1/auths')
     application.include_router(preference_routes.router, prefix='/api/v1/email-preferences')
     yield application
     async with queue_database() as session:

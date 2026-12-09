@@ -4,8 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from open_webui.models.auths import AuthModel, MfaData
+from open_webui.models.auths import AuthModel, Auths, MfaData
+from open_webui.models.users import UserModel
 from open_webui.utils import auth, mfa
+from sqlalchemy.exc import SQLAlchemyError
 
 
 @pytest.mark.asyncio
@@ -27,7 +29,8 @@ async def test_mfa_session_token_validation(
     monkeypatch: pytest.MonkeyPatch, claims: dict[str, str | bool], factor: MfaData | None, valid: bool
 ) -> None:
     credential = AuthModel(id='user', email='user@example.com', password='hash', session_stamp='current', mfa=factor)
-    monkeypatch.setattr(mfa, 'get_auth', AsyncMock(return_value=credential))
+    user = UserModel.model_construct(id='user')
+    monkeypatch.setattr(Auths, 'get_auth_user_session', AsyncMock(return_value=(credential, user, None)))
     monkeypatch.setattr(mfa, 'get_mfa_config', AsyncMock(return_value=mfa.MfaConfigForm(ENABLE_MFA=True)))
     token = {'id': 'user', 'session_stamp': 'current', 'auth_method': 'password', **claims}
     assert await auth.is_valid_token(token) is valid
@@ -38,7 +41,10 @@ async def test_mfa_session_token_validation(
 async def test_credential_failure_cannot_fall_back_to_redis_acceptance(
     monkeypatch: pytest.MonkeyPatch, error_status: int
 ) -> None:
-    monkeypatch.setattr(mfa, 'get_auth', AsyncMock(side_effect=HTTPException(error_status, 'Unavailable')))
+    lookup = AsyncMock(return_value=(None, None, None))
+    if error_status == 503:
+        lookup.side_effect = SQLAlchemyError()
+    monkeypatch.setattr(Auths, 'get_auth_user_session', lookup)
     redis = AsyncMock()
     with pytest.raises(HTTPException) as error:
         await auth.is_valid_token({'id': 'disabled', 'session_stamp': 'current'}, redis)

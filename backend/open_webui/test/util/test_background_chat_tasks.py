@@ -9,6 +9,12 @@ from open_webui.models.users import UserModel
 from open_webui.utils import middleware
 
 
+@pytest.fixture(autouse=True)
+def background_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(middleware, 'get_verified_user_by_id', AsyncMock(return_value=True))
+    monkeypatch.setattr(middleware.ChatMessages, 'has_queued_message', AsyncMock(return_value=False))
+
+
 def _context(saved: bool) -> dict[str, object]:
     user = UserModel(
         id='fixture', email='fixture@example.invalid', name='Fixture', created_at=0, updated_at=0, last_active_at=0
@@ -116,7 +122,7 @@ async def test_background_task_contract(monkeypatch: pytest.MonkeyPatch, saved: 
         assert review.await_count == title.await_count == tags.await_count == 0
         return
     await middleware.background_tasks_handler(ctx)
-    assert generate_follow.await_count == 1 and review.await_count == 1
+    assert generate_follow.await_count == 1 and review.await_count == int(saved)
     assert generate_title.await_count == generate_tags.await_count == (1 if saved else 0)
     if saved:
         assert read.await_count == 1
@@ -125,7 +131,7 @@ async def test_background_task_contract(monkeypatch: pytest.MonkeyPatch, saved: 
             {**original['answer'], 'role': 'assistant', 'content': 'result'},
         ]
         assert title.await_args.args == ('saved-fixture', 'Title')
-        assert tags.await_args.args == ('saved-fixture', ['tag'], ctx['user'])
+        assert tags.await_args.args == ('saved-fixture', ['tag'])
     else:
         assert read.await_count == 0
         assert ctx['form_data']['messages'] == [{'id': 'user', 'role': 'user', 'content': 'question'}]
@@ -144,8 +150,9 @@ async def test_background_task_contract(monkeypatch: pytest.MonkeyPatch, saved: 
         assert persist.await_args.kwargs == {'touch': False}
         assert persist.await_args.args == ('saved-fixture', 'answer', {'followUps': expected_follow_ups})
     assert messages == original
-    assert review.call_args.kwargs['assistant_message'] is ctx['assistant_message']
-    assert review.call_args.kwargs['model'] is ctx['model']
+    if saved:
+        assert review.call_args.kwargs['assistant_message'] is ctx['assistant_message']
+        assert review.call_args.kwargs['model'] is ctx['model']
 
 
 @pytest.mark.asyncio

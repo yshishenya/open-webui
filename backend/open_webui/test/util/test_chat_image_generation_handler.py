@@ -18,7 +18,7 @@ def image_handler_dependencies(monkeypatch: MonkeyPatch) -> None:
         'get',
         AsyncMock(side_effect=lambda key: key == 'image_generation.enable'),
     )
-    monkeypatch.setattr(middleware, 'upload_files_to_terminal', AsyncMock())
+    monkeypatch.setattr(middleware, 'upload_files_to_machine', AsyncMock())
 
 
 def _build_request() -> SimpleNamespace:

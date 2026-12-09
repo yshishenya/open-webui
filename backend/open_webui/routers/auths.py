@@ -67,7 +67,8 @@ from open_webui.routers.airis.password_reset import router as airis_password_res
 from open_webui.routers.airis.telegram_auth import router as airis_telegram_router
 from open_webui.utils.access_control import get_permissions, has_permission
 from open_webui.utils.airis.legal_acceptance import record_legal_acceptances
-from open_webui.utils.airis.social_account import ensure_verification_link
+from open_webui.utils.airis.oauth_yandex import normalize_yandex_userinfo
+from open_webui.utils.airis.social_account import ensure_verification_link, require_active_social_account
 from open_webui.utils.auth import (
     create_api_key,
     create_signin_response,
@@ -1767,11 +1768,14 @@ async def token_exchange(
                 detail='Invalid token or unable to fetch user info',
             )
     except Exception as e:
-        log.warning(f'Token exchange failed for provider {provider}: {e}')
+        log.warning('Token exchange failed for provider %s (%s)', provider, type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail='Invalid token or unable to validate with provider',
         )
+
+    if provider == 'yandex':
+        user_data = normalize_yandex_userinfo(user_data)
 
     # Extract user information from the token claims
     email_claim = await Config.get('oauth.email_claim', 'email')
@@ -1788,7 +1792,7 @@ async def token_exchange(
     sub = str(sub)
 
     email = user_data.get(email_claim, '')
-    if not email:
+    if not isinstance(email, str) or not email:
         log.warning('Token exchange failed: email claim missing from user data')
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1810,24 +1814,25 @@ async def token_exchange(
     # Try to find the user by OAuth sub
     user = await Users.get_user_by_oauth_sub(provider, sub, db=db)
 
-    if not user and await Config.get('oauth.merge_accounts_by_email'):
-        # Try to find by email if merge is enabled
+    if not user and provider != 'yandex' and await Config.get('oauth.merge_accounts_by_email'):
         user = await Users.get_user_by_email(email, db=db)
-        if user:
-            # Link the OAuth sub to this user
-            user = await Users.update_user_oauth_by_id(user.id, provider, sub, db=db) or user
-
-    if user:
-        provider_oauth = (user.oauth or {}).get(provider) if isinstance(user.oauth, dict) else None
-        # Lazy repair for legacy rows that stored numeric provider ids as JSON numbers.
-        if isinstance(provider_oauth, dict) and provider_oauth.get('sub') != sub:
-            user = await Users.update_user_oauth_by_id(user.id, provider, sub, db=db) or user
 
     if not user:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail='User not found. Please sign in via the web interface first.',
         )
+
+    provider_email = user_data.get('email') if provider == 'yandex' else None
+    await require_active_social_account(
+        user, db, provider_email=provider_email if isinstance(provider_email, str) else None
+    )
+    # Link a permitted email match or normalize a legacy numeric subject.
+    binding = (user.oauth or {}).get(provider)
+    if not isinstance(binding, dict) or binding.get('sub') != sub:
+        user = await Users.update_user_oauth_by_id(user.id, provider, sub, db=db)
+        if not user:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=ERROR_MESSAGES.INVALID_CRED)
 
     # The provider's userinfo endpoint has already accepted this token.
     # Keep an empty dict for opaque tokens so exchange role checks still apply.
@@ -1855,4 +1860,4 @@ async def token_exchange(
             db=db,
         )
 
-    return await create_signin_response(request, user, db, source='oauth')
+    return await create_signin_response(request, user, db, source='oauth', provider=provider)

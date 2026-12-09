@@ -14,7 +14,6 @@ from aiohttp import ClientSession, ClientTimeout
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from open_webui.config import (
-    ENABLE_OAUTH_SIGNUP,
     TELEGRAM_BOT_TOKEN,
     VK_API_VERSION,
     VK_CLIENT_ID,
@@ -147,7 +146,7 @@ async def vkid_callback(
     This endpoint receives the authorization code from VK ID SDK widget
     and exchanges it for access token and user info.
     """
-    if not ENABLE_OAUTH_SIGNUP:
+    if not await Config.get('oauth.enable_signup'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='OAuth signup is disabled')
 
     if not VK_CLIENT_ID:
@@ -178,7 +177,7 @@ async def vkid_callback(
 @router.get('/oauth/vk/login')
 async def vk_oauth_login(request: Request):
     """Initiate VK OAuth flow"""
-    if not ENABLE_OAUTH_SIGNUP:
+    if not await Config.get('oauth.enable_signup'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='OAuth signup is disabled')
 
     if not VK_CLIENT_ID or not VK_CLIENT_SECRET:
@@ -217,7 +216,7 @@ async def vk_oauth_callback(
 ) -> RedirectResponse:
     """Handle VK OAuth callback"""
 
-    if not ENABLE_OAUTH_SIGNUP:
+    if not await Config.get('oauth.enable_signup'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='OAuth signup is disabled')
 
     # Handle authorization errors
@@ -332,7 +331,7 @@ async def telegram_oauth_callback(
 ):
     """Handle Telegram OAuth widget callback"""
 
-    if not ENABLE_OAUTH_SIGNUP:
+    if not await Config.get('oauth.enable_signup'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='OAuth signup is disabled')
 
     if not TELEGRAM_BOT_TOKEN:
@@ -405,7 +404,7 @@ async def telegram_complete_profile(
 ):
     """Complete Telegram user profile with email"""
 
-    if not ENABLE_OAUTH_SIGNUP:
+    if not await Config.get('oauth.enable_signup'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='OAuth signup is disabled')
 
     if not form_data.terms_accepted or not form_data.privacy_accepted:

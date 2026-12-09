@@ -60,7 +60,7 @@
 </script>
 
 {#if !readOnly}
-	{#if showChannelSearchModal}
+	{#if showChannelSearchModal && channel}
 		<SearchModal
 			bind:show={showChannelSearchModal}
 			kind="message"

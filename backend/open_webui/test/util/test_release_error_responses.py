@@ -16,7 +16,7 @@ async def test_generation_errors_keep_private_details_server_side(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
 ) -> None:
     from open_webui.constants import ERROR_MESSAGES
-    from open_webui.routers import ollama, tasks
+    from open_webui.routers import ollama, system_model
 
     secret = 'private-provider-response-and-internal-path-fixture'
     user = SimpleNamespace(id='test-user', email='test@example.invalid', role='admin')
@@ -38,21 +38,21 @@ async def test_generation_errors_keep_private_details_server_side(
         )
         monkeypatch.setattr(ollama, 'get_session', failure)
     else:
-        module = tasks
-        app.include_router(tasks.router, prefix='/tasks')
-        app.dependency_overrides[tasks.get_verified_user] = lambda: user
-        monkeypatch.setattr(tasks.Config, 'get', AsyncMock(return_value=''))
-        monkeypatch.setattr(tasks, 'get_task_model_generation_config', AsyncMock(return_value=('model', {})))
-        monkeypatch.setattr(tasks, 'query_generation_template', AsyncMock(return_value='query prompt'))
-        monkeypatch.setattr(tasks, 'emoji_generation_template', AsyncMock(return_value='emoji prompt'))
-        monkeypatch.setattr(tasks, 'moa_response_generation_template', Mock(return_value='moa prompt'))
+        module = system_model
+        app.include_router(system_model.router, prefix='/api/v1/system_model')
+        app.dependency_overrides[system_model.get_verified_user] = lambda: user
+        monkeypatch.setattr(system_model.Config, 'get', AsyncMock(return_value=''))
+        monkeypatch.setattr(system_model, 'get_system_model_generation_config', AsyncMock(return_value=('model', {})))
+        monkeypatch.setattr(system_model, 'query_generation_template', AsyncMock(return_value='query prompt'))
+        monkeypatch.setattr(system_model, 'emoji_generation_template', AsyncMock(return_value='emoji prompt'))
+        monkeypatch.setattr(system_model, 'moa_response_generation_template', Mock(return_value='moa prompt'))
         monkeypatch.setattr(
-            tasks,
+            system_model,
             'process_pipeline_inlet_filter',
             AsyncMock(side_effect=lambda request, payload, user, models: payload),
         )
         failure = AsyncMock(side_effect=RuntimeError(secret))
-        monkeypatch.setattr(tasks, 'generate_chat_completion', failure)
+        monkeypatch.setattr(system_model, 'generate_chat_completion', failure)
         app.state.MODELS = {'model': {'id': 'model'}}
 
     logged = Mock()
@@ -67,7 +67,7 @@ async def test_generation_errors_keep_private_details_server_side(
             assert events[-1] == {'error': ERROR_MESSAGES.DEFAULT()}
         else:
             response = await client.post(
-                f'/tasks/{case}/completions',
+                f'/api/v1/system_model/{case}/completions',
                 json={'model': 'model', 'prompt': 'prompt', 'messages': [], 'responses': []},
             )
             assert response.status_code == 400

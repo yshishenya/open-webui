@@ -265,7 +265,7 @@ class ChatMessageTable:
             json_key = ChatMessageTable.DB_TO_JSON_KEY_MAP.get(column.key, column.key)
             # Usage may come under the legacy `info` key.
             is_sent = (
-                column.key in data or json_key in data or (column.key == 'usage' and replacement.usage is not None)
+                replacement.usage is not None if column.key == 'usage' else column.key in data or json_key in data
             )
             if column.key not in kept and (is_sent or column.key in ('data', 'updated_at')):
                 setattr(message, column.key, getattr(replacement, column.key))
@@ -451,7 +451,17 @@ class ChatMessageTable:
     def to_message(self, row: Row) -> dict:
         """The message dict a row was saved from, in the shape of chat.history.messages."""
         # Read by key: attribute reads on a Row are several times slower, which long chats feel.
-        return {**self._message_to_dict(row._mapping), **(row.data or {})}
+        message = {**self._message_to_dict(row._mapping), **(row.data or {})}
+        if message.get('content') is None:
+            message['content'] = ''
+        for key in ('contextSummary', 'sources'):
+            if message.get(key) is None:
+                message.pop(key, None)
+        if row.usage:
+            message['usage'] = row.usage
+            info = message.get('info')
+            message['info'] = {**(info if isinstance(info, dict) else {}), 'usage': row.usage}
+        return message
 
     async def get_messages_map_by_chat_id(self, chat_id: str, db: Optional[AsyncSession] = None) -> Optional[dict]:
         """Build a {message_id: message_dict} map from chat_message rows.

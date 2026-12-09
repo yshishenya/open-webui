@@ -121,7 +121,7 @@
 	let threadId: string | null = null;
 
 	onNavigate(({ from, to }) => {
-		if (from?.url.pathname !== to.url.pathname) {
+		if (from?.url.pathname !== to?.url.pathname) {
 			threadId = null;
 			return tick();
 		}

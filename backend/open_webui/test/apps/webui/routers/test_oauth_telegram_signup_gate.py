@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 @pytest.mark.asyncio
 async def test_telegram_profile_completion_rechecks_disabled_signup(monkeypatch: pytest.MonkeyPatch) -> None:
     bot_token = 'isolated-telegram-signup-gate-test'
-    monkeypatch.setattr(oauth, 'ENABLE_OAUTH_SIGNUP', True)
+    signup_policy = AsyncMock(return_value=True)
+    monkeypatch.setattr(oauth.Config, 'get', signup_policy)
     monkeypatch.setattr(oauth, 'TELEGRAM_BOT_TOKEN', bot_token)
     redis = AsyncMock()
     monkeypatch.setattr(oauth, 'redis_client', redis)
@@ -53,7 +54,7 @@ async def test_telegram_profile_completion_rechecks_disabled_signup(monkeypatch:
         assert json.loads(stored)['telegram_id'] == '12345'
 
         # The operator changes policy while the user is filling in the email form.
-        monkeypatch.setattr(oauth, 'ENABLE_OAUTH_SIGNUP', False)
+        signup_policy.return_value = False
         completed = await client.post(
             '/api/v1/oauth/telegram/complete-profile',
             json={
@@ -70,3 +71,4 @@ async def test_telegram_profile_completion_rechecks_disabled_signup(monkeypatch:
         redis.delete.assert_not_awaited()
         email_lookup.assert_not_awaited()
         insert.assert_not_awaited()
+        signup_policy.assert_awaited_with('oauth.enable_signup')

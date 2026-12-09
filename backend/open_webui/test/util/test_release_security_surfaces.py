@@ -65,26 +65,24 @@ async def test_chat_payload_does_not_enter_debug_log(monkeypatch: pytest.MonkeyP
 async def test_terminal_error_keeps_private_details_out_of_response(
     monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
-    from open_webui.routers import terminals
+    from open_webui.routers import machines
 
     secret = 'private-upstream-details-fixture'
     session = SimpleNamespace(request=AsyncMock(side_effect=failure(secret)), close=AsyncMock())
-    monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
+    monkeypatch.setattr(machines, 'ENABLE_TOOL_SERVERS', True)
     monkeypatch.setattr(
-        terminals.Config,
-        'get',
-        AsyncMock(return_value=[{'id': 'test', 'url': 'https://terminal.example', 'auth_type': 'none'}]),
+        machines,
+        'find_machine_connection',
+        AsyncMock(return_value={'id': 'test', 'url': 'https://terminal.example', 'auth_type': 'none'}),
     )
-    monkeypatch.setattr(terminals.Groups, 'get_groups_by_member_id', AsyncMock(return_value=[]))
-    monkeypatch.setattr(terminals, 'has_connection_access', AsyncMock(return_value=True))
-    monkeypatch.setattr(terminals.aiohttp, 'ClientSession', Mock(return_value=session))
+    monkeypatch.setattr(machines, 'get_machine_client', Mock(return_value=session))
     request = Request(
         {'type': 'http', 'method': 'GET', 'path': '/', 'headers': [], 'query_string': b'', 'path_params': {}},
         receive=AsyncMock(return_value={'type': 'http.request', 'body': b'', 'more_body': False}),
     )
-    response = await terminals.proxy_terminal('test', 'files', request, SimpleNamespace(id='user', role='admin'))
+    response = await machines.proxy_machine('test', 'files', request, SimpleNamespace(id='user', role='admin'))
     assert response.status_code == 502
-    assert response.body == b'{"error":"Terminal proxy error"}'
+    assert response.body == b'{"error":"Machine proxy error"}'
     assert secret.encode() not in response.body
     session.request.assert_awaited_once()
     session.close.assert_awaited_once()

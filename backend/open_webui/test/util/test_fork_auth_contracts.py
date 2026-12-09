@@ -99,3 +99,45 @@ async def test_fork_limiters_are_awaited_with_the_request_redis(monkeypatch: pyt
         assert error.value.status_code == 429
     assert denied.await_count == 4
     assert all(call.args[0] is None for call in denied.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('linked', [True, False])
+async def test_yandex_exchange_requires_provider_binding_and_preserves_mfa(
+    monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    from open_webui.routers import auths
+
+    req = request()
+    user = SimpleNamespace(id='user', oauth={'yandex': {'sub': '123'}})
+    client = SimpleNamespace(userinfo=AsyncMock(return_value={'id': 123, 'default_email': 'a@airis.you'}))
+    manager = SimpleNamespace(
+        get_client=lambda _: client,
+        update_user_role_from_oauth=AsyncMock(return_value=user),
+    )
+    req.app.state.oauth_manager = manager
+    monkeypatch.setattr(auths, 'OAUTH_PROVIDERS', {'yandex': {'sub_claim': 'id'}})
+    monkeypatch.setattr(auths, 'ENABLE_OAUTH_TOKEN_EXCHANGE', True)
+    monkeypatch.setattr(auths, 'OAUTH_TOKEN_EXCHANGE_TRUSTED_CLIENT_IDS', [])
+    config = {'oauth.allowed_domains': ['*'], 'oauth.merge_accounts_by_email': True}
+    monkeypatch.setattr(auths.Config, 'get', AsyncMock(side_effect=config.get))
+    lookup = AsyncMock(return_value=user if linked else None)
+    monkeypatch.setattr(auths.Users, 'get_user_by_oauth_sub', lookup)
+    email_lookup = AsyncMock()
+    monkeypatch.setattr(auths.Users, 'get_user_by_email', email_lookup)
+    active = AsyncMock()
+    signin = AsyncMock(return_value={'next_step': 'enroll'})
+    monkeypatch.setattr(auths, 'require_active_social_account', active)
+    monkeypatch.setattr(auths, 'create_signin_response', signin)
+    form = auths.TokenExchangeForm(token='isolated-opaque-token')
+    if linked:
+        assert await auths.token_exchange(req, Response(), 'yandex', form, db=None) == {'next_step': 'enroll'}
+        active.assert_awaited_once_with(user, None, provider_email='a@airis.you')
+        signin.assert_awaited_once_with(req, user, None, source='oauth', provider='yandex')
+    else:
+        with pytest.raises(HTTPException) as error:
+            await auths.token_exchange(req, Response(), 'yandex', form, db=None)
+        assert error.value.status_code == 403
+        signin.assert_not_awaited()
+    lookup.assert_awaited_once_with('yandex', '123', db=None)
+    email_lookup.assert_not_awaited()

@@ -36,7 +36,8 @@
 	export let onChange: () => void = () => {};
 
 	let show = false;
-	let tab: '' | 'folders' | 'channels' = '';
+	type Tab = '' | 'folders' | 'channels';
+	let tab: Tab = '';
 	let folderSearch = '';
 	let channelSearch = '';
 
@@ -97,7 +98,7 @@
 	let menuElement: HTMLElement;
 	let folderButton: HTMLButtonElement;
 	let channelButton: HTMLButtonElement;
-	let previousTab = tab;
+	let previousTab: Tab = tab;
 
 	const focusTabItem = async (fromTab: string) => {
 		await tick();

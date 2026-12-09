@@ -3,18 +3,32 @@ from __future__ import annotations
 import asyncio
 
 from _pytest.monkeypatch import MonkeyPatch
+from aiohttp import RequestInfo
+from multidict import CIMultiDictProxy, CIMultiDict
+from yarl import URL
 from open_webui.constants import ERROR_MESSAGES
 from test.util.abstract_integration_test import AbstractPostgresTest
 from test.util.mock_user import mock_webui_user
 
 
 class _FakeResponse:
-    def __init__(self, *, error: Exception | None = None) -> None:
-        self._error = error
+    def __init__(self, url: str, error: Exception | None) -> None:
+        self.url = URL(url)
+        self.ok = error is None
+        self.status = 200 if self.ok else 502
+        self.reason = 'OK' if self.ok else 'Bad Gateway'
+        self.error = error
+        self.headers = CIMultiDictProxy(CIMultiDict())
+        self.request_info = RequestInfo(self.url, 'GET', self.headers, self.url)
+        self.history = ()
 
-    def raise_for_status(self) -> None:
-        if self._error is not None:
-            raise self._error
+    async def text(self) -> str:
+        return str(self.error)
+
+    async def json(self, *, content_type: str | None) -> dict | list:
+        if self.url.path == '/object_info':
+            return {'CheckpointLoaderSimple': {'input': {'required': {'ckpt_name': [['comfy-model']]}}}}
+        return [{'title': 'auto-model', 'model_name': 'Auto Model'}]
 
 
 class _FakeRequestContext:
@@ -45,7 +59,7 @@ class _FakeSession:
         ssl: object = None,
     ) -> _FakeRequestContext:
         self.calls.append({'url': url, 'headers': headers})
-        return _FakeRequestContext(_FakeResponse(error=self.response_error))
+        return _FakeRequestContext(_FakeResponse(url, self.response_error))
 
 
 class TestImagesVerifyUrlAsync(AbstractPostgresTest):
@@ -80,29 +94,20 @@ class TestImagesVerifyUrlAsync(AbstractPostgresTest):
 
         from open_webui.models.config import Config
 
-        asyncio.run(
-            Config.upsert(
-                {
-                    'image_generation.engine': 'automatic1111',
-                    'image_generation.automatic1111.base_url': 'https://auto1111.example',
-                    'image_generation.automatic1111.api_auth': None,
-                    'image_generation.enable': True,
-                }
-            )
-        )
+        asyncio.run(Config.upsert({'image_generation.enable': True}))
 
         with mock_webui_user(id='1'):
             response = self.fast_api_client.post(
-                self.create_url('/verify'), json={'engine': 'automatic1111', 'url': 'https://auto1111.example'}
+                self.create_url('/connections/verify'), json={'type': 'automatic1111', 'url': 'https://auto1111.example'}
             )
 
         assert response.status_code == 200
-        assert response.json() is True
+        assert response.json() == [{'id': 'auto-model', 'name': 'Auto Model'}]
         assert asyncio.run(Config.get('image_generation.enable')) is True
         assert self._calls == [
             {
-                'url': 'https://auto1111.example/sdapi/v1/options',
-                'headers': {},
+                'url': 'https://auto1111.example/sdapi/v1/sd-models',
+                'headers': {'authorization': ''},
             }
         ]
 
@@ -112,24 +117,15 @@ class TestImagesVerifyUrlAsync(AbstractPostgresTest):
 
         from open_webui.models.config import Config
 
-        asyncio.run(
-            Config.upsert(
-                {
-                    'image_generation.engine': 'automatic1111',
-                    'image_generation.automatic1111.base_url': 'https://auto1111.example',
-                    'image_generation.automatic1111.api_auth': None,
-                    'image_generation.enable': True,
-                }
-            )
-        )
+        asyncio.run(Config.upsert({'image_generation.enable': True}))
 
         with mock_webui_user(id='1'):
             response = self.fast_api_client.post(
-                self.create_url('/verify'), json={'engine': 'automatic1111', 'url': 'https://auto1111.example'}
+                self.create_url('/connections/verify'), json={'type': 'automatic1111', 'url': 'https://auto1111.example'}
             )
 
         assert response.status_code == 400
-        assert response.json()['detail'] == ERROR_MESSAGES.INVALID_URL
+        assert response.json()['detail'] == ERROR_MESSAGES.DEFAULT('502 Bad Gateway: upstream failure')
         assert asyncio.run(Config.get('image_generation.enable')) is True
 
     def test_verify_url_comfyui_forwards_auth_header(self, monkeypatch: MonkeyPatch) -> None:
@@ -137,25 +133,16 @@ class TestImagesVerifyUrlAsync(AbstractPostgresTest):
 
         from open_webui.models.config import Config
 
-        asyncio.run(
-            Config.upsert(
-                {
-                    'image_generation.engine': 'comfyui',
-                    'image_generation.comfyui.base_url': 'https://comfyui.example',
-                    'image_generation.comfyui.api_key': 'comfy-key',
-                    'image_generation.enable': True,
-                }
-            )
-        )
+        asyncio.run(Config.upsert({'image_generation.enable': True}))
 
         with mock_webui_user(id='1'):
             response = self.fast_api_client.post(
-                self.create_url('/verify'),
-                json={'engine': 'comfyui', 'url': 'https://comfyui.example', 'key': 'comfy-key'},
+                self.create_url('/connections/verify'),
+                json={'type': 'comfyui', 'url': 'https://comfyui.example', 'key': 'comfy-key'},
             )
 
         assert response.status_code == 200
-        assert response.json() is True
+        assert response.json() == [{'id': 'comfy-model', 'name': 'comfy-model'}]
         assert self._calls == [
             {
                 'url': 'https://comfyui.example/object_info',

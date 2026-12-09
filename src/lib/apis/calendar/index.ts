@@ -14,7 +14,10 @@ export type CalendarModel = {
 	color: string | null;
 	is_default: boolean;
 	is_system: boolean;
-	data: Record<string, unknown> | null;
+	data: (Record<string, unknown> & {
+		source?: { type: string; url?: string; username?: string; error?: string | null; synced_at?: number };
+		publish?: { token?: string };
+	}) | null;
 	meta: Record<string, unknown> | null;
 	access_grants: ToolListItem['access_grants'];
 	// Set when listed: the owner, and whether the current user can change the calendar.

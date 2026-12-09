@@ -1730,7 +1730,7 @@ class OAuthManager(OAuthSessionRefresher):
             log.debug('OAuth allowed roles configured')
             log.debug('OAuth admin roles configured')
 
-            role = await _match_role_claims(auth_config, oauth_admin_roles, oauth_allowed_roles, oauth_roles)
+            role = await _match_role_claims(role, oauth_admin_roles, oauth_allowed_roles, oauth_roles)
 
         else:
             if not user:
@@ -2021,6 +2021,7 @@ class OAuthManager(OAuthSessionRefresher):
                 log.warning('OAuth callback failed: subject is missing')
                 raise HTTPException(400, detail=ERROR_MESSAGES.INVALID_CRED)
 
+            sub = str(sub)
             oauth_data = {}
             oauth_data[provider] = {
                 'sub': sub,
@@ -2609,9 +2610,8 @@ async def _exchange_login_token(
 
 
 async def _match_role_claims(
-    auth_config: SimpleNamespace, oauth_admin_roles: list[str], oauth_allowed_roles: list[str], oauth_roles: list[str]
+    role: str, oauth_admin_roles: list[str], oauth_allowed_roles: list[str], oauth_roles: list[str]
 ) -> str:
-    role = auth_config.DEFAULT_USER_ROLE
     # If roles are present in the token, they must match; otherwise deny access
     if oauth_roles:
         matched = False

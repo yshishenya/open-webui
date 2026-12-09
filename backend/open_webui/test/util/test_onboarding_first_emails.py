@@ -123,7 +123,9 @@ async def test_credential_repair_keeps_identity_and_never_reactivates(
         with pytest.raises(HTTPException):
             await social.require_active_social_account(user, session)
         await social.require_active_social_account(user, session, repair_legacy_vk=True)
-        original = (await session.get(Auth, '1')).password
+        credential = await session.get(Auth, '1')
+        original = credential.password
+        assert credential.session_stamp
         await social.require_active_social_account(user, session, repair_legacy_vk=True)
         assert (await session.get(Auth, '1')).password == original
         await session.execute(update(Auth).where(Auth.id == '1').values(active=False))
@@ -153,14 +155,12 @@ async def test_password_address_requests_proof_once(
 
 
 @pytest.mark.asyncio
-async def test_vk_id_ignores_browser_claims_and_creates_auth_without_verifying_email(
+async def test_vk_id_uses_provider_identity_and_verifies_only_matching_email(
     database: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(vk, 'ENABLE_OAUTH_SIGNUP', True)
     monkeypatch.setattr(vk, 'VK_CLIENT_ID', 'test-client')
-    monkeypatch.setattr(
-        vk.Config, 'get', AsyncMock(side_effect=lambda key: 'user' if key == 'ui.default_user_role' else '1h')
-    )
+    config = {'ui.default_user_role': 'user', 'oauth.enable_signup': True}
+    monkeypatch.setattr(vk.Config, 'get', AsyncMock(side_effect=config.__getitem__))
 
     async def signin(
         request: Request, user: User, db: AsyncSession, response: Response, **kwargs: object
@@ -368,6 +368,16 @@ async def test_shared_yandex_signup_collision_and_disabled_login(
         assert 'error=' in disabled.headers['location'] and 'set-cookie' not in disabled.headers
         assert not (await session.get(Auth, user.id, populate_existing=True)).active
 
+        # Other providers may return a numeric subject and a separate email claim.
+        client.userinfo = AsyncMock(return_value={'id': 123, 'email': 'other@airis.you', 'name': 'Other'})
+        client.authorize_access_token = AsyncMock(return_value={'access_token': 'test-provider-access'})
+        monkeypatch.setitem(oauth.OAUTH_PROVIDERS, 'other', {'sub_claim': 'id'})
+        manager._clients['other'] = client
+        created = await manager.handle_callback(request, 'other', Response(), db=session)
+        assert 'error=' not in created.headers['location']
+        other = await Users.get_user_by_oauth_sub('other', '123', db=session)
+        assert other.oauth['other']['sub'] == '123' and not other.email_verified
+
 
 @pytest.mark.asyncio
 async def test_late_consent_replays_once_and_exact_seven_day_boundary(
@@ -412,6 +422,7 @@ async def test_oauth_role_claims_groups_and_logout_protocol_remain_compatible(mo
     manager = object.__new__(oauth.OAuthManager)
     for roles, expected in [(['member'], 'user'), (['owner'], 'admin'), ([], 'pending')]:
         assert await manager.get_user_role(None, {'claims': {'roles': roles}}) == expected
+    assert await manager.get_user_role(SimpleNamespace(role='user'), {}) == 'user'
     with pytest.raises(HTTPException):
         await manager.get_user_role(None, {'claims': {'roles': ['foreign']}})
     runtime.OAUTH_GROUPS_CLAIM = 'claims.groups'

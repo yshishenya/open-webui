@@ -359,7 +359,7 @@ export const getChannelThreadMessages = async (
 	skip: number = 0,
 	limit: number = 50,
 	anchor: { around?: string; before?: string } = {}
-) => {
+): Promise<ChannelListMessage[] | null> => {
 	let error = null;
 
 	const res = await fetch(

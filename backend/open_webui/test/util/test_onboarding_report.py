@@ -323,7 +323,9 @@ async def test_current_consent_suppression_and_mail_outcomes_do_not_invent_deliv
     async with database() as db:
         job = await enqueue_email(db, '1', 'welcome', 'onboarding_v1', REGISTERED, NOW)
         await db.execute(
-            update(EmailDelivery).where(EmailDelivery.id == job).values(status='accepted', accepted_at=NOW - 1)
+            update(EmailDelivery).where(EmailDelivery.id == job).values(
+                status='accepted', created_at=REGISTERED, accepted_at=NOW - 1
+            )
         )
         await db.execute(update(User).where(User.id == '2').values(email='changed@airis.you'))
         db.add(
