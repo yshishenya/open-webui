@@ -79,7 +79,7 @@ it('cancels the real list on unmount and ignores its late shared-count update', 
 	document.body.append(target);
 	const component = mount(Feedbacks, { target, context: await context() });
 	await tick();
-	const signal = vi.mocked(getFeedbackItems).mock.calls[0][5];
+	const signal = vi.mocked(getFeedbackItems).mock.calls[0][6];
 	await unmount(component);
 	expect(signal?.aborted).toBe(true);
 	resolve?.({ items: [feedback], total: 9 });

@@ -50,7 +50,7 @@
 				<div
 				class="mt-3 text-xs leading-5 text-balance text-base-500 dark:text-base-400 [&_a]:underline"
 				>
-					{#if ($config?.ui?.pending_user_overlay_content ?? '').trim() !== ''}
+					{#if content}
 						<div
 							use:sanitizedHtml={marked.parse(
 								($config?.ui?.pending_user_overlay_content ?? '').replace(/\n/g, '<br>'),

@@ -77,7 +77,7 @@
 		!onSelectDirectory &&
 		(!chatId || isFolderSessionId(chatId)) &&
 		machineIdOf($selectedFolder?.data) === effectiveMachineId
-			? $selectedFolder?.data?.working_directory
+			? ($selectedFolder?.data?.working_directory ?? null)
 			: null;
 	let savedFileRoot: MachineFileRoot | null = null;
 	const treeExpandedCache = new Map<string, string[]>();

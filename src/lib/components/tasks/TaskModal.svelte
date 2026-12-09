@@ -63,7 +63,7 @@
 		if (next) {
 			const details = await getFolderById(localStorage.token, next.id).catch(() => null);
 			if (target?.id !== next.id) return;
-			statuses = details?.meta?.statuses ?? [];
+			statuses = Array.isArray(details?.meta?.statuses) ? details.meta.statuses : [];
 		}
 		status = defaultStatus();
 	};

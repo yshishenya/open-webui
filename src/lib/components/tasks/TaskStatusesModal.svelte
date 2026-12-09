@@ -41,7 +41,7 @@
 			current?.id === folderId ? { ...current, ...updated } : current
 		);
 		markFolderChatsDirty(folderId);
-		onSaved(updated.meta?.statuses ?? []);
+		onSaved(Array.isArray(updated.meta?.statuses) ? updated.meta.statuses : []);
 	};
 </script>
 

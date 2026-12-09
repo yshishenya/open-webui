@@ -3,174 +3,179 @@ import { createInstance } from 'i18next';
 import { mount, tick, unmount } from 'svelte';
 import { get, writable } from 'svelte/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { config, machines, mobile, selectedMachineId, showTabs, user } from '$lib/stores';
+import { clearChatViews } from '$lib/stores/chatViewStates';
+import { machineRequest } from '$lib/apis/machines';
+import { DEFAULT_PERMISSIONS } from '$lib/constants/permissions';
 import Harness from './fixtures/ChatControlsPaneHarness.svelte';
-import { selectedTerminalId, showControls, terminalServers, mobile } from '../src/lib/stores';
 
-// Leave the actual pane, drawer and controls lifecycle mounted; heavy leaf views are unrelated.
-vi.mock('../src/lib/components/chat/Controls/Controls.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/components/chat/MessageInput/CallPanel.svelte', () => ({
-	default: () => {}
+vi.mock('$lib/apis/machines', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/apis/machines')>()),
+	machineRequest: vi.fn().mockResolvedValue({ features: { terminal: true } })
 }));
-vi.mock('../src/lib/components/chat/Artifacts.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/components/chat/ChatControls/Embeds.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/components/chat/FileNav.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/components/chat/PyodideFileNav.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/components/chat/Overview.svelte', () => ({ default: () => {} }));
-vi.mock('../src/lib/stores', () => ({
-	showControls: writable(false),
-    mobile: writable(false),
-    showSidebar: writable(false),
-	showCallOverlay: writable(false),
-	showArtifacts: writable(false),
-	showEmbeds: writable(false),
-	showFileNavPath: writable(null),
-	selectedTerminalId: writable(null),
-	terminalServers: writable([]),
-	settings: writable({}),
-	config: writable({}),
-	user: writable({ role: 'user', permissions: { chat: { controls: true } } })
+vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), pushState: vi.fn() }));
+vi.mock('$app/stores', () => ({
+	page: writable({ url: new URL('http://localhost/'), state: {} }),
+	navigating: writable(null)
 }));
 
-let wide = true;
-let width = 1280;
-let mediaChanged: ((event: { matches: boolean }) => void) | undefined;
-let component: { getSize: () => number; openPane: () => void } | undefined;
+// Mount the real tabs, split layout and drawer; leave their content views out of this test.
+vi.mock('$lib/components/chat/Tabs/ChatTab.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/Page.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/Knowledge.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/Embeds.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/VoiceNote.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/Browser.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/Desktop.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/QuickOpen.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/GitBar.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Tabs/UntitledFile.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/XTerminal.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/MessageInput/CallPanel.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Artifacts.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/PyodideFileNav.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/FileNav.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/chat/Overview.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/comments/CommentsPanel.svelte', () => ({ default: () => {} }));
+
+let viewport: EventTarget & { matches: boolean };
 let target: HTMLDivElement;
-
-const settle = async (): Promise<void> => {
-	await tick();
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	await tick();
-};
-const resize = async (matches: boolean): Promise<void> => {
-	wide = matches;
-    mobile.set(!matches);
-	width = matches ? 1280 : 390;
-	mediaChanged?.({ matches });
-	await settle();
-};
+let component: { openArtifacts: () => void } | undefined;
+const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 
 beforeEach(() => {
-	wide = true;
-	width = 1280;
-	localStorage.clear();
-	showControls.set(false);
-	selectedTerminalId.set(null);
-	terminalServers.set([]);
-	vi.stubGlobal('matchMedia', () => ({
-		get matches() {
-			return wide;
-		},
-		addEventListener: (_: string, cb: typeof mediaChanged) => {
-			mediaChanged = cb;
-		},
-		removeEventListener: () => {
-			mediaChanged = undefined;
+	clearChatViews();
+	mobile.set(false);
+	showTabs.set(false);
+	selectedMachineId.set(null);
+	machines.set([{ id: 'machine-1', url: 'http://machine.test', name: 'Notebook machine' }]);
+	config.set({
+		status: true,
+		name: 'Test',
+		version: 'test',
+		default_locale: 'en',
+		oauth: { providers: {} },
+		telegram: { enabled: false, bot_username: '' },
+		features: {
+			auth: true,
+			auth_trusted_header: false,
+			enable_signup: false,
+			enable_signup_password_confirmation: false,
+			enable_login_form: true,
+			enable_ldap: false,
+			enable_websocket: false,
+			enable_billing_subscriptions: false,
+			enable_tool_servers: true
 		}
-	}));
-	vi.stubGlobal(
-		'ResizeObserver',
-		class {
-			observe(): void {}
-			disconnect(): void {}
-		}
+	});
+	user.set({
+		id: 'user',
+		name: 'Tester',
+		email: 'tester@example.test',
+		role: 'user',
+		profile_image_url: '',
+		permissions: structuredClone(DEFAULT_PERMISSIONS)
+	});
+	viewport = Object.assign(new EventTarget(), { matches: true });
+	vi.stubGlobal('matchMedia', (query: string) =>
+		query === '(min-width: 768px)' ? viewport : { matches: query.includes('reduced-motion') }
 	);
-	vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
-	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-		() => new DOMRect(0, 0, width, 800)
-	);
+	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+		value: vi.fn(),
+		configurable: true
+	});
 	target = document.createElement('div');
 	document.body.append(target);
 });
+
 afterEach(async () => {
 	if (component) await unmount(component);
 	component = undefined;
 	target.remove();
-	vi.restoreAllMocks();
+	clearChatViews();
+	if (originalScroll)
+		Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll);
+	else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 	vi.unstubAllGlobals();
+	vi.clearAllMocks();
 });
 
-it.each([false, true])(
-	'preserves controls open=%s across desktop → drawer → desktop',
-	async (open) => {
-		const i18n = createInstance();
-		await i18n.init({ lng: 'en', resources: {}, initImmediate: false });
-		component = mount(Harness, { target, context: new Map([['i18n', writable(i18n)]]) });
-		await settle();
-		showControls.set(open);
-		await settle();
-		const initialSize = component.getSize();
-		expect(initialSize > 0).toBe(open);
-		await resize(false);
-		expect(get(showControls)).toBe(open);
-		await resize(true);
-		expect(get(showControls)).toBe(open);
-		expect(component.getSize() > 0).toBe(open);
-		if (open) expect(component.getSize()).toBeCloseTo(initialSize, 0);
-		expect(target.querySelector('input')?.value).toBe('unfinished draft');
-	}
-);
-
-it.each(['invalid', '-100', '0'])('opens safely with unusable stored width %s', async (saved) => {
-	localStorage.chatControlsSize = saved;
+async function mountTabs(): Promise<{ openArtifacts: () => void }> {
 	const i18n = createInstance();
 	await i18n.init({ lng: 'en', resources: {}, initImmediate: false });
 	component = mount(Harness, { target, context: new Map([['i18n', writable(i18n)]]) });
-	await settle();
-	showControls.set(true);
-	await settle();
-	expect(component.getSize()).toBeGreaterThan(0);
-	expect(Number.isFinite(component.getSize())).toBe(true);
+	await vi.waitFor(() =>
+		expect(target.querySelector('[role="tab"][aria-label="Test chat"]')).toBeTruthy()
+	);
+	return component;
+}
+
+async function resize(desktop: boolean): Promise<void> {
+	viewport.matches = desktop;
+	mobile.set(!desktop);
+	viewport.dispatchEvent(Object.assign(new Event('change'), { matches: desktop }));
+	await tick();
+}
+
+const drawer = () => document.querySelector('[role="dialog"][aria-label="Tabs"]');
+
+it('parks the main-only desktop panel on mobile and restores the same panel and draft', async () => {
+	await mountTabs();
+	const panel = target.querySelector('#controls-container');
+	const input = target.querySelector('input')!;
+	input.value = 'unfinished draft';
+	showTabs.set(true);
+	await tick();
 	await resize(false);
-	expect(() => component?.openPane()).not.toThrow();
+	expect(get(showTabs)).toBe(false);
+	expect(drawer()).toBeNull();
+	expect(panel?.classList.contains('hidden')).toBe(true);
+	expect(target.querySelector('#chat-container')?.getAttribute('data-full-width')).toBe('false');
 	await resize(true);
-	expect(get(showControls)).toBe(true);
-	expect(component.getSize()).toBeGreaterThan(0);
-	// A deliberate close must remain closed when the pane is recreated again.
-	showControls.set(false);
-	await settle();
-	await resize(false);
-	await resize(true);
-	expect(get(showControls)).toBe(false);
-	expect(component.getSize()).toBe(0);
+	expect(target.querySelector('#chat-container')?.getAttribute('data-full-width')).toBe('true');
+	expect(target.querySelector('#controls-container')).toBe(panel);
+	expect(panel?.classList.contains('hidden')).toBe(false);
+	expect(target.querySelector('input')?.value).toBe('unfinished draft');
 });
 
-it('leaves the existing pane unchanged when its container is detached or has zero width', async () => {
-	const i18n = createInstance();
-	await i18n.init({ lng: 'en', resources: {}, initImmediate: false });
-	component = mount(Harness, { target, context: new Map([['i18n', writable(i18n)]]) });
-	await settle();
-	showControls.set(true);
-	await settle();
-	const size = component.getSize();
-	const container = target.querySelector('#test-chat-container');
-	container?.removeAttribute('id');
-	expect(() => component?.openPane()).not.toThrow();
-	expect(component.getSize()).toBe(size);
-	container?.setAttribute('id', 'test-chat-container');
-	width = 0;
-	expect(() => component?.openPane()).not.toThrow();
-	expect(component.getSize()).toBe(size);
+it('moves an open artifact from a desktop split into the drawer and back without remounting its panel', async () => {
+	const harness = await mountTabs();
+	harness.openArtifacts();
+	const artifact = await vi.waitFor(() => {
+		const view = target.querySelector<HTMLElement>('[role="tabpanel"]');
+		expect(view).toBeTruthy();
+		expect(target.querySelector('[aria-label="Split screen"]')?.getAttribute('aria-pressed')).toBe(
+			'true'
+		);
+		return view!;
+	});
+	const divider = () => target.querySelector('[role="separator"][aria-label="Resize panels"]');
+	const initialWidth = Number(divider()?.getAttribute('aria-valuenow'));
+	expect(initialWidth).toBeGreaterThan(0);
+	divider()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+	await tick();
+	expect(Number(divider()?.getAttribute('aria-valuenow'))).toBe(initialWidth + 5);
+	await resize(false);
+	await vi.waitFor(() => expect(drawer()?.contains(artifact)).toBe(true));
+	drawer()?.querySelector<HTMLButtonElement>('[aria-label="Hide tabs"]')?.click();
+	await vi.waitFor(() => expect(drawer()).toBeNull());
+	expect(get(showTabs)).toBe(false);
+	expect(target.contains(artifact)).toBe(true);
+	selectedMachineId.set('machine-1');
+	await vi.waitFor(() =>
+		expect(machineRequest).toHaveBeenCalledWith(
+			expect.objectContaining({ selector: 'machine-1' }),
+			'/api/config'
+		)
+	);
+	expect(get(showTabs)).toBe(false);
+	await resize(true);
+	await vi.waitFor(() =>
+		expect(target.querySelector('[aria-label="Split screen"]')?.getAttribute('aria-pressed')).toBe(
+			'true'
+		)
+	);
+	expect(Number(divider()?.getAttribute('aria-valuenow'))).toBe(initialWidth + 5);
+	expect(target.querySelector('[role="tabpanel"]')).toBe(artifact);
+	expect(artifact.closest('#controls-container')?.classList.contains('hidden')).toBe(false);
 });
-
-it.each([true, false])(
-	'keeps a selected terminal from reopening manually closed controls (selection on desktop=%s)',
-	async (desktop) => {
-		const i18n = createInstance();
-		await i18n.init({ lng: 'en', resources: {}, initImmediate: false });
-		component = mount(Harness, { target, context: new Map([['i18n', writable(i18n)]]) });
-		await settle();
-		if (!desktop) await resize(false);
-		terminalServers.set([{ id: 'test-terminal', name: 'Test', url: 'http://terminal.local' }]);
-		selectedTerminalId.set('test-terminal');
-		await settle();
-		expect(get(showControls)).toBe(false);
-		showControls.set(false);
-		await settle();
-		await resize(false);
-		await resize(true);
-		expect(get(showControls)).toBe(false);
-		expect(component.getSize()).toBe(0);
-		expect(target.querySelector('input')?.value).toBe('unfinished draft');
-	}
-);

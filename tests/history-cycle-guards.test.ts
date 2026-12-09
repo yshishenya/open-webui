@@ -144,7 +144,7 @@ it('the real Chat showMessage handler terminates for cyclic, missing and root se
 		const before = structuredClone(history.messages);
 		const context = {
 			history,
-			getLastMessageId,
+			getDeepestChildId: getLastMessageId,
 			$chatId: 'chat',
 			$settings: {},
 			tick: vi.fn(),

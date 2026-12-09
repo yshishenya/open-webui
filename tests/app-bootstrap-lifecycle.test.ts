@@ -51,6 +51,8 @@ function rig(
 	const localStorage = {
 		token: 'fixture',
 		showControls: 'false',
+		showTabs: undefined as string | undefined,
+		selectedMachineId: undefined as string | undefined,
 		selectedTerminalId: 'terminal',
 		'chat-input-new': 'draft',
 		getItem: () => '{}',
@@ -66,7 +68,9 @@ function rig(
 		Date,
 		URLSearchParams,
 		setTimeout,
-		getContext: () => ({}),
+		refreshActivity: vi.fn(), refreshActiveFolders: vi.fn(), beforeNavigate: vi.fn(), afterNavigate: vi.fn(),
+		setContext: (_key: string, value: unknown) => value,
+		getContext: (key: string): unknown => key === 'getUserSettings' ? context.getUserSettings : {},
 		onMount: vi.fn((fn: () => Promise<void>): void => {
 			void fn;
 		}),
@@ -96,6 +100,8 @@ function rig(
 		getUserSettings: vi.fn(async () => ({
 			ui: { keyboardShortcuts: true, showChangelog: false, textScale: 1 }
 		})),
+		getFunctions: vi.fn(async () => []), functions: store<unknown[]>([]),
+		getSkills: vi.fn(async () => []), skills: store<unknown[]>([]),
 		getModels: vi.fn(async (): Promise<unknown[]> => []),
 		getToolServersData: vi.fn(async (): Promise<unknown[]> => []),
 		getTerminalServers: vi.fn(async (): Promise<unknown[]> => []),
@@ -118,8 +124,10 @@ function rig(
 		tools: store<unknown[]>([]),
 		toolServers: store<unknown[]>([]),
 		terminalServers: store<unknown[]>([]),
+		machines: store<unknown[]>([]),
+		selectedMachineId: store<string | null>('terminal'),
 		selectedTerminalId: store<string | null>('terminal'),
-		showControls: store(false),
+		showTabs: store(false),
 		showSidebar: store(false),
 		showChangelog: store(false)
 	};
@@ -149,8 +157,8 @@ it('owns keyboard and persistence subscriptions across application replacement',
 	const previous = rig();
 	await previous.api.bootstrap();
 	expect(previous.api.state()).toBe(true);
-	expect(previous.context.showControls.active()).toBe(1);
-	expect(previous.context.selectedTerminalId.active()).toBe(1);
+	expect(previous.context.showTabs.active()).toBe(1);
+	expect(previous.context.selectedMachineId.set).toHaveBeenCalledWith(null);
 	previous.destroy();
 	const current = rig(previous.context.document);
 	try {
@@ -159,17 +167,17 @@ it('owns keyboard and persistence subscriptions across application replacement',
 		current.context.document.dispatchEvent(new Event('keydown'));
 		expect(current.context.showSidebar.set).toHaveBeenCalledOnce();
 		expect(previous.context.showSidebar.set).not.toHaveBeenCalled();
-		expect(previous.context.showControls.active()).toBe(0);
-		expect(previous.context.selectedTerminalId.active()).toBe(0);
+		expect(previous.context.showTabs.active()).toBe(0);
+		expect(previous.context.selectedMachineId.active()).toBe(0);
 	} finally {
 		current.destroy();
 	}
-	const controls = current.context.localStorage.showControls;
-	const terminal = current.context.localStorage.selectedTerminalId;
-	current.context.showControls.set(true);
-	current.context.selectedTerminalId.set('late');
-	expect(current.context.localStorage.showControls).toBe(controls);
-	expect(current.context.localStorage.selectedTerminalId).toBe(terminal);
+	const controls = current.context.localStorage.showTabs;
+	const terminal = current.context.localStorage.selectedMachineId;
+	current.context.showTabs.set(true);
+	current.context.selectedMachineId.set('late');
+	expect(current.context.localStorage.showTabs).toBe(controls);
+	expect(current.context.localStorage.selectedMachineId).toBe(terminal);
 	current.context.showSidebar.set.mockClear();
 	current.context.document.dispatchEvent(new Event('keydown'));
 	expect(current.context.showSidebar.set).not.toHaveBeenCalled();
@@ -194,6 +202,9 @@ it('discards bootstrap responses and registrations after destruction', async () 
 		return { ui: { keyboardShortcuts: true, showChangelog: false, textScale: 1 } };
 	});
 	const boot = app.api.bootstrap();
+	// Disabled tool servers are cleared synchronously during bootstrap.
+	expect(app.context.terminalServers.set).toHaveBeenCalledWith([]);
+	app.context.terminalServers.set.mockClear();
 	app.destroy();
 	release();
 	await boot;
@@ -208,8 +219,8 @@ it('discards bootstrap responses and registrations after destruction', async () 
 		expect(item.set).not.toHaveBeenCalled();
 	}
 	expect(app.context.getModels).not.toHaveBeenCalled();
-	expect(app.context.showControls.active()).toBe(0);
-	expect(app.context.selectedTerminalId.active()).toBe(0);
+	expect(app.context.showTabs.active()).toBe(0);
+	expect(app.context.selectedMachineId.active()).toBe(0);
 	app.context.document.dispatchEvent(new Event('keydown'));
 	expect(app.context.showSidebar.set).not.toHaveBeenCalled();
 	expect(app.api.state()).toBe(false);

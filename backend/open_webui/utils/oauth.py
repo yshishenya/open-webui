@@ -19,7 +19,6 @@ from typing import Literal
 import aiohttp
 import jwt
 from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
-from authlib.oauth2.rfc6749.errors import OAuth2Error
 from authlib.oidc.core import UserInfo
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import (

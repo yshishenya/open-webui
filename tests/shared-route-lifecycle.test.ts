@@ -105,7 +105,7 @@ const load = (token = '') => {
 	});
 	const route = runInNewContext(
 		code(`(() => {
-	const convertMessagesToHistory=${helper('convertMessagesToHistory')}; const createMessagesList=${helper('createMessagesList')};
+	const sanitizeHistory=${helper('sanitizeHistory')}; const convertMessagesToHistory=${helper('convertMessagesToHistory')}; const createMessagesList=${helper('createMessagesList')};
 	const tick=async()=>{messages=createMessagesList(history,history.currentId)};
 	let canClone=true; ${script};
 	return {load:loadSharedChat,clone:cloneSharedChat,state:()=>({chat,user,title,history,selectedModels,loaded}),

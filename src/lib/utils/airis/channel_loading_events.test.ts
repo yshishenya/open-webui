@@ -48,6 +48,10 @@ function component(kind: string) {
 	const destroy: (() => void)[] = [];
 	const errors = vi.fn();
 	const context = {
+		onNavigate: vi.fn(),
+		$active: true, $_channelId: 'a', document: { visibilityState: 'visible' },
+		$pageUrl: new URL('https://example.test/channels/a'),
+		getPageContext: () => ({ goto: context.goto }),
 		getContext: () => ({}),
 		onMount: vi.fn(),
 		onDestroy: (fn: () => void) => destroy.push(fn),

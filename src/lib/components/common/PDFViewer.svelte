@@ -301,11 +301,14 @@
 
 	// Keep a reference to TextLayer instances so we can update/cancel them
 	let textLayerInstances: PdfTextLayer[] = [];
+	let canvasRender: import('pdfjs-dist').RenderTask | null = null;
 
 	const copyPdfData = (pdfData: ArrayBuffer | Uint8Array) =>
 		pdfData instanceof Uint8Array ? pdfData.slice() : pdfData.slice(0);
 
-	const cancelTextLayers = () => {
+	const cancelRendering = () => {
+		canvasRender?.cancel();
+		canvasRender = null;
 		for (const tl of textLayerInstances) {
 			try {
 				tl.cancel();
@@ -468,8 +471,10 @@
 	};
 
 	const renderPage = async (wrapper: HTMLElement, forZoom: number) => {
+		const token = renderToken;
 		const page = await pdfDoc!.getPage(Number(wrapper.dataset.pageNumber));
 		const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+		if (token !== renderToken) return;
 		const dpr = window.devicePixelRatio || 1;
 		const viewport = page.getViewport({ scale: 1 });
 		const cssScale = parseFloat(wrapper.style.width) / viewport.width;
@@ -486,14 +491,25 @@
 
 		const ctx = canvas.getContext('2d');
 		if (ctx) {
-			await page.render({ canvas, canvasContext: ctx, viewport: scaledViewport }).promise;
+			const task = page.render({ canvas, canvasContext: ctx, viewport: scaledViewport });
+			canvasRender = task;
+			try {
+				await task.promise;
+			} catch (error) {
+				if (token === renderToken) throw error;
+				return;
+			} finally {
+				if (canvasRender === task) canvasRender = null;
+			}
 		}
 
+		if (token !== renderToken) return;
 		// Rebuild text layer
 		const textLayerDiv = wrapper.querySelector('.textLayer') as HTMLElement;
 		textLayerDiv.innerHTML = '';
 
 		const textContent = await page.getTextContent();
+		if (token !== renderToken) return;
 		const textLayer = new pdfjs.TextLayer({
 			textContentSource: textContent,
 			container: textLayerDiv,
@@ -543,10 +559,13 @@
 		if (!pdfDoc || !sceneElement) return;
 		lastRenderedZoom = forZoom;
 		if (!singlePage) return renderNearbyPages();
+		const token = ++renderToken;
 
-		cancelTextLayers();
+		cancelRendering();
 		const wrapper = sceneElement.querySelector<HTMLElement>('.pdf-page-wrapper');
-		if (wrapper) textLayerInstances.push(await renderPage(wrapper, forZoom));
+		if (!wrapper) return;
+		const layer = await renderPage(wrapper, forZoom);
+		if (token === renderToken && layer) textLayerInstances.push(layer);
 	};
 
 	const getCssScale = (viewport: { width: number; height: number }) => {
@@ -561,7 +580,7 @@
 		if (!pdfDoc || !sceneElement) return;
 		const token = ++renderToken;
 
-		cancelTextLayers();
+		cancelRendering();
 
 		const wrappers: HTMLElement[] = [];
 		const shownPage = clampDocumentTargetPage(targetPage, pdfDoc.numPages) ?? 1;
@@ -609,7 +628,7 @@
 			if (singlePage) {
 				const textLayer = await renderPage(wrapper, 1);
 				if (token !== renderToken) return;
-				textLayerInstances.push(textLayer);
+				if (textLayer) textLayerInstances.push(textLayer);
 			}
 
 			wrappers.push(wrapper);
@@ -706,7 +725,7 @@
 		renderedPage = 0;
 		pageCount = 0;
 		pzInstance?.dispose();
-		cancelTextLayers();
+		cancelRendering();
 		pageObserver?.disconnect();
 		nearbyWrappers.clear();
 		pdfDoc?.destroy();
@@ -828,7 +847,7 @@
 		if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
 		if (rerenderTimer) clearTimeout(rerenderTimer);
 		pzInstance?.dispose();
-		cancelTextLayers();
+		cancelRendering();
 		if (pdfDoc) {
 			pdfDoc.destroy();
 			pdfDoc = null;

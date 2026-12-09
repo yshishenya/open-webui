@@ -1286,8 +1286,12 @@
 		}
 	};
 
-	const onToolCallResolved = (res: { run_ids?: string[]; run_id?: string } | null | void) => {
-		const newRunIds = res?.run_ids ?? (res?.run_id ? [res.run_id] : []);
+	const onToolCallResolved = (res: (NativeDispatchAcknowledgement & { run_id?: string }) | null | void) => {
+		if (!res || res.queued) return;
+		const newRunIds = res.run_ids
+			?? (res.run_id ? [res.run_id] : undefined)
+			?? res.task_ids
+			?? (res.task_id ? [res.task_id] : []);
 		if (newRunIds.length > 0) {
 			runIds = [...(runIds ?? []), ...newRunIds];
 		}
@@ -6784,20 +6788,28 @@
 </script>
 
 {#snippet renderChatMenu()}
+	{@const content = {
+		title: $chatTitle,
+		models: selectedModels,
+		system: $settings.system ?? undefined,
+		params,
+		history,
+		timestamp: Date.now(),
+		get messages() {
+			return createMessagesList(this.history, this.history.currentId);
+		}
+	}}
 	<ChatMenu
 		chat={{
 			id: $chatId,
+			title: content.title,
+			user_id: chat?.user_id ?? $user?.id ?? '',
+			created_at: chat?.created_at ?? Math.floor(content.timestamp / 1000),
+			updated_at: chat?.updated_at ?? Math.floor(content.timestamp / 1000),
 			archived: chat?.archived ?? false,
 			folder_id: chat?.folder_id,
 			meta: chat?.meta,
-			chat: {
-				title: $chatTitle,
-				models: selectedModels,
-				system: $settings.system ?? undefined,
-				params: params,
-				history: history,
-				timestamp: Date.now()
-			}
+			chat: content
 		}}
 		readOnly={isShared}
 		temporary={$temporaryChat}

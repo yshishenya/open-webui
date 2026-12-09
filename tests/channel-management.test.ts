@@ -389,25 +389,25 @@ it('copying a webhook URL reports success only after clipboard confirmation', as
 	const c = {
 		webhook: hook(),
 		WEBUI_API_BASE_URL: '/api',
-		navigator: { clipboard: { writeText: vi.fn() } },
+		copyToClipboard: vi.fn(),
 		toast: { success: vi.fn(), error: vi.fn() },
 		$i18n: { t: (s: string) => s }
 	};
-	let finish!: () => void;
-	c.navigator.clipboard.writeText.mockImplementationOnce(
+	let finish!: (copied: boolean) => void;
+	c.copyToClipboard.mockImplementationOnce(
 		() =>
-			new Promise<void>((r) => {
+			new Promise<boolean>((r) => {
 				finish = r;
 			})
 	);
 	const run = handlers('WebhookItem.svelte', ['copyUrl'], c).copyUrl;
 	const pending = run();
 	expect(c.toast.success).not.toHaveBeenCalled();
-	finish();
+	finish(true);
 	await pending;
 	expect(c.toast.success).toHaveBeenCalledOnce();
 	c.toast.success.mockClear();
-	c.navigator.clipboard.writeText.mockRejectedValueOnce(Error('Denied'));
+	c.copyToClipboard.mockResolvedValueOnce(false);
 	await run();
 	expect(c.toast.success).not.toHaveBeenCalled();
 	expect(c.toast.error).toHaveBeenCalledOnce();

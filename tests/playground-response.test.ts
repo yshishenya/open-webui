@@ -35,7 +35,7 @@ function setup(path: string, fetcher: typeof fetch) {
 	const textarea = { style: { height: '' }, scrollHeight: 30, scrollTop: 0 };
 	const context = {
 		selectedModelId: 'fixture',
-		$models: [{ id: 'fixture' }],
+		$baseModels: [{ id: 'fixture' }],
 		$i18n: { t: (key: string): string => key },
 		params: { temperature: 0, seed: null },
 		system: 'Инструкция',

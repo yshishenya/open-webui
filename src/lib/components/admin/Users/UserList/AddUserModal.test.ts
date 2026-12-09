@@ -83,8 +83,10 @@ const rig = (files: File[] | null = [file()], tab = 'import') => {
 			getContext: () => ({}),
 			onDestroy: (callback: () => void) => destroy.push(callback),
 			$i18n: {
-				t: (key: string, params?: { userCount?: number }) =>
-					params?.userCount === undefined ? key : `${params.userCount} users imported`
+				t: (key: string, params: Record<string, string | number> = {}) =>
+					params.userCount === undefined
+						? key.replace(/{{(\w+)}}/g, (token, name: string) => String(params[name] ?? token))
+						: `${params.userCount} users imported`
 			},
 			toast: { error, success },
 			localStorage: storage,

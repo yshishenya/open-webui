@@ -26,6 +26,7 @@
 	export let show = false;
 	export let edit = false;
 
+	/** @type {import('./RouterModel.svelte').RouterModelRow | null} */
 	export let model = null;
 	/** @type {(model: import('./RouterModel.svelte').RouterModelRow, accessGrants: import('./RouterModel.svelte').RouterAccessGrants) => Promise<boolean>} */
 	export let onSubmit = async () => true;

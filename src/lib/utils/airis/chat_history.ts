@@ -171,7 +171,7 @@ export const finishResponseGroup = (history: ChatHistory, messageId: string | nu
 
 /** Select the last reachable unique node without rewriting stored links. */
 export const getLastMessageId = (
-	history: Pick<ChatHistory, 'messages'>,
+	history: { messages: Record<string, Pick<ChatHistoryMessage, 'parentId' | 'childrenIds'>> },
 	messageId: string | null | undefined
 ): string | null => {
 	let currentId =

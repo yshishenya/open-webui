@@ -182,6 +182,8 @@ const caller = (kind: 'chat' | 'channel') => {
 		extractCurlyBraceWords: () => [],
 		tick: async (): Promise<void> => {},
 		document: { getElementById: () => input },
+		inputId: 'chat-input',
+		inputRoot: { querySelector: () => input },
 		$showCallOverlay: false,
 		command: '',
 		Event,
@@ -268,6 +270,7 @@ it.each(kinds)('settles pending %s input when the editor is cleared', async (kin
 it.each(kinds)('returns false for %s when the editor is absent', async (kind) => {
 	const c = caller(kind);
 	c.context.document = { getElementById: () => null };
+	c.context.inputRoot = null;
 	const continuation = vi.fn();
 	expect(await c.evaluate('setText')('Plain', continuation)).toBe(false);
 	expect(continuation).not.toHaveBeenCalled();

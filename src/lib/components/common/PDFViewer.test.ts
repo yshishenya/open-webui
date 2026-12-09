@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 	getDocument: vi.fn(),
 	panzoom: vi.fn()
 }));
-vi.mock('pdfjs-dist', () => ({
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
 	GlobalWorkerOptions: {},
 	getDocument: mocks.getDocument,
 	TextLayer: class {
@@ -19,6 +19,11 @@ vi.mock('pdfjs-dist', () => ({
 vi.mock('panzoom', () => ({ default: mocks.panzoom }));
 
 beforeEach(() => {
+	vi.stubGlobal('IntersectionObserver', class {
+		observe(): void {}
+		unobserve(): void {}
+		disconnect(): void {}
+	});
 	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
 		configurable: true,
 		value: vi.fn()
@@ -52,7 +57,7 @@ function deferred<T>(): {
 	return { promise, resolve, reject };
 }
 
-function start(props: { data?: Uint8Array; url?: string }): {
+function start(props: { data?: Uint8Array; url?: string; singlePage?: boolean }): {
 	component: ReturnType<typeof mount>;
 	target: HTMLDivElement;
 } {
@@ -143,7 +148,7 @@ it('cancels the pending canvas render before a newer zoom and on close', async (
 		promise: Promise.resolve({ numPages: 1, getPage: vi.fn().mockResolvedValue(page), destroy }),
 		destroy
 	});
-	const { component, target } = start({ data: new Uint8Array([1]) });
+	const { component, target } = start({ data: new Uint8Array([1]), singlePage: true });
 	try {
 		await vi.waitFor(() => expect(target.querySelector('[aria-label="Zoom in"]')).not.toBeNull());
 		target.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();

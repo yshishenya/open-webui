@@ -44,6 +44,7 @@ export type ToolListItem = {
 	user_id: string | null;
 	name: string;
 	meta: {
+		profile_image_url?: string | null;
 		description: string | null;
 		manifest: Record<string, unknown> | null;
 		has_user_valves: boolean;

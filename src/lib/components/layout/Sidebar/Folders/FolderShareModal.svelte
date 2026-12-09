@@ -35,7 +35,7 @@
 	$: machineName = ($machines ?? []).find(({ id }) => id === machineId)?.name || $i18n.t('Machine');
 	let withoutMachine = 0;
 	let accessCheck = 0;
-	const checkAccess = async (id: string | undefined, grants: AccessGrant[]) => {
+	const checkAccess = async (id: string | null | undefined, grants: AccessGrant[]) => {
 		const check = ++accessCheck;
 		const principals = grants.map(({ principal_type, principal_id }) => ({
 			principal_type,

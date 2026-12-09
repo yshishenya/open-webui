@@ -454,17 +454,17 @@ export function listDragHandlePlugin(options = {}) {
 					const getPos = handle.pmGetPos;
 					if (!block && typeof getPos !== 'function') return true;
 
-					const fromStart = block ? Number(handle.getAttribute('data-block-pos')) : getPos() - 1;
+					const fromStart = block ? Number(handle.dataset.blockPos) : getPos() - 1;
 
 					// A removed widget can return undefined; never start dragging a stale position.
 					if (
-						!Number.isInteger(posInside) ||
+						!Number.isInteger(fromStart) ||
 						fromStart < 0 ||
 						fromStart >= view.state.doc.content.size
 					)
 						return true;
 					const item = view.state.doc.nodeAt(fromStart);
-					if (!isListItem(item) || !NodeSelection.isSelectable(item)) return true;
+					if (!item || (!block && !isListItem(item)) || !NodeSelection.isSelectable(item)) return true;
 					view.dispatch(
 						view.state.tr.setSelection(NodeSelection.create(view.state.doc, fromStart))
 					);

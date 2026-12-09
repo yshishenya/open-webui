@@ -1579,29 +1579,7 @@ export const createMessagesList = <H extends { messages: Record<string, ChatHist
 	return list.reverse() as MessageList<H>;
 };
 
-export const getDeepestChildId = (history: {messages: Record<string, {parentId: string | null; childrenIds: string[]}>}, messageId: string | null) => {
-	let deepestId = messageId;
-	const visitedMessageIds = new Set([deepestId]);
-	let childrenIds =
-		deepestId === null
-			? Object.keys(history.messages).filter((id) => history.messages[id].parentId === null)
-			: (history.messages[deepestId]?.childrenIds ?? []);
-
-	while (childrenIds.length !== 0) {
-		const childId = childrenIds.at(-1);
-		if (childId === undefined) break;
-		if (visitedMessageIds.has(childId)) {
-			console.warn('Circular dependency detected in message history', childId);
-			break;
-		}
-
-		visitedMessageIds.add(childId);
-		deepestId = childId;
-		childrenIds = history.messages[deepestId]?.childrenIds ?? [];
-	}
-
-	return deepestId;
-};
+export { getLastMessageId as getDeepestChildId } from './airis/chat_history';
 
 const toTokenCount = (value: unknown) => {
 	const parsed = Number(value || 0);

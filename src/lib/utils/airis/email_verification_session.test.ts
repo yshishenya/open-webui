@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
+import { sanitizeRedirectPath } from './return_to';
 import { verifyEmail } from '$lib/apis/auths/email_verification';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
@@ -39,9 +40,17 @@ it.each(['?token=synthetic-verification', '#token=synthetic-verification'])(
 		expect(deps.verifyEmail).toHaveBeenCalledWith('synthetic-verification');
 		expect(deps.window.history.replaceState).toHaveBeenCalledWith(null, '', '/verify-email');
 		expect(deps.localStorage.token).toBe('synthetic-session');
-		expect(deps.window.location.replace).toHaveBeenCalledWith('/');
+		expect(deps.window.location.replace).toHaveBeenCalledWith('https://test.invalid/');
+		expect(deps.localStorage.removeItem).toHaveBeenCalledWith('redirectPath');
 	}
 );
+
+it('returns to the saved chat after verification', async () => {
+	const { callback, deps } = await mountHandler('#token=synthetic-verification', true);
+	deps.localStorage.getItem.mockReturnValue('/c/saved-chat');
+	await callback();
+	expect(deps.window.location.replace).toHaveBeenCalledWith('https://test.invalid/c/saved-chat');
+});
 
 it.each(['enroll', 'verify', 'recover', 'pending'])(
 	'continues the %s sign-in gate without persisting a session',
@@ -86,9 +95,11 @@ const mountHandler = async (suffix: string, valid: boolean) => {
 	}).outputText;
 	const deps = {
 		$page: { url: new URL(`https://test.invalid/verify-email${suffix}`) },
+		URL,
 		URLSearchParams,
-		window: { history: { state: null, replaceState: vi.fn() }, location: { replace: vi.fn() } },
-		localStorage: {token: '', removeItem: vi.fn()},
+		sanitizeRedirectPath,
+		window: { history: { state: null, replaceState: vi.fn() }, location: { origin: 'https://test.invalid', replace: vi.fn() } },
+		localStorage: { token: '', getItem: vi.fn<[], string | null>().mockReturnValue(null), removeItem: vi.fn() },
 		verifyEmail: valid
 			? vi.fn().mockResolvedValue({ message: 'verified', session: { token: 'synthetic-session' } })
 			: vi.fn().mockRejectedValue('Invalid or expired verification token'),

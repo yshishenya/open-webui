@@ -36,6 +36,8 @@ it.each<['channel' | 'chat', boolean, string, string, boolean]>([
 		let current: string = initial;
 		const context = {
 			content: current,
+			inputId: 'chat-input',
+			inputRoot: { querySelector: (selector: string) => selector === '[id="chat-input"]' ? input : container },
 			prompt: kind === 'chat' ? current : vi.fn(),
 			command: command ? '/task' : '',
 			inputVariablesModalCancelCallback: (): void => {},

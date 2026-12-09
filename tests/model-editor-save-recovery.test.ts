@@ -70,9 +70,9 @@ it.each(['', '   ', null, undefined])(
 	async (description) => {
 		const { context, submit } = editor(description);
 		const create = run<(info: object) => Promise<void>>(
-			initializer('src/routes/(app)/workspace/models/create/+page.svelte', 'onSubmit'),
+			initializer('src/lib/components/workspace/Models/CreateModel.svelte', 'onSubmit'),
 			{
-				$models: [{ id: 'model' }],
+				$baseModels: [{ id: 'model' }],
 				toast: context.toast,
 				$i18n: context.$i18n,
 				localStorage: { token: 'test' },

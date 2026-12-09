@@ -79,7 +79,6 @@ it('note backing creation retries the original operation after a lost response',
 		noteChatId: null,
 		noteChats: [],
 		destroyed: false,
-		getNoteChatsById: vi.fn().mockResolvedValue([]),
 		prepareNoteChatOperation: vi.fn(),
 		createNoteChatById: vi
 			.fn()
@@ -120,8 +119,7 @@ it.each(['account', 'note', 'draft'])(
 			noteChatCreating: false,
 			noteChats: [] as object[],
 			destroyed: false,
-		getNoteChatsById: vi.fn().mockResolvedValue([]),
-		prepareNoteChatOperation: vi.fn(),
+			prepareNoteChatOperation: vi.fn(),
 			createNoteChatById: vi.fn().mockReturnValue(response.promise),
 			getNoteChatsById: vi.fn().mockResolvedValue([]),
 			completeNoteChatOperation: vi.fn(),
@@ -855,7 +853,6 @@ it('failed draft transfer keeps the note operation and does not accept its backi
 		noteChatCreating: false,
 		noteChats: [],
 		destroyed: false,
-		getNoteChatsById: vi.fn().mockResolvedValue([]),
 		prepareNoteChatOperation: vi.fn(),
 		createNoteChatById: vi
 			.fn()
