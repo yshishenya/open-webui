@@ -644,7 +644,7 @@
 							</div>
 						</Loader>
 					{/if}
-					<ul>
+					<ul role="log" aria-live="polite" aria-relevant="additions" aria-atomic="false">
 						{#each messages as message, messageIdx (message.id)}
 							<Message
 								{chatId}

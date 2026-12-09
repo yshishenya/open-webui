@@ -132,9 +132,6 @@ export const getFolderById = async (token: string, id: string): Promise<FolderRe
 		}
 	})
 		.then(readFolderResponse)
-		.then((json) => {
-			return json;
-		})
 		.catch(rethrowFolderError);
 
 	return res;
