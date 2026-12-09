@@ -53,6 +53,16 @@ const historyFixture = (mode: Mode): ChatHistory => {
 	return h;
 };
 
+const source = readFileSync('src/lib/components/chat/Chat.svelte', 'utf8');
+const instance = parse(source).instance;
+if (!instance) throw new Error('Chat script missing');
+const parsed = ts.createSourceFile(
+	'Chat.ts',
+	source.slice(instance.content.start, instance.content.end),
+	ts.ScriptTarget.Latest,
+	true
+);
+
 function fixture(mode: Mode, delayed = false) {
 	let release: () => void = () => {};
 	const wait = new Promise<void>((resolve) => {
@@ -60,9 +70,23 @@ function fixture(mode: Mode, delayed = false) {
 	});
 	const context = {
 		...historyUtils,
+		isTemporaryChatId: () => false,
+		tabbed: false,
+		messageStreams: {},
+		$temporaryChat: false,
+		chat: { user_id: 'owner' },
+		$user: { id: 'owner' },
+		eventTarget: { dispatchEvent: vi.fn() },
+		CustomEvent: class { constructor(public type: string) {} },
+		cancelBrowserInteractions: vi.fn(),
+		bridge: undefined,
+		browserInteractions: [],
+		bridgeCancellations: new Map(),
+		clearContextCompaction: vi.fn(),
+		queueMicrotask,
 		history: historyFixture(mode),
 		$chatId: 'chat',
-		taskIds: ['task'] as string[] | null,
+		runIds: ['run'] as string[] | null,
 		generating: true,
 		generationController: new AbortController(),
 		localStorage: { token: 'fixture' },
@@ -76,24 +100,15 @@ function fixture(mode: Mode, delayed = false) {
 		tick: vi.fn(async (): Promise<void> => {
 			if (delayed) await wait;
 		}),
-		stopTasksByChatId: vi.fn(async (): Promise<{ status: boolean } | null> => {
+		cancelRunsByChatId: vi.fn(async (): Promise<{ status: boolean } | null> => {
 			if (delayed) await wait;
 			return { status: true };
 		}),
-		stopTask: vi.fn(async (): Promise<{ status: boolean } | null> => {
+		cancelRun: vi.fn(async (): Promise<{ status: boolean } | null> => {
 			if (delayed) await wait;
 			return { status: true };
 		})
 	};
-	const source = readFileSync('src/lib/components/chat/Chat.svelte', 'utf8');
-	const instance = parse(source).instance;
-	if (!instance) throw new Error('Chat script missing');
-	const parsed = ts.createSourceFile(
-		'Chat.ts',
-		source.slice(instance.content.start, instance.content.end),
-		ts.ScriptTarget.Latest,
-		true
-	);
 	function handler(name: string): (...args: unknown[]) => Promise<void> {
 		const declaration = parsed.statements
 			.filter(ts.isVariableStatement)
@@ -136,7 +151,7 @@ it.each(
 	await expect(
 		caller === 'stop'
 			? f.stop()
-			: f.event({ chat_id: 'chat', message_id: h.currentId, data: { type: 'chat:tasks:cancel' } })
+			: f.event({ chat_id: 'chat', message_id: h.currentId, data: { type: 'chat:runs:cancel' } })
 	).resolves.toBeUndefined();
 	for (const [id, m] of Object.entries(h.messages))
 		expect({ content: m.content, parentId: m.parentId, childrenIds: m.childrenIds }).toEqual(
@@ -150,7 +165,7 @@ it.each(
 	}
 });
 
-it.each(['chat', 'history', 'tasks', 'controller'] as const)(
+it.each(['chat', 'history', 'runs', 'controller'] as const)(
 	'late stop preserves replacement %s and its queue',
 	async (mode) => {
 		const f = fixture('valid', true);
@@ -158,13 +173,13 @@ it.each(['chat', 'history', 'tasks', 'controller'] as const)(
 		const old = f.context.history;
 		if (mode === 'chat') f.context.$chatId = 'new-chat';
 		if (mode === 'history' || mode === 'chat') f.context.history = historyFixture('root');
-		if (mode === 'tasks') f.context.taskIds = ['new-task'];
+		if (mode === 'runs') f.context.runIds = ['new-run'];
 		if (mode === 'controller') f.context.generationController = new AbortController();
-		const tasks = f.context.taskIds;
+		const runs = f.context.runIds;
 		const controller = f.context.generationController;
 		f.release();
 		await pending;
-		expect(f.context.taskIds).toBe(tasks);
+		expect(f.context.runIds).toBe(runs);
 		expect(f.context.generating).toBe(true);
 		expect(controller.signal.aborted).toBe(false);
 		expect(f.context.history.messages.a.done).toBe(false);
@@ -178,11 +193,11 @@ it.each(['rejected', 'empty', 'false'] as const)(
 	async (mode) => {
 		const f = fixture('valid');
 		if (mode === 'rejected')
-			f.context.stopTasksByChatId.mockRejectedValue(new Error('unavailable'));
-		else f.context.stopTasksByChatId.mockResolvedValue(mode === 'empty' ? null : { status: false });
-		const tasks = f.context.taskIds;
+			f.context.cancelRunsByChatId.mockRejectedValue(new Error('unavailable'));
+		else f.context.cancelRunsByChatId.mockResolvedValue(mode === 'empty' ? null : { status: false });
+		const runs = f.context.runIds;
 		await f.stop();
-		expect(f.context.taskIds).toBe(tasks);
+		expect(f.context.runIds).toBe(runs);
 		expect(f.context.history.messages.a.done).toBe(false);
 		expect(f.context.generating).toBe(true);
 		expect(f.context.generationController.signal.aborted).toBe(false);
@@ -196,7 +211,7 @@ it('event arriving across tick preserves replacement history even with same mess
 	const pending = f.event({
 		chat_id: 'chat',
 		message_id: 'a',
-		data: { type: 'chat:tasks:cancel' }
+		data: { type: 'chat:runs:cancel' }
 	});
 	f.context.$chatId = 'next';
 	f.context.history = historyFixture('root');
@@ -214,10 +229,10 @@ it('duplicate cancellation drains the queue once and preserves a subsequent resp
 	expect(f.context.processNextInQueue).toHaveBeenCalledTimes(1);
 	f.context.history.currentId = 'b';
 	f.context.history.messages.b.done = false;
-	f.context.taskIds = ['next-task'];
+	f.context.runIds = ['next-run'];
 	await f.event(event);
 	expect(f.context.history.messages.b.done).toBe(false);
-	expect(f.context.taskIds).toEqual(['next-task']);
+	expect(f.context.runIds).toEqual(['next-run']);
 	expect(f.context.processNextInQueue).toHaveBeenCalledTimes(1);
 });
 
@@ -234,18 +249,18 @@ it('queue navigation during cancellation cannot write the old message into a new
 });
 
 it.each(['rejected', 'empty', 'false', 'success'] as const)(
-	'direct task stop handles %s result',
+	'direct run cancellation handles %s result',
 	async (mode) => {
 		const f = fixture('root');
 		f.context.$chatId = '';
-		if (mode === 'rejected') f.context.stopTask.mockRejectedValue(new Error('unavailable'));
+		if (mode === 'rejected') f.context.cancelRun.mockRejectedValue(new Error('unavailable'));
 		else
-			f.context.stopTask.mockResolvedValue(
+			f.context.cancelRun.mockResolvedValue(
 				mode === 'empty' ? null : { status: mode === 'success' }
 			);
 		await f.stop(false);
 		expect(f.context.history.messages.a.done).toBe(mode === 'success');
-		expect(f.context.taskIds).toEqual(mode === 'success' ? null : ['task']);
+		expect(f.context.runIds).toEqual(mode === 'success' ? null : ['run']);
 		expect(f.context.toast.error).toHaveBeenCalledTimes(mode === 'success' ? 0 : 1);
 		expect(f.context.processNextInQueue).not.toHaveBeenCalled();
 	}
@@ -253,12 +268,13 @@ it.each(['rejected', 'empty', 'false', 'success'] as const)(
 
 it('client-only stop aborts its own controller and preserves server history', async () => {
 	const f = fixture('valid');
-	f.context.taskIds = null;
+	f.context.runIds = null;
+	f.context.$chatId = '';
 	const controller = f.context.generationController;
 	await f.stop(false);
 	expect(controller.signal.aborted).toBe(true);
 	expect(f.context.generating).toBe(false);
 	expect(f.context.history.messages.a.done).toBe(false);
-	expect(f.context.stopTasksByChatId).not.toHaveBeenCalled();
+	expect(f.context.cancelRunsByChatId).not.toHaveBeenCalled();
 	expect(f.context.processNextInQueue).not.toHaveBeenCalled();
 });

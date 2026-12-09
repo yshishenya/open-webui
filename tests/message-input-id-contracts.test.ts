@@ -10,7 +10,7 @@ const script = component.split('<script lang="ts">')[1].split('</script>')[0];
 const source = ts.createSourceFile('MessageInput.ts', script, ts.ScriptTarget.Latest);
 const names = [
 	'selectedModels',
-	'taskIds',
+	'runIds',
 	'selectedToolIds',
 	'selectedSkillIds',
 	'selectedFilterIds'
@@ -46,7 +46,7 @@ it('accepts actual empty and multiple string IDs and rejects numbers in all five
 	expect(
 		diagnostics(
 			names.map((name) => `${name} = []; ${name} = ['id-a', 'id-b'];`).join('\n') +
-				'\ntaskIds = null;'
+				'\nrunIds = null;'
 		)
 	).toEqual([]);
 	expect(diagnostics(names.map((name) => `${name} = [42];`).join('\n'))).toHaveLength(5);
@@ -54,7 +54,7 @@ it('accepts actual empty and multiple string IDs and rejects numbers in all five
 
 it('emits identical complete Svelte client and server code after correcting the ID annotations', () => {
 	let previous = component.replace('selectedModels: string[];', "selectedModels: [''];");
-	previous = previous.replace('taskIds: string[] | null = null;', 'taskIds = null;');
+	previous = previous.replace('runIds: string[] | null = null;', 'runIds = null;');
 	for (const name of names.slice(2)) {
 		previous = previous.replace(`${name}: string[] = [];`, `${name} = [];`);
 	}

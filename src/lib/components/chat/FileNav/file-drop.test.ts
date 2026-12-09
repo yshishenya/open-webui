@@ -21,46 +21,47 @@ function drop(target: Element, type: string, data: object): void {
 
 const context = new Map([['i18n', writable({ t: (text: string): string => text })]]);
 
-it('rejects a malformed terminal multi-selection before moving any row', async () => {
+it('rejects a malformed machine multi-selection before moving any row', async () => {
 	const target = document.createElement('div');
 	const onMove = vi.fn();
 	const component = mount(FileEntryRow, {
 		target,
 		context,
-		props: { entry: { name: 'folder', type: 'directory' }, currentPath: '/', onMove }
+		props: { entry: { name: 'folder', type: 'directory' }, currentPath: '/', dragContext: 'machine-1', onMove }
 	});
 	try {
 		await tick();
 		const row = target.querySelector('li > div')!;
-		drop(row, 'application/x-terminal-file-move', { paths: ['/valid.txt', 7] });
+		drop(row, 'application/x-machine-file-move', { context: 'machine-1', paths: ['/valid.txt', 7] });
+		drop(row, 'application/x-machine-file-move', { context: 'other-machine', path: '/a.txt' });
 		expect(onMove).not.toHaveBeenCalled();
-		drop(row, 'application/x-terminal-file-move', { paths: ['/a.txt', '/b.txt'] });
+		drop(row, 'application/x-machine-file-move', { context: 'machine-1', paths: ['/a.txt', '/b.txt'] });
 		expect(onMove.mock.calls).toEqual([
-			['/a.txt', '/folder/'],
-			['/b.txt', '/folder/']
+			[['/a.txt', '/b.txt'], '/folder/']
 		]);
 	} finally {
 		await unmount(component);
 	}
 });
 
-it('rejects a malformed terminal selection at the breadcrumb destination', async () => {
+it('rejects a malformed machine selection at the breadcrumb destination', async () => {
 	const target = document.createElement('div');
 	const onMove = vi.fn();
 	const component = mount(FileNavToolbar, {
 		target,
 		context,
-		props: { breadcrumbs: [{ label: 'Root', path: '/' }], selectedFile: '/a.txt', onMove }
+		props: { breadcrumbs: [{ label: 'Root', path: '/' }], selectedFile: '/a.txt', dragContext: 'machine-1', onMove }
 	});
 	try {
 		await tick();
 		const crumb = [...target.querySelectorAll('button')].find(
 			(button) => button.textContent === 'Root'
 		)!;
-		drop(crumb, 'application/x-terminal-file-move', { paths: ['/valid.txt', 7] });
+		drop(crumb, 'application/x-machine-file-move', { context: 'machine-1', paths: ['/valid.txt', 7] });
+		drop(crumb, 'application/x-machine-file-move', { context: 'other-machine', path: '/a.txt' });
 		expect(onMove).not.toHaveBeenCalled();
-		drop(crumb, 'application/x-terminal-file-move', { path: '/a.txt' });
-		expect(onMove.mock.calls).toEqual([['/a.txt', '/']]);
+		drop(crumb, 'application/x-machine-file-move', { context: 'machine-1', path: '/a.txt' });
+		expect(onMove.mock.calls).toEqual([[['/a.txt'], '/']]);
 	} finally {
 		await unmount(component);
 	}

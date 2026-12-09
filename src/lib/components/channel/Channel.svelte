@@ -3,18 +3,22 @@
 		ChannelMessageEvent,
 		ChannelDetail,
 		ChannelDisplayMessage,
-		ChannelMessageInput
+		ChannelMessageInput,
+		ChannelMessageResponse
 	} from '$lib/utils/airis/channel-types';
 	import type RichTextInput from '../common/RichTextInput.svelte';
+	import { getPageContext } from '$lib/utils/page';
+	const { goto, url: pageUrl, tab: pageTab, active } = getPageContext();
+
 	import { toast } from 'svelte-sonner';
-	import { Pane, PaneGroup, PaneResizer } from 'paneforge';
 
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { onNavigate } from '$app/navigation';
 	import { v4 as uuidv4 } from 'uuid';
+	import type { Socket } from 'socket.io-client';
 
 	import {
-		chatId,
+		config,
 		channels,
 		channelId as _channelId,
 		showSidebar,
@@ -22,32 +26,106 @@
 		user
 	} from '$lib/stores';
 	import { getChannelById, getChannelMessages, sendMessage } from '$lib/apis/channels';
+	import {
+		applyResponseStreamEvent,
+		getOutputText
+	} from '$lib/components/chat/Messages/structuredOutput';
 
 	import Messages from './Messages.svelte';
 	import MessageInput from './MessageInput.svelte';
 	import Navbar from './Navbar.svelte';
-	import Drawer from '../common/Drawer.svelte';
+	import { canUseEncryption, connected, enter, request } from '$lib/encryption/client';
+	import ResizableSidePanel from '../common/ResizableSidePanel.svelte';
 	import Thread from './Thread.svelte';
 	import i18n from '$lib/i18n';
 	import Spinner from '../common/Spinner.svelte';
 
 	export let id = '';
 
+	let mounted = false;
+	$: if (mounted && $active && id) {
+		_channelId.set(id);
+		updateLastReadAt(id);
+	}
+	$: if (mounted && !$active && $_channelId === id) _channelId.set(null);
+	let invitationSession: string | null = null;
+	let stopInvitation = () => {};
+	$: watchInvitation(
+		$socket,
+		channel?.id === id ? id : null,
+		mounted && canUseEncryption($user ?? undefined, $config?.features)
+	);
+
+	function watchInvitation(
+		connection: Socket | null,
+		channelId: string | null,
+		enabled: boolean | undefined
+	) {
+		stopInvitation();
+		stopInvitation = () => {};
+		invitationSession = null;
+		if (!enabled || !connection || !channelId) return;
+		let alive = true;
+		let revision = 0;
+		const receive = (event: {
+			data?: { type?: string; data?: { channel: string; session: string | null } };
+		}) => {
+			if (event?.data?.type !== 'encryption:available') return;
+			const data = event.data.data;
+			if (data?.channel === channelId) {
+				revision++;
+				invitationSession = data.session;
+			}
+		};
+		const clear = () => {
+			revision++;
+			invitationSession = null;
+		};
+		const query = () => {
+			if (!connected(connection)) return;
+			const issued = revision;
+			void request(connection, 'status', { channel: channelId })
+				.then((result) => {
+					if (alive && revision === issued)
+						invitationSession = result.available ? result.session : null;
+				})
+				.catch(() => {});
+		};
+		connection.on('events', receive);
+		connection.on('disconnect', clear);
+		connection.on('connect', query);
+		query();
+		stopInvitation = () => {
+			alive = false;
+			connection.off('events', receive);
+			connection.off('disconnect', clear);
+			connection.off('connect', query);
+		};
+	}
+
 	let currentId: string | null = null;
 
 	let scrollEnd = true;
 	let messagesContainerElement: HTMLDivElement | null = null;
-	let chatInputElement: RichTextInput | null = null;
+	let chatInputElement: RichTextInput | undefined = undefined;
+	let threadChatInputElement: RichTextInput | undefined = undefined;
 
 	let top = false;
 
 	let channel: ChannelDetail | null = null;
 	let messages: ChannelDisplayMessage[] | null = null;
 	let loadVersion = 0;
-	let loading: Promise<void> = Promise.resolve();
+	let loading: Promise<unknown> | null = null;
 
 	let replyToMessage: ChannelDisplayMessage | null = null;
 	let threadId: string | null = null;
+
+	onNavigate(({ from, to }) => {
+		if (from?.url.pathname !== to?.url.pathname) {
+			threadId = null;
+			return tick();
+		}
+	});
 
 	let typingUsers: ChannelMessageEvent['user'][] = [];
 	let typingUsersTimeout: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -56,9 +134,14 @@
 		loading = initHandler();
 	}
 
+	$: if (channel && $pageUrl.searchParams.get('thread')) {
+		threadId = $pageUrl.searchParams.get('thread');
+	}
+
 	const scrollToBottom = () => {
 		if (messagesContainerElement) {
-			messagesContainerElement.scrollTop = messagesContainerElement.scrollHeight;
+			// The channel uses flex-col-reverse, whose bottom is scrollTop = 0.
+			messagesContainerElement.scrollTop = 0;
 		}
 	};
 
@@ -82,6 +165,17 @@
 				return channel;
 			})
 		);
+	};
+
+	let threadTrigger: HTMLButtonElement | null = null;
+	const closeThread = async () => {
+		const trigger = threadTrigger;
+		threadTrigger = null;
+		threadId = null;
+		await tick();
+		if (document.activeElement === document.body) {
+			(trigger?.isConnected ? trigger : chatInputElement)?.focus();
+		}
 	};
 
 	const pinHandler = (
@@ -108,18 +202,19 @@
 	const initHandler = async (): Promise<void> => {
 		const version = ++loadVersion;
 		const channelId = id;
-		if (currentId) {
+		if (currentId && $active) {
 			updateLastReadAt(currentId);
 		}
 
 		currentId = id;
-		updateLastReadAt(id);
-		_channelId.set(id);
+		loading = null;
+		if ($active) updateLastReadAt(id);
 
 		top = false;
 		messages = null;
 		channel = null;
 		threadId = null;
+		replyToMessage = null;
 
 		typingUsers = [];
 		typingUsersTimeout = {};
@@ -156,22 +251,39 @@
 			const { type, data } = event.data;
 
 			if (type === 'message') {
+				if ($active && document.visibilityState === 'visible') {
+					updateLastReadAt(id);
+				}
+
 				if ((data?.parent_id ?? null) === null) {
-					const tempId = data?.temp_id ?? null;
-					messages = [
-						{ ...data, temp_id: null },
-						...messages.filter(
-							(m: ChannelDisplayMessage): boolean =>
-								m.id !== data.id && (!tempId || m.temp_id !== tempId)
-						)
-					];
+					const serverIdx = (messages ?? []).findIndex((message) => message.id === data.id);
+					const tempIdx = data.temp_id
+						? (messages ?? []).findIndex((message) => message.temp_id === data.temp_id)
+						: -1;
+					const idx = serverIdx !== -1 ? serverIdx : tempIdx;
+					if (idx === -1) {
+						messages = [{ ...data, temp_id: null }, ...(messages ?? [])];
+					} else {
+						// Confirm the existing row without changing its position or render key.
+						const previous = messages[idx];
+						const temp = tempIdx !== -1 ? messages[tempIdx] : previous;
+						messages[idx] = {
+							...previous,
+							...data,
+							temp_id: null,
+							client_id: temp.client_id ?? temp.id
+						};
+						if (serverIdx !== -1 && tempIdx !== -1 && serverIdx !== tempIdx) {
+							messages = messages.filter((_, messageIdx) => messageIdx !== tempIdx);
+						}
+					}
 
 					if (typingUsers.find((user) => user.id === event.user.id)) {
 						typingUsers = typingUsers.filter((user) => user.id !== event.user.id);
 					}
 
 					await tick();
-					if (version === loadVersion && scrollEnd) {
+					if (version === loadVersion && idx === -1 && scrollEnd) {
 						scrollToBottom();
 					}
 				}
@@ -181,12 +293,34 @@
 				);
 
 				if (idx !== -1) {
-					messages[idx] = data;
+					messages[idx] = { ...messages[idx], ...data };
+				}
+			} else if (type === 'message:response:completion') {
+				const idx = (messages ?? []).findIndex((message) => message.id === data.id);
+
+				// data is true until Message fetches it, and that fetch includes the response stream.
+				if (idx !== -1 && messages[idx].data !== true) {
+					const previousData = messages[idx].data;
+					const messageData = previousData && typeof previousData === 'object' ? previousData : {};
+					const output = applyResponseStreamEvent(messageData.output ?? [], data.event);
+					messages[idx] = {
+						...messages[idx],
+						content: getOutputText(output),
+						data: { ...messageData, output }
+					};
 				}
 			} else if (type === 'message:delete') {
-				messages = messages.filter(
-					(message: ChannelDisplayMessage): boolean => message.id !== data.id
-				);
+				messages = messages
+					.filter((message) => message.id !== data.id)
+					.map((message) =>
+						message?.reply_to_message?.id === data.id
+							? { ...message, reply_to_message: null }
+							: message
+					);
+
+				if (replyToMessage?.id === data.id) {
+					replyToMessage = null;
+				}
 
 				if (threadId === data.id) {
 					threadId = null;
@@ -197,14 +331,14 @@
 				);
 
 				if (idx !== -1) {
-					messages[idx] = data;
+					messages[idx] = { ...messages[idx], ...data };
 				}
 			} else if (type === 'message:reaction:add' || type === 'message:reaction:remove') {
 				const idx = messages.findIndex(
 					(message: ChannelDisplayMessage): boolean => message.id === data.id
 				);
 				if (idx !== -1) {
-					messages[idx] = data;
+					messages[idx] = { ...messages[idx], ...data };
 				}
 			} else if (type === 'typing' && event.message_id === null) {
 				if (event.user.id === $user?.id) {
@@ -237,18 +371,19 @@
 		}
 	};
 
-	const submitHandler = async ({ content, data }: ChannelMessageInput): Promise<void> => {
+	const submitHandler = async ({ content, data, channel_id, reply_to_message }: ChannelMessageInput): Promise<ChannelMessageResponse | null> => {
 		if (!messages || (!content && (data?.files ?? []).length === 0)) {
-			return;
+			return null;
 		}
 
+		const version = loadVersion;
 		const tempId = uuidv4();
 
 		const message = {
 			temp_id: tempId,
 			content: content,
 			data: data,
-			reply_to_id: replyToMessage?.id ?? null
+			reply_to_id: reply_to_message?.id ?? null
 		};
 
 		const ts = Date.now() * 1000000; // nanoseconds
@@ -256,25 +391,45 @@
 			{
 				...message,
 				id: tempId,
+				client_id: tempId,
 				user_id: $user?.id,
 				user: $user,
-				reply_to_message: replyToMessage ?? null,
+				reply_to_message: reply_to_message ?? null,
 				created_at: ts,
 				updated_at: ts
 			},
 			...messages
 		];
 
-		const res = await sendMessage(localStorage.token, id, message).catch((error) => {
+		await tick();
+		if (id === channel_id) scrollToBottom();
+
+		const res = await sendMessage(localStorage.token, channel_id, message).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
 
-		if (res && messagesContainerElement) {
-			messagesContainerElement.scrollTop = messagesContainerElement.scrollHeight;
+		if (version !== loadVersion || channel_id !== id) return res;
+		const idx = (messages ?? []).findIndex((message) => message.temp_id === tempId);
+		if (idx !== -1) {
+			if (res) {
+				const serverIdx = messages.findIndex((message) => message.id === res.id);
+				if (serverIdx !== -1 && serverIdx !== idx) {
+					const existing = messages[serverIdx];
+					messages[serverIdx] = {
+						...(existing.updated_at >= res.updated_at ? existing : res),
+						client_id: messages[idx].client_id ?? messages[idx].id
+					};
+					messages = messages.filter((_, messageIdx) => messageIdx !== idx);
+				} else {
+					messages[idx] = { ...messages[idx], ...res, temp_id: null };
+				}
+			} else {
+				messages = messages.filter((message) => message.temp_id !== tempId);
+			}
 		}
 
-		replyToMessage = null;
+		return res;
 	};
 
 	const onChange = async () => {
@@ -292,44 +447,126 @@
 		updateLastReadAt(id);
 	};
 
-	let mediaQuery: MediaQueryList;
-	let largeScreen = false;
+	const MIN_MESSAGES_WIDTH = 360;
+	const MIN_THREAD_WIDTH = 320;
+	let contentWidth = 0;
+	let threadPanelWidth = 420;
 
-	onMount(() => {
-		if ($chatId) {
-			chatId.set('');
+	// The thread takes the whole width when it does not fit beside the messages.
+	$: threadFills = contentWidth < MIN_MESSAGES_WIDTH + MIN_THREAD_WIDTH;
+	$: if (contentWidth && !threadFills) {
+		threadPanelWidth = Math.min(threadPanelWidth, contentWidth - MIN_MESSAGES_WIDTH);
+	}
+
+	const handleSocketConnect = async () => {
+		const channelId = id;
+		if (!channelId || !channel || messages === null) return;
+
+		const previousIds = new Set(messages.map((message) => message.id));
+		const newestPreviousAt = messages.find((message) => !message.temp_id)?.created_at ?? 0;
+		const request = getChannelMessages(localStorage.token, channelId, 0).catch(() => null);
+		loading = request;
+		const latest = await request;
+		if (request !== loading) return;
+		loading = null;
+		if (id !== channelId || !channel || messages === null || !latest) return;
+
+		const currentById = new Map(messages.map((message) => [message.id, message]));
+		const latestIds = new Set(latest.map((message) => message.id));
+
+		let overlapIdx = -1;
+		if (latest.length >= 50) {
+			for (let idx = messages.length - 1; idx >= 0; idx--) {
+				if (previousIds.has(messages[idx].id) && latestIds.has(messages[idx].id)) {
+					overlapIdx = idx;
+					break;
+				}
+			}
 		}
 
+		const older =
+			overlapIdx !== -1
+				? messages.slice(overlapIdx + 1).filter((message) => !latestIds.has(message.id))
+				: [];
+		if (latest.length < 50) {
+			top = true;
+		} else if (overlapIdx === -1) {
+			top = false;
+		}
+
+		const oldestLatestAt = latest[latest.length - 1]?.created_at ?? 0;
+		const arrived = messages
+			.slice(0, overlapIdx !== -1 ? overlapIdx : messages.length)
+			.filter(
+				(message) =>
+					!latestIds.has(message.id) &&
+					(message.temp_id ||
+						(!previousIds.has(message.id) && message.created_at >= oldestLatestAt))
+			);
+		const refreshed = latest.map((message) => {
+			const existing = currentById.get(message.id);
+			if (!existing) return message;
+			const keepData =
+				message.data === true &&
+				existing.data &&
+				typeof existing.data === 'object' &&
+				message.updated_at === existing.updated_at;
+			if (!keepData && !existing.client_id) return message;
+			return {
+				...message,
+				...(existing.client_id ? { client_id: existing.client_id } : {}),
+				...(keepData ? { data: existing.data } : {})
+			};
+		});
+
+		const hasNewMessages = latest.some(
+			(message) => !previousIds.has(message.id) && message.created_at >= newestPreviousAt
+		);
+		messages = [...arrived, ...refreshed, ...older];
+
+		if (hasNewMessages && $active && document.visibilityState === 'visible') {
+			updateLastReadAt(channelId);
+		}
+
+		await tick();
+		if (hasNewMessages && scrollEnd) {
+			scrollToBottom();
+		}
+	};
+
+	onMount(() => {
+		mounted = true;
+
 		$socket?.on('events:channel', channelEventHandler);
-
-		mediaQuery = window.matchMedia('(min-width: 1024px)');
-
-		const handleMediaQuery = async (e: MediaQueryListEvent | MediaQueryList): Promise<void> => {
-			if (e.matches) {
-				largeScreen = true;
-			} else {
-				largeScreen = false;
-			}
-		};
-
-		mediaQuery.addEventListener('change', handleMediaQuery);
-		handleMediaQuery(mediaQuery);
+		$socket?.on('connect', handleSocketConnect);
 	});
 
 	onDestroy((): void => {
 		loadVersion++;
+		loading = null;
+		stopInvitation();
 		// last read at
-		updateLastReadAt(id);
-		_channelId.set(null);
+		if ($active) updateLastReadAt(id);
+		if ($_channelId === id) _channelId.set(null);
 		$socket?.off('events:channel', channelEventHandler);
+		$socket?.off('connect', handleSocketConnect);
 	});
+	import PageTitle from '$lib/components/common/PageTitle.svelte';
 </script>
 
-<svelte:head>
-	{#if channel?.type === 'dm'}
-		<title
-			>{channel?.name.trim() ||
-				channel?.users?.reduce((a, e) => {
+<svelte:document
+	on:visibilitychange={() => {
+		if (mounted && $active && id && document.visibilityState === 'visible') updateLastReadAt(id);
+	}}
+/>
+
+<!-- LICENSE covers this Open WebUI browser-title identifier.
+	Do not alter, remove, obscure, or replace it except as LICENSE permits:
+	https://docs.openwebui.com/license. -->
+{#if channel?.type === 'dm'}
+	<PageTitle
+		title={(channel?.name.trim() ||
+			channel?.users?.reduce((a, e) => {
 					if (e.id === $user?.id) {
 						return a;
 					}
@@ -339,21 +576,21 @@
 					} else {
 						return e.name;
 					}
-				}, '')} / Airis</title
-		>
-	{:else}
-		<title>#{channel?.name ?? 'Channel'} / Airis</title>
-	{/if}
-</svelte:head>
+			}, '')) + ' / Airis'}
+	/>
+{:else}
+	<PageTitle title={(channel?.name ?? 'Channel') + ' / Airis'} />
+{/if}
 
-<div
-	class="h-screen max-h-[100dvh] transition-width duration-200 ease-in-out {$showSidebar
+{#if !channel || messages === null}
+	<div class="flex h-full items-center justify-center"><Spinner className="size-5" /></div>
+{:else}
+	<div
+		class="h-full max-h-full transition-width duration-200 ease-in-out {$showSidebar && !pageTab
 		? 'md:max-w-[calc(100%-var(--sidebar-width))]'
-		: ''} w-full max-w-full flex flex-col"
+			: ''} w-full max-w-full min-w-0 flex flex-col"
 	id="channel-container"
->
-	<PaneGroup direction="horizontal" class="w-full h-full">
-		<Pane defaultSize={50} minSize={50} class="h-full flex flex-col w-full relative">
+	>
 			<Navbar
 				{channel}
 				onPin={pinHandler}
@@ -364,12 +601,41 @@
 					});
 					if (version === loadVersion) channel = updatedChannel;
 				}}
-			/>
+			>
+				<svelte:fragment slot="subtitle">
+					{#if invitationSession}
+						<div
+						class="flex flex-wrap items-center gap-x-1.5 text-[0.6875rem] font-normal text-base-500 dark:text-base-400"
+						>
+							<span>{$i18n.t('Encrypted chat in progress')}</span>
+							<span aria-hidden="true">·</span>
+							<button
+								type="button"
+								aria-label={$i18n.t('Join encrypted chat')}
+							class="text-[0.6875rem] font-normal text-base-700 underline-offset-2 hover:underline dark:text-base-200"
+								on:click={() => {
+									if (!invitationSession || !canUseEncryption($user ?? undefined, $config?.features)) return;
+									enter(id, { action: 'join', session: invitationSession });
+									void goto(`/channels/${encodeURIComponent(id)}/encrypted`);
+								}}
+							>
+								{$i18n.t('Join')}
+							</button>
+						</div>
+					{/if}
+				</svelte:fragment>
+			</Navbar>
 
+		<div class="relative w-full flex-1 min-h-0 flex" bind:clientWidth={contentWidth}>
+			<!-- Invisible rather than hidden, to keep the scroll position. -->
+			<div
+				class="h-full flex flex-col min-w-0 flex-1 relative"
+				class:invisible={threadId !== null && threadFills}
+			>
 			{#if channel && messages !== null}
 				<div class="flex-1 overflow-y-auto">
 					<div
-						class=" pb-2.5 max-w-full z-10 scrollbar-hidden w-full h-full pt-6 flex-1 flex flex-col-reverse overflow-auto"
+							class=" pb-2.5 max-w-full z-10 scrollbar-hidden w-full h-full flex-1 flex flex-col-reverse overflow-auto"
 						id="messages-container"
 						bind:this={messagesContainerElement}
 						on:scroll={(e) => {
@@ -380,15 +646,18 @@
 							<Messages
 								{channel}
 								{top}
-								{messages}
+								bind:messages
 								{replyToMessage}
 								onReply={async (message) => {
 									replyToMessage = message;
 									await tick();
 									chatInputElement?.focus();
 								}}
-								onThread={(id) => {
+									onThread={async (id: string, trigger: HTMLButtonElement) => {
+										threadTrigger = trigger;
 									threadId = id;
+										await tick();
+										threadChatInputElement?.focus();
 								}}
 								onPin={pinHandler}
 								onLoad={async (): Promise<void> => {
@@ -400,7 +669,8 @@
 									);
 
 									if (version !== loadVersion || !messages || !newMessages) return;
-									messages = [...messages, ...newMessages];
+									const knownIds = new Set(messages.map((message) => message.id));
+									messages = [...messages, ...newMessages.filter((item) => !knownIds.has(item.id))];
 
 									if (newMessages.length < 50) {
 										top = true;
@@ -412,9 +682,10 @@
 					</div>
 				</div>
 
-				<div class=" pb-[1rem] px-2.5">
+					<div class=" pb-[max(0.75rem,calc(env(safe-area-inset-bottom)/2))] px-3">
 					<MessageInput
 						id="root"
+						{messages}
 						bind:chatInputElement
 						bind:replyToMessage
 						{typingUsers}
@@ -438,50 +709,34 @@
 					</div>
 				</div>
 			{/if}
-		</Pane>
+		</div>
 
-		{#if !largeScreen}
-			{#if threadId !== null}
-				<Drawer
-					show={threadId !== null}
-					onClose={() => {
-						threadId = null;
-					}}
+			{#if threadId !== null && contentWidth}
+			<ResizableSidePanel
+				open={true}
+				bind:width={threadPanelWidth}
+					minWidth={MIN_THREAD_WIDTH}
+				maxWidth={640}
+					minSiblingWidth={MIN_MESSAGES_WIDTH}
+					subtleDivider
+					fill={threadFills}
+					className={threadFills ? 'absolute inset-0 z-20' : 'h-full px-2 pt-1 pb-2'}
 				>
-					<div class=" {threadId !== null ? ' h-screen  w-full' : 'px-6 py-4'} h-full">
-						<Thread
-							{threadId}
-							{channel}
-							onPin={pinHandler}
-							onClose={() => {
-								threadId = null;
-							}}
-						/>
-					</div>
-				</Drawer>
-			{/if}
-		{:else if threadId !== null}
-			<PaneResizer
-				class="relative flex items-center justify-center group border-l border-gray-50 dark:border-gray-850/30 hover:border-gray-200 dark:hover:border-gray-800  transition z-20"
-				id="controls-resizer"
+					<div
+						class="h-full w-full {threadFills
+							? ''
+							: 'rounded-3xl border border-base-200/60 dark:border-base-800/50 shadow-[0_6px_24px_-4px_rgba(0,0,0,0.1)]'}"
 			>
-				<div
-					class=" absolute -left-1.5 -right-1.5 -top-0 -bottom-0 z-20 cursor-col-resize bg-transparent"
-				></div>
-			</PaneResizer>
-
-			<Pane defaultSize={50} minSize={30} class="h-full w-full">
-				<div class="h-full w-full shadow-xl">
 					<Thread
 						{threadId}
 						{channel}
+							bind:chatInputElement={threadChatInputElement}
 						onPin={pinHandler}
-						onClose={() => {
-							threadId = null;
-						}}
+							onClose={closeThread}
 					/>
 				</div>
-			</Pane>
+			</ResizableSidePanel>
 		{/if}
-	</PaneGroup>
-</div>
+	</div>
+	</div>
+{/if}

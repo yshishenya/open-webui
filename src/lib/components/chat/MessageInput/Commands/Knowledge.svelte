@@ -6,7 +6,7 @@
 
 	import { tick, getContext, onMount, onDestroy } from 'svelte';
 
-	import { folders } from '$lib/stores';
+	import { folders, user } from '$lib/stores';
 	import { getFolders } from '$lib/apis/folders';
 	import { searchKnowledgeBases, searchKnowledgeFiles } from '$lib/apis/knowledge';
 	import { isValidHttpUrl, isYoutubeUrl, decodeString } from '$lib/utils';
@@ -36,12 +36,16 @@
 	export let onSelect: (
 		e: { type: 'knowledge'; data: KnowledgeItem } | { type: 'web'; data: string }
 	) => void = () => {};
+	export let fileUploadEnabled = true;
 
 	let selectedIdx = 0;
 	let items: KnowledgeItem[] = [];
 	let searchDebounceTimer: ReturnType<typeof setTimeout>;
+	let searchController: AbortController;
 
 	export let filteredItems: KnowledgeItem[] = [];
+	let webUploadEnabled: boolean = true;
+	$: webUploadEnabled = $user?.role === 'admin' || ($user?.permissions?.chat?.web_upload ?? true);
 	$: filteredItems = [
 		...(query.startsWith('http')
 			? isYoutubeUrl(query)
@@ -55,7 +59,9 @@
 					]
 			: []),
 		...items
-	];
+	].filter((item) =>
+		['youtube', 'web'].includes(item.type) ? webUploadEnabled : fileUploadEnabled
+	);
 
 	$: if (query) {
 		selectedIdx = 0;
@@ -78,47 +84,63 @@
 		}
 	};
 
-	let folderItems: KnowledgeItem[] = [];
 	let knowledgeItems: KnowledgeItem[] = [];
 	let fileItems: KnowledgeItem[] = [];
 
 	$: items = [...folderItems, ...knowledgeItems, ...fileItems];
 
-	$: if (query !== undefined) {
+	const handleSearchInput = () => {
+		searchController?.abort();
+		knowledgeItems = [];
+		fileItems = [];
 		clearTimeout(searchDebounceTimer);
 		searchDebounceTimer = setTimeout(() => {
 			getItems();
 		}, 200);
+	};
+
+	$: if (query !== undefined) {
+		handleSearchInput();
 	}
 
 	onDestroy(() => {
+		searchController?.abort();
 		clearTimeout(searchDebounceTimer);
 	});
 
-	const getItems = (): void => {
-		getFolderItems();
-		getKnowledgeItems();
-		getKnowledgeFileItems();
+	const getItems = () => {
+		searchController?.abort();
+		searchController = new AbortController();
+		const { signal } = searchController;
+		getKnowledgeItems(signal);
+		getKnowledgeFileItems(signal);
 	};
 
-	const getFolderItems = async (): Promise<void> => {
-		folderItems = ($folders ?? [])
-			.map<KnowledgeItem>((folder) => ({
-				...folder,
-				type: 'folder',
-				description: $i18n.t('Folder'),
-				title: folder.name
-			}))
-			.filter((folder) => folder.name.toLowerCase().includes(query.toLowerCase()));
-	};
+	$: folderItems = ($folders ?? [])
+		.map((folder) => ({
+			...folder,
+			type: 'folder' as const,
+			description: $i18n.t('Folder'),
+			title: folder.name
+		}))
+		.filter((folder) => folder.name.toLowerCase().includes(query.toLowerCase()));
 
-	const getKnowledgeItems = async (): Promise<void> => {
-		const res = await searchKnowledgeBases(localStorage.token, query).catch(() => {
+	const getKnowledgeItems = async (signal: AbortSignal): Promise<void> => {
+		const res = await searchKnowledgeBases(
+			localStorage.token,
+			query,
+			null,
+			null,
+			null,
+			null,
+			null,
+			signal
+		).catch(() => {
 			return null;
 		});
 
-		if (res) {
-			knowledgeItems = res.items.map<KnowledgeItem>((item) => {
+		if (res && !signal.aborted) {
+			knowledgeItems = res.items.map((item: import('$lib/utils/airis/knowledge-types').KnowledgeListItem): KnowledgeItem => {
 				return {
 					...item,
 					type: 'collection'
@@ -127,13 +149,22 @@
 		}
 	};
 
-	const getKnowledgeFileItems = async (): Promise<void> => {
-		const res = await searchKnowledgeFiles(localStorage.token, query).catch(() => {
+	const getKnowledgeFileItems = async (signal: AbortSignal): Promise<void> => {
+		const res = await searchKnowledgeFiles(
+			localStorage.token,
+			query,
+			null,
+			null,
+			null,
+			1,
+			false,
+			signal
+		).catch(() => {
 			return null;
 		});
 
-		if (res) {
-			fileItems = res.items.map<KnowledgeItem>((item) => {
+		if (res && !signal.aborted) {
+			fileItems = res.items.map((item): KnowledgeItem => {
 				return {
 					...item,
 					type: 'file',
@@ -160,11 +191,11 @@
 {#if filteredItems.length > 0 || query.startsWith('http')}
 	{#each filteredItems as item, idx}
 		{#if idx === 0 || item?.type !== items[idx - 1]?.type}
-			<div class="px-2 py-1 text-[11px] text-gray-500 dark:text-gray-400">
+			<div class="app-muted mb-0.5 px-2 pt-1 pb-0.5 text-[0.625rem] leading-none">
 				{#if item?.type === 'folder'}
 					{$i18n.t('Folders')}
 				{:else if item?.type === 'collection'}
-					{$i18n.t('Collections')}
+					{$i18n.t('Knowledge')}
 				{:else if item?.type === 'file'}
 					{$i18n.t('Files')}
 				{/if}
@@ -173,9 +204,9 @@
 
 		{#if !['youtube', 'web'].includes(item.type)}
 			<button
-				class="flex h-[1.6875rem] w-full items-center justify-between rounded-xl px-2 text-left text-[13px] hover:bg-gray-50/40 dark:hover:bg-gray-800/40 {idx ===
+				class="flex h-6 w-full items-center justify-between rounded-xl px-2 text-start text-[0.8125rem] transition-colors duration-75 hover:bg-base-50/40 dark:hover:bg-base-800/40 {idx ===
 				selectedIdx
-					? 'bg-gray-50/40 dark:bg-gray-800/40 dark:text-gray-100 selected-command-option-button'
+					? 'app-interactive-active selected-command-option-button'
 					: ''}"
 				type="button"
 				on:click={() => {
@@ -190,14 +221,15 @@
 				}}
 				data-selected={idx === selectedIdx}
 			>
-				<div class="flex min-w-0 items-center gap-1.5 text-black dark:text-gray-100">
+				<div class="flex w-full min-w-0 items-center gap-2">
 					<Tooltip
+						className="app-icon-muted flex w-4 shrink-0 items-center justify-center"
 						content={item?.legacy
 							? $i18n.t('Legacy')
 							: item?.type === 'file'
 								? `${item?.collection?.name} > ${$i18n.t('File')}`
 								: item?.type === 'collection'
-									? $i18n.t('Collection')
+									? $i18n.t('Knowledge Base')
 									: ''}
 						placement="top"
 					>
@@ -210,7 +242,11 @@
 						{/if}
 					</Tooltip>
 
-					<Tooltip content={`${decodeString(item?.name)}`} placement="top-start">
+					<Tooltip
+						className="min-w-0 flex-1"
+						content={`${decodeString(item?.name)}`}
+						placement="top-start"
+					>
 						<div class="min-w-0 flex-1 truncate">
 							{decodeString(item?.name)}
 						</div>
@@ -220,9 +256,9 @@
 		{/if}
 	{/each}
 
-	{#if isYoutubeUrl(query)}
+	{#if webUploadEnabled && isYoutubeUrl(query)}
 		<button
-			class="flex h-[1.6875rem] w-full items-center rounded-xl bg-gray-50/40 px-2 text-left text-[13px] dark:bg-gray-800/40 dark:text-gray-100 selected-command-option-button"
+			class="flex h-6 w-full items-center rounded-xl app-interactive-active px-2 text-start text-[0.8125rem] transition-colors duration-75 selected-command-option-button"
 			type="button"
 			data-selected={selectedIdx === filteredItems.findIndex((i) => i.type === 'youtube')}
 			on:click={() => {
@@ -238,8 +274,12 @@
 				}
 			}}
 		>
-			<div class="flex min-w-0 items-center gap-1.5 text-black dark:text-gray-100">
-				<Tooltip content={$i18n.t('YouTube')} placement="top">
+			<div class="flex w-full min-w-0 items-center gap-2">
+				<Tooltip
+					className="app-icon-muted flex w-4 shrink-0 items-center justify-center"
+					content={$i18n.t('YouTube')}
+					placement="top"
+				>
 					<Youtube className="size-3.5" />
 				</Tooltip>
 
@@ -248,9 +288,9 @@
 				</div>
 			</div>
 		</button>
-	{:else if query.startsWith('http')}
+	{:else if webUploadEnabled && query.startsWith('http')}
 		<button
-			class="flex h-[1.6875rem] w-full items-center rounded-xl bg-gray-50/40 px-2 text-left text-[13px] dark:bg-gray-800/40 dark:text-gray-100 selected-command-option-button"
+			class="flex h-6 w-full items-center rounded-xl app-interactive-active px-2 text-start text-[0.8125rem] transition-colors duration-75 selected-command-option-button"
 			type="button"
 			data-selected={selectedIdx === filteredItems.findIndex((i) => i.type === 'web')}
 			on:click={() => {
@@ -266,8 +306,12 @@
 				}
 			}}
 		>
-			<div class="flex min-w-0 items-center gap-1.5 text-black dark:text-gray-100">
-				<Tooltip content={$i18n.t('Web')} placement="top">
+			<div class="flex w-full min-w-0 items-center gap-2">
+				<Tooltip
+					className="app-icon-muted flex w-4 shrink-0 items-center justify-center"
+					content={$i18n.t('Web')}
+					placement="top"
+				>
 					<GlobeAlt className="size-3.5" />
 				</Tooltip>
 

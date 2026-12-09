@@ -39,4 +39,4 @@ async def read_dispatch(
         return DispatchState(state='absent')
     if row.receipt is None:
         return DispatchState(state='unknown')
-    return DispatchState(state='accepted', receipt=DispatchReceipt.model_validate(row.receipt))
+    return DispatchState(state='accepted', receipt=row.receipt)

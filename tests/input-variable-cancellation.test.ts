@@ -152,10 +152,11 @@ const initializer = (kind: 'chat' | 'channel' | 'form', name: string): string =>
 		readFileSync(path, 'utf8').split('<script lang="ts">').at(-1)!.split('</script>')[0],
 		ts.ScriptTarget.Latest
 	);
+	const actualName = kind === 'chat' && name === 'setText' ? 'setTextHandler' : name;
 	const declaration = source.statements
 		.filter(ts.isVariableStatement)
 		.flatMap((s) => Array.from(s.declarationList.declarations))
-		.find((d) => d.name.getText(source) === name);
+		.find((d) => d.name.getText(source) === actualName);
 	if (!declaration?.initializer) throw new Error(`Missing real ${name}`);
 	return declaration.initializer.getText(source);
 };
@@ -168,6 +169,7 @@ const caller = (kind: 'chat' | 'channel') => {
 		inputVariablesModalCallback: (values: Record<string, unknown>) => void;
 		inputVariablesModalCancelCallback: () => void;
 	} = {
+		focus: (): void => {},
 		inputVariables: {},
 		inputVariableValues: {},
 		showInputVariablesModal: false,
@@ -180,6 +182,8 @@ const caller = (kind: 'chat' | 'channel') => {
 		extractCurlyBraceWords: () => [],
 		tick: async (): Promise<void> => {},
 		document: { getElementById: () => input },
+		inputId: 'chat-input',
+		inputRoot: { querySelector: () => input },
 		$showCallOverlay: false,
 		command: '',
 		Event,
@@ -205,6 +209,11 @@ const caller = (kind: 'chat' | 'channel') => {
 			context
 		) as (text: string, cb?: (text: string) => void) => Promise<string | null | void | boolean>;
 	context.inputVariableHandler = evaluate('inputVariableHandler');
+	if (kind === 'chat') {
+		context.setText = (text = '') => {
+			(context.chatInputElement as { setText: (value: string) => void } | null)?.setText(text);
+		};
+	}
 	return { context, input, replacement, evaluate, draft: (): string => draft };
 };
 it.each(
@@ -261,6 +270,7 @@ it.each(kinds)('settles pending %s input when the editor is cleared', async (kin
 it.each(kinds)('returns false for %s when the editor is absent', async (kind) => {
 	const c = caller(kind);
 	c.context.document = { getElementById: () => null };
+	c.context.inputRoot = null;
 	const continuation = vi.fn();
 	expect(await c.evaluate('setText')('Plain', continuation)).toBe(false);
 	expect(continuation).not.toHaveBeenCalled();

@@ -57,12 +57,11 @@ function setup() {
 	const error = vi.fn(),
 		success = vi.fn(),
 		refresh = vi.fn(async () => []),
-		set = vi.fn(),
-		actions = vi.fn();
+		set = vi.fn();
 	const list = vi.fn(async () => ({ items: [fixture], total: 1 })),
 		tags = vi.fn(async () => ['fixture-tag']);
 	const update = vi.fn(async () => fixture),
-		create = vi.fn(async () => fixture),
+		create = vi.fn<[string?, object?], Promise<typeof fixture>>(async () => fixture),
 		full = vi.fn(async () => fixture),
 		save = vi.fn();
 	const tick = deferred<void>();
@@ -77,11 +76,15 @@ function setup() {
 		).outputText,
 		{
 			mounted: () => mount(),
+			$user: { role: 'admin' },
+			getPageContext: () => ({ goto: vi.fn() }),
+			structuredClone: (value: unknown) => JSON.parse(JSON.stringify(value)),
+			onDestroy: () => {},
 			onMount: (callback: () => unknown) => {
 				mount = callback;
 			},
 			tick: () => tick.promise,
-			getContext: () => ({}),
+			getContext: (key: string) => key === 'workspace' ? {workspaceCounts: {update: vi.fn()}} : {},
 			dayjs: { extend: vi.fn() },
 			relativeTime: {},
 			fileSaver: { saveAs: save },
@@ -99,15 +102,18 @@ function setup() {
 			getModelTags: tags,
 			updateModelById: update,
 			createNewModel: create,
+			importModels: async (token: string, items: object[]) => {
+				for (const item of items) await create(token, item);
+			},
 			getModelById: full,
 			getModels: refresh,
 			_models: { set },
-			workspaceActions: { set: actions },
 			$_models: [],
 			$i18n: { t: (text: string) => text },
 			$settings: {},
 			$config: undefined,
 			toast: { error, success },
+			getErrorMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 			console: { log: vi.fn(), error: vi.fn() },
 			clearTimeout,
 			setTimeout,
@@ -162,7 +168,6 @@ function setup() {
 		success,
 		refresh,
 		set,
-		actions,
 		list,
 		tags,
 		update,
@@ -185,7 +190,7 @@ it('mount returns synchronous cleanup and cancels delayed loading, listeners and
 	await new Promise((yes) => setTimeout(yes, 5));
 	expect(r.api.state().loaded).toBe(false);
 	expect(pending).not.toHaveBeenCalled();
-	expect(r.actions).toHaveBeenCalledWith([]);
+	expect(r.list).not.toHaveBeenCalled();
 });
 it('ready page cleanup removes all keyboard and blur listeners', async () => {
 	const r = setup(),

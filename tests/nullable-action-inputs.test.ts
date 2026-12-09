@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import { createInstance } from 'i18next';
 import { marked } from 'marked';
 import { mount, tick, unmount } from 'svelte';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import ts from 'typescript';
 import { expect, it, vi, type Mock } from 'vitest';
+import { selectMachine } from '$lib/utils/machines';
+import type { MachineTarget } from '$lib/apis/machines';
 import EditUserModal from '$lib/components/admin/Users/UserList/EditUserModal.svelte';
 
 vi.hoisted(() => Object.assign(globalThis, { APP_VERSION: 'test', APP_BUILD_HASH: 'test' }));
@@ -39,6 +41,11 @@ const action = (file: string, name: string, inputs: Record<string, unknown>): un
 	const visit = (node: ts.Node): void => {
 		if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name && node.initializer)
 			expression = node.initializer.getText(ast);
+		if (
+			ts.isLabeledStatement(node) && node.label.text === '$' &&
+			ts.isExpressionStatement(node.statement) && ts.isBinaryExpression(node.statement.expression) &&
+			node.statement.expression.left.getText(ast) === name
+		) expression = node.statement.expression.right.getText(ast);
 		ts.forEachChild(node, visit);
 	};
 	visit(ast);
@@ -49,48 +56,54 @@ const action = (file: string, name: string, inputs: Record<string, unknown>): un
 	)(...Object.values(inputs));
 };
 
-it('ignores missing terminal ids before changing selection or settings', async () => {
-	const selectedTerminalId = { set: vi.fn() };
-	const settings = { set: vi.fn() };
-	const refresh = vi.fn();
-	const select = action(
-		'src/lib/components/chat/MessageInput/TerminalMenu.svelte',
-		'selectSystem',
-		{
-			selectedTerminalId,
-			settings,
-			$selectedTerminalId: 'existing',
-			$settings: { terminalServers: [{ url: 'https://fixture.invalid', enabled: true }] },
-			refreshTerminalServersStore: refresh,
-			show: true
-		}
-	) as (terminal: { id?: string }) => Promise<void>;
-	await select({});
-	expect(selectedTerminalId.set).not.toHaveBeenCalled();
-	expect(settings.set).not.toHaveBeenCalled();
-	expect(refresh).not.toHaveBeenCalled();
-	await select({ id: 'valid' });
-	expect(selectedTerminalId.set).toHaveBeenCalledWith('valid');
-	expect(refresh).toHaveBeenCalledWith([{ url: 'https://fixture.invalid', enabled: false }]);
-	await select({ id: 'existing' });
-	expect(selectedTerminalId.set).toHaveBeenLastCalledWith('existing');
+it('omits machines without IDs and persists selection and deselection for a new chat', () => {
+	const menu = 'src/lib/components/chat/MessageInput/MachineMenu.svelte';
+	const valid = { id: 'valid' };
+	const rows = action(menu, 'systemMachines', {
+		$machines: [{}, { id: '' }, valid],
+		$temporary: false,
+		$activeChatId: '',
+		isTemporaryChatId: () => false
+	});
+	expect(rows).toEqual([valid]);
+
+	const selected = writable<string | null>(null);
+	const onSelect = action(menu, 'onSelect', { selectMachine, selectedMachineId: selected, chatId: null });
+	const toggle = (id: string): void => {
+		const handler = action(menu, 'toggleMachine', {
+			locked: false,
+			closeMenu: vi.fn(),
+			$selectedMachineId: get(selected),
+			onSelect
+		}) as (id: string) => void;
+		handler(id);
+	};
+	toggle(valid.id);
+	expect(get(selected)).toBe('valid');
+	expect(localStorage.selectedMachineId).toBe('valid');
+	toggle(valid.id);
+	expect(get(selected)).toBeNull();
+	expect(localStorage.getItem('selectedMachineId')).toBeNull();
 });
 
 it('ignores empty downloads and preserves file/directory download contracts', async () => {
 	const toast = { loading: vi.fn(() => 'toast'), dismiss: vi.fn(), error: vi.fn() };
 	const result = { blob: new Blob(['fixture']), filename: 'fixture.txt' };
 	const downloadFileBlob = vi.fn(async () => result);
-	const archiveFromTerminal = vi.fn(async () => result);
+	const archiveFromMachine = vi.fn(async () => result);
 	const urls = { createObjectURL: vi.fn(() => 'blob:fixture'), revokeObjectURL: vi.fn() };
 	const link = { click: vi.fn(), href: '', download: '' };
+	const machine: MachineTarget = {
+		selector: 'machine', baseUrl: 'https://fixture.invalid', key: 'fixture',
+		system: true, context: { chatId: 'chat-fixture', modelId: null }
+	};
 	const download = action('src/lib/components/chat/FileNav.svelte', 'downloadFile', {
-		selectedTerminal: { url: 'https://fixture.invalid', key: 'fixture' },
+		selectedMachine: machine,
 		downloading: false,
-		chatId: 'chat-fixture',
 		toast,
 		$i18n: { t: (text: string) => text },
 		downloadFileBlob,
-		archiveFromTerminal,
+		archiveFromMachine,
 		URL: urls,
 		document: { createElement: () => link }
 	}) as (path: string | null) => Promise<void>;
@@ -98,18 +111,11 @@ it('ignores empty downloads and preserves file/directory download contracts', as
 	await download('');
 	expect(toast.loading).not.toHaveBeenCalled();
 	expect(downloadFileBlob).not.toHaveBeenCalled();
-	expect(archiveFromTerminal).not.toHaveBeenCalled();
+	expect(archiveFromMachine).not.toHaveBeenCalled();
 	await download('/fixture.txt');
-	expect(downloadFileBlob).toHaveBeenCalledWith(
-		'https://fixture.invalid',
-		'fixture',
-		'/fixture.txt',
-		'chat-fixture'
-	);
+	expect(downloadFileBlob).toHaveBeenCalledWith(machine, '/fixture.txt');
 	await download('/folder/');
-	expect(archiveFromTerminal).toHaveBeenCalledWith('https://fixture.invalid', 'fixture', [
-		'/folder'
-	]);
+	expect(archiveFromMachine).toHaveBeenCalledWith(machine, ['/folder']);
 	expect(link.click).toHaveBeenCalledTimes(2);
 	expect(link.download).toBe('fixture.txt');
 	expect(urls.revokeObjectURL).toHaveBeenCalledTimes(2);
@@ -143,7 +149,7 @@ const worker = (
 		{ backends: { onnx: { wasm: wasm ?? undefined } } },
 		{ from_pretrained: load },
 		self,
-		{ gpu: gpu ? {} : undefined },
+		{ gpu: gpu ? { requestAdapter: async () => ({}) } : undefined },
 		{ createObjectURL: () => 'blob:audio' }
 	);
 	return {

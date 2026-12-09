@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
+import { safeLinkUrl } from '$lib/utils';
 
 const script = (file: string): string => {
 	const text = readFileSync(file, 'utf8').split('<script lang="ts">')[1].split('</script>')[0];
@@ -17,7 +18,7 @@ const evaluate = <T>(source: string, context: Record<string, unknown>): T =>
 		ts.transpileModule(source, {
 			compilerOptions: { target: ts.ScriptTarget.ES2022 }
 		}).outputText,
-		context
+		Object.assign(context, { safeLinkUrl })
 	) as T;
 const deferred = <T = object>() => {
 	let resolve!: (value: T) => void;
@@ -39,8 +40,7 @@ const folderRig = () => {
 		save = vi.fn();
 	const destroy: (() => void)[] = [];
 	const api = evaluate<{
-		icon: (name: string) => Promise<void>;
-		rename: (form: { name: string }) => Promise<boolean>;
+		update: (form: { name: string; meta?: { icon: string } }) => Promise<boolean>;
 		remove: () => Promise<void>;
 		export: () => Promise<void>;
 		select: (value: Folder | null) => void;
@@ -48,7 +48,7 @@ const folderRig = () => {
 		script('src/lib/components/chat/Placeholder/FolderTitle.svelte') +
 			`
 	onDelete = deleted; onUpdate = changed;
-	({icon: updateIconHandler, rename: updateHandler, remove: deleteHandler, export: exportHandler, select: (value) => { folder = value; }})`,
+	({update: updateHandler, remove: deleteHandler, export: exportHandler, select: (value) => { folder = value; }})`,
 		{
 			getContext: () => ({}),
 			$i18n: { t: (value: string) => value },
@@ -62,7 +62,10 @@ const folderRig = () => {
 			updateFolderById: update,
 			deleteFolderById: remove,
 			getChatsByFolderId: chats,
-			getFolderById: read,
+			loadFolderDetails: read,
+			updateFolderDetails: vi.fn(),
+			removeFolderState: vi.fn(),
+			renderFolderActions: vi.fn(),
 			createNewFolder: vi.fn(),
 			deleted,
 			changed
@@ -75,7 +78,7 @@ it.each(['icon', 'remove', 'export'] as const)(
 	'ignores %s when the folder is absent',
 	async (action) => {
 		const r = folderRig();
-		if (action === 'icon') await r.api.icon('icon');
+		if (action === 'icon') await r.api.update({ name: 'original', meta: { icon: 'icon' } });
 		else await r.api[action]();
 		expect(r.update).not.toHaveBeenCalled();
 		expect(r.remove).not.toHaveBeenCalled();
@@ -99,7 +102,9 @@ it.each([
 		next = folder('next');
 	r.api.select(original);
 	r[phase].mockReturnValueOnce(waiting.promise);
-	const pending = action === 'icon' ? r.api.icon('new-icon') : r.api.rename({ name: 'new-name' });
+	const pending = r.api.update(
+		action === 'icon' ? { name: original.name, meta: { icon: 'new-icon' } } : { name: 'new-name' }
+	);
 	if (phase === 'read') await vi.waitFor(() => expect(r.read).toHaveBeenCalledOnce());
 	if (mode === 'selection') r.api.select(next);
 	else r.destroy.forEach((close) => close());
@@ -140,13 +145,14 @@ it('reports the folder actually deleted after the selection changes', async () =
 });
 
 it('refreshes the parent list without clearing a newer folder selection', async () => {
-	const text = readFileSync('src/lib/components/chat/Placeholder.svelte', 'utf8');
+	const text = readFileSync('src/lib/components/chat/Placeholder/FolderPlaceholder.svelte', 'utf8');
 	const callback = text.match(/onDelete=\{(async[\s\S]*?\})\}\s*\/>/)?.[1];
 	if (!callback) throw new Error('Missing actual FolderTitle onDelete callback');
 	const waiting = deferred(),
 		selected = vi.fn();
 	const context = {
 		refreshChatList: vi.fn(() => waiting.promise),
+		refreshFolderChatLists: vi.fn(async () => {}),
 		localStorage: { token: 'fixture' },
 		selectedFolder: { set: selected },
 		$selectedFolder: folder('original')

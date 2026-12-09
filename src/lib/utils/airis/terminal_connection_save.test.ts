@@ -1,382 +1,175 @@
-// @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+	detectTerminalServerType,
+	getMachineConnections,
 	getTerminalServerConnections,
+	setMachineConnections,
 	setTerminalServerConnections,
-	putOrchestratorPolicy,
-	putOrchestratorLifecycle,
-	getOrchestratorPolicy,
-	refreshOrchestratorTerminals,
 	verifyTerminalServerConnection
 } from '$lib/apis/configs';
 import { getTerminalConfig } from '$lib/apis/terminal';
-vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api', WEBUI_BASE_URL: '' }));
-const modalPath = 'src/lib/components/AddTerminalServerModal.svelte';
-const listPath = 'src/lib/components/chat/Settings/Integrations/Terminals.svelte';
-const rowPath = 'src/lib/components/chat/Settings/Integrations/Terminals/Connection.svelte';
-const userPath = 'src/lib/components/chat/Settings/Integrations.svelte';
-const adminPath = 'src/lib/components/admin/Settings/Integrations.svelte';
-const fixture = () => ({
-	url: 'https://terminal.invalid',
-	key: 'fixture',
-	enabled: true,
-	name: 'old'
+
+vi.mock('$lib/constants', () => ({ WEBUI_BASE_URL: '', WEBUI_API_BASE_URL: '/api/v1' }));
+vi.mock('$lib/stores', async () => ({
+	config: (await import('svelte/store')).readable({ features: { enable_tool_servers: true } })
+}));
+
+const machine = { id: 'lab:1', url: 'https://test.invalid', name: 'Lab', enabled: true };
+type Machine = typeof machine & { ssh?: object; key?: string };
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
 });
-const read = (path: string): string =>
-	readFileSync(
-		(process.env.AIRIS_TERMINAL_SAVE_BEFORE_ROOT
-			? process.env.AIRIS_TERMINAL_SAVE_BEFORE_ROOT + '/'
-			: '') + path,
-		'utf8'
-	);
-const script = (path: string) => {
-	const source = read(path);
-	const instance = parse(source).instance!;
+
+function admin(installed: Machine[] = []) {
+	const source = readFileSync('src/lib/components/admin/Settings/Integrations.svelte', 'utf8');
+	const { start, end } = parse(source).instance!.content;
 	const ast = ts.createSourceFile(
-		'terminal.ts',
-		source.slice(instance.content.start, instance.content.end),
+		'admin.ts',
+		source.slice(start, end),
 		ts.ScriptTarget.Latest,
 		true
 	);
-	return ast.statements
-		.filter(
-			(s) =>
-				!ts.isImportDeclaration(s) &&
-				!ts.isLabeledStatement(s) &&
-				!(
-					ts.isVariableStatement(s) &&
-					s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-				)
-		)
-		.map((s) => s.getText(ast))
-		.join('\n');
-};
-const run = <T>(path: string, expose: string, extra: Record<string, unknown> = {}) => {
-	const destroy: (() => void)[] = [];
-	const mounts: (() => unknown)[] = [];
-	const context = {
-		show: true,
-		connection: fixture(),
-		direct: false,
-		edit: true,
-		onSubmit: vi.fn(async () => true),
-		onDelete: vi.fn(async () => true),
-		onChange: vi.fn(async () => true),
-		onEnable: vi.fn(async () => true),
-		onDisable: vi.fn(async () => true),
-		getContext: () => ({}),
-		onDestroy: (f: () => void) => destroy.push(f),
-		onMount: (f: () => unknown) => mounts.push(f),
-		structuredClone,
-		AbortController,
-		crypto,
-		localStorage: { token: 'session' },
-		$i18n: { t: (s: string) => s },
-		toast: { error: vi.fn(), success: vi.fn() },
-		getTerminalConfig: vi.fn<[string, string, AbortSignal?], Promise<object>>(async () => ({
-			features: { terminal: true }
-		})),
-		verifyTerminalServerConnection: vi.fn(async () => ({ status: true, type: 'terminal' })),
-		getOrchestratorPolicy: vi.fn(async () => ({ data: {} })),
-		getOrchestratorLifecycle: vi.fn(async () => ({ data: {} })),
-		putOrchestratorPolicy: vi.fn(async () => ({})),
-		putOrchestratorLifecycle: vi.fn(async () => ({})),
-		refreshOrchestratorTerminals: vi.fn(async () => ({ refreshed: 1 })),
-		$settings: { toolServers: [], terminalServers: [fixture()] },
-		$terminalServers: [{ id: 'system', url: '/system', name: 'system' }],
-		saveSettings: vi.fn(async () => {}),
-		getToolServersData: vi.fn(async () => []),
-		toolServers: { set: vi.fn() },
-		terminalServers: { set: vi.fn() },
-		getTerminalServers: vi.fn(async () => []),
-		WEBUI_API_BASE_URL: '/api',
-		getToolServerConnections: vi.fn(async () => ({ TOOL_SERVER_CONNECTIONS: [] })),
-		getTerminalServerConnections: vi.fn(async () => ({ TERMINAL_SERVER_CONNECTIONS: [fixture()] })),
-		setTerminalServerConnections: vi.fn(async () => ({ TERMINAL_SERVER_CONNECTIONS: [fixture()] })),
-		servers: [fixture()],
-		console: { log: vi.fn(), error: vi.fn() },
-		...extra
+	const statements = ast.statements.filter(
+		(node) =>
+			!ts.isImportDeclaration(node) &&
+			!ts.isLabeledStatement(node) &&
+			!(
+				ts.isVariableStatement(node) &&
+				node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+			)
+	);
+	const save = vi.fn(async (_token: string, body: { MACHINE_CONNECTIONS: Machine[] }) => body);
+	const machines = { set: vi.fn() };
+	const direct = { url: 'https://direct.invalid' };
+	const terminalServers = {
+		update: vi.fn((update: (current: object[]) => object[]) => update([direct, { id: 'stale' }]))
 	};
+	const context = {
+		getContext: () => ({}),
+		onDestroy: vi.fn(),
+		onMount: vi.fn(),
+		AbortController,
+		$i18n: { t: (text: string) => text },
+		toast: { success: vi.fn(), error: vi.fn() },
+		localStorage: { token: 'session' },
+		WEBUI_API_BASE_URL: '/api/v1',
+		config: { set: vi.fn() },
+		getBackendConfig: async () => ({}),
+		machines,
+		terminalServers,
+		setMachineConnections: save,
+		getMachines: async () => [machine],
+		getMachineConnections: async () => ({ MACHINE_CONNECTIONS: installed })
+	};
+	const code =
+		statements.map((node) => node.getText(ast)).join('\n') +
+		'\n({ submitMachine, deleteMachine, toggleMachine, set: (list, edited) => { machineConnections = list; editingMachine = edited; }, read: () => machineConnections })';
 	const api = runInNewContext(
-		ts.transpileModule(script(path) + '\n' + expose, {
+		ts.transpileModule(code, {
 			compilerOptions: { target: ts.ScriptTarget.ES2022 }
 		}).outputText,
 		context
-	) as T;
-	return { api, context, destroy, mounts };
-};
-type Modal = {
-	init: () => void;
-	submitHandler: () => Promise<void>;
-	deleteHandler: () => Promise<void>;
-	verifyHandler: () => Promise<void>;
-	loadPolicy: () => Promise<void>;
-	set: (url: string, auth?: string, policy?: string) => void;
-	read: () => {
-		show: boolean;
-		saving: boolean;
-		url: string;
-		policyImage: string;
-		accessGrants: unknown[];
+	) as {
+		submitMachine: (machine: Machine) => Promise<void>;
+		deleteMachine: () => Promise<void>;
+		toggleMachine: (machine: Machine) => Promise<void>;
+		set: (list: Machine[] | null, edited?: Machine) => void;
+		read: () => Machine[] | null;
 	};
-};
-const legacyDelete = (): string => {
-	const match = read(modalPath).match(/on:confirm={([\s\S]*?)\n\t}}/);
-	return match ? match[1] + '\n}' : 'async()=>{}';
-};
-const modal = (extra: Record<string, unknown> = {}) =>
-	run<Modal>(
-		modalPath,
-		'({init,submitHandler,verifyHandler,loadPolicy,deleteHandler:typeof deleteHandler === "undefined" ? (' +
-			legacyDelete() +
-			') : deleteHandler,set:(u,a="bearer",p="")=>{url=u;auth_type=a;policyId=p;serverType=p?"orchestrator":null;},read:()=>({show,saving:typeof saving === "undefined" ? false:saving,url,policyImage,accessGrants})})',
-		extra
-	);
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-	vi.useRealTimers();
+	return { api, save, machines, terminalServers, direct };
+}
+
+it('publishes the confirmed machine config and internal proxy URL to both stores', async () => {
+	const r = admin();
+	r.api.set([]);
+	await r.api.submitMachine(machine);
+	expect(r.save).toHaveBeenCalledWith('session', { MACHINE_CONNECTIONS: [machine] });
+	expect(r.api.read()).toEqual([machine]);
+	const entry = { ...machine, key: 'session', url: '/api/v1/machines/lab%3A1' };
+	expect(r.machines.set).toHaveBeenCalledWith([entry]);
+	expect(r.terminalServers.update.mock.results[0].value).toEqual([r.direct, entry]);
 });
-it.each([false, 'reject'])('keeps draft and finishes saving after %s', async (result) => {
-	const r = modal({
-		onSubmit: vi.fn(async () => {
-			if (result === 'reject') throw new Error('fixture');
-			return false;
-		})
-	});
-	r.api.init();
-	await r.api.submitHandler().catch(() => {});
-	expect(r.api.read()).toMatchObject({ show: true, saving: false, url: fixture().url });
+
+it.each(['add', 'edit', 'delete', 'toggle'])(
+	'retains the confirmed list after a failed %s',
+	async (op) => {
+		const r = admin();
+		r.api.set([machine], op === 'add' ? undefined : machine);
+		r.save.mockRejectedValueOnce(new Error('rejected'));
+		if (op === 'toggle') await r.api.toggleMachine(machine);
+		else
+			await expect(
+				op === 'delete' ? r.api.deleteMachine() : r.api.submitMachine({ ...machine, name: 'New' })
+			).rejects.toThrow('rejected');
+		expect(r.api.read()).toEqual([machine]);
+		expect(r.machines.set).not.toHaveBeenCalled();
+	}
+);
+
+it('does not write a replacement list after a failed config load', async () => {
+	const r = admin();
+	r.api.set(null);
+	await expect(r.api.submitMachine(machine)).rejects.toThrow();
+	expect(r.save).not.toHaveBeenCalled();
 });
-it('prevents duplicate saves and ignores a late result after a new draft opens', async () => {
-	let resolve!: (v: boolean) => void;
-	const r = modal({
-		onSubmit: vi.fn(
-			() =>
-				new Promise<boolean>((r) => {
-					resolve = r;
-				})
+
+it('loads, saves and verifies through v0.14 endpoints for existing callers', async () => {
+	const fetcher = vi.fn<[string, RequestInit], Promise<Response>>(async (url) =>
+		Response.json(
+			url.endsWith('/verify')
+				? { status: true, type: 'terminal' }
+				: { MACHINE_CONNECTIONS: [machine] }
 		)
-	});
-	r.api.init();
-	const pending = r.api.submitHandler();
-	await r.api.submitHandler();
-	expect(r.context.onSubmit).toHaveBeenCalledOnce();
-	r.api.init();
-	r.api.set('https://new.invalid');
-	resolve(true);
-	await pending;
-	expect(r.api.read()).toMatchObject({ show: true, url: 'https://new.invalid' });
-});
-it('keeps delete modal open after false', async () => {
-	const r = modal({ onDelete: vi.fn(async () => false) });
-	r.api.init();
-	await r.api.deleteHandler();
-	expect(r.context.onDelete).toHaveBeenCalledOnce();
-	expect(r.api.read().show).toBe(true);
-});
-it('clones access grants before editing', () => {
-	const grants = [{ principal_type: 'user', principal_id: 'fixture', permission: 'read' }];
-	const r = modal({ connection: { ...fixture(), config: { access_grants: grants } } });
-	r.api.init();
-	expect(r.api.read().accessGrants).toEqual(grants);
-	expect(r.api.read().accessGrants).not.toBe(grants);
-});
-it.each(['none', 'session'])('direct verification respects %s auth', async (auth) => {
-	const r = modal({ direct: true });
-	r.api.init();
-	r.api.set(fixture().url, auth);
-	await r.api.verifyHandler();
-	expect(r.context.getTerminalConfig.mock.calls[0]?.[1]).toBe(auth === 'none' ? '' : 'session');
-});
-it('ignores late policy loading after draft replacement', async () => {
-	let resolve!: (r: object) => void;
-	const r = modal({
-		getOrchestratorPolicy: () =>
-			new Promise<object>((r) => {
-				resolve = r;
-			})
-	});
-	r.api.init();
-	r.api.set(fixture().url, 'bearer', 'fixture');
-	const pending = r.api.loadPolicy();
-	r.api.init();
-	resolve({ data: { image: 'old-response' } });
-	await pending;
-	expect(r.api.read().policyImage).toBe('');
-});
-type List = {
-	addServer: (s: ReturnType<typeof fixture>) => Promise<boolean>;
-	enableServer: (idx: number) => Promise<boolean>;
-	deleteServer: (idx: number) => Promise<boolean>;
-	read: () => ReturnType<typeof fixture>[];
-};
-it.each(['addServer', 'enableServer', 'deleteServer'] as const)(
-	'list %s preserves saved list on failed parent save',
-	async (name) => {
-		const r = run<List>(listPath, '({addServer,enableServer,deleteServer,read:()=>servers})', {
-			servers: [fixture(), { ...fixture(), url: 'second', enabled: false }],
-			onChange: vi.fn(async () => false)
-		});
-		const before = structuredClone(r.api.read());
-		await (r.api[name] as (arg: unknown) => Promise<boolean>)(
-			name === 'addServer' ? { ...fixture(), url: 'new' } : 1
-		);
-		expect(r.api.read()).toEqual(before);
-	}
-);
-it('allows exactly one active direct terminal after successful enable', async () => {
-	const r = run<List>(listPath, '({addServer,enableServer,deleteServer,read:()=>servers})', {
-		servers: [fixture(), { ...fixture(), url: 'new', enabled: false }]
-	});
-	await r.api.enableServer(1);
-	expect(r.api.read().map((s) => s.enabled)).toEqual([false, true]);
-});
-type Admin = {
-	addTerminalConnection: (s: ReturnType<typeof fixture>) => Promise<boolean>;
-	removeTerminalConnection: (idx: number) => Promise<boolean>;
-	updateTerminalConnection: (idx: number, s: ReturnType<typeof fixture>) => Promise<boolean>;
-	saveTerminalServers: () => Promise<boolean>;
-	read: () => ReturnType<typeof fixture>[];
-};
-const admin = (extra: Record<string, unknown> = {}) =>
-	run<Admin>(
-		adminPath,
-		'({addTerminalConnection,removeTerminalConnection,updateTerminalConnection,saveTerminalServers,read:()=>terminalConnections})',
-		extra
 	);
-it.each(['add', 'update', 'delete'])(
-	'admin %s preserves saved config on rejection',
-	async (mode) => {
-		const r = admin({
-			setTerminalServerConnections: vi.fn(async () => {
-				throw new Error('fixture');
-			})
-		});
-		for (const m of r.mounts) await m();
-		const before = structuredClone(r.api.read());
-		const next = { ...fixture(), url: 'new' };
-		await (mode === 'add'
-			? r.api.addTerminalConnection(next)
-			: mode === 'update'
-				? r.api.updateTerminalConnection(0, next)
-				: r.api.removeTerminalConnection(0));
-		expect(r.api.read()).toEqual(before);
-	}
-);
-it('does not overwrite unknown config after load failure', async () => {
-	const r = admin({
-		getTerminalServerConnections: vi.fn(async () => {
-			throw new Error('fixture');
-		})
+	vi.stubGlobal('fetch', fetcher);
+	const config = await getTerminalServerConnections('session');
+	expect(config).toEqual({ TERMINAL_SERVER_CONNECTIONS: [machine] });
+	expect(await setTerminalServerConnections('session', config)).toEqual(config);
+	expect(await verifyTerminalServerConnection('session', machine)).toEqual({
+		status: true,
+		type: 'terminal'
 	});
-	for (const m of r.mounts) await m();
-	await r.api.addTerminalConnection(fixture());
-	expect(r.context.setTerminalServerConnections).not.toHaveBeenCalled();
-});
-it('user parent saves terminal snapshot before publishing', async () => {
-	const r = run<{
-		saveConnections: (tools: object[], terminals: object[]) => Promise<boolean>;
-		read: () => unknown[];
-	}>(userPath, '({saveConnections,read:()=>terminalServerConfigs})', {
-		saveSettings: vi.fn(async () => {
-			throw new Error('fixture');
-		})
+	expect(fetcher.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+		['/api/v1/configs/machines', 'GET'],
+		['/api/v1/configs/machines', 'POST'],
+		['/api/v1/configs/machines/verify', 'POST']
+	]);
+	expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({
+		MACHINE_CONNECTIONS: [machine]
 	});
-	for (const m of r.mounts) await m();
-	const before = structuredClone(r.api.read());
-	expect(await r.api.saveConnections([], [{ ...fixture(), url: 'new' }])).toBe(false);
-	expect(r.api.read()).toEqual(before);
 });
-it.each([
-	['config', () => getTerminalServerConnections('fixture')],
-	['save', () => setTerminalServerConnections('fixture', { TERMINAL_SERVER_CONNECTIONS: [] })],
-	['policy', () => putOrchestratorPolicy('fixture', 'url', 'key', 'id', {})],
-	['lifecycle', () => putOrchestratorLifecycle('fixture', 'url', 'key', 'id', {})],
-	['refresh', () => refreshOrchestratorTerminals('fixture', 'url', 'key', {})],
-	['verify', () => verifyTerminalServerConnection('fixture', { url: 'url' })]
-] as const)(
-	'%s API rejects a network error without logging data or retry',
-	async (_name, request) => {
-		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const fetcher = vi.fn(async () => {
-			throw new Error('private-fixture');
-		});
-		vi.stubGlobal('fetch', fetcher);
-		await expect(request()).rejects.toThrow();
-		expect(fetcher).toHaveBeenCalledOnce();
-		expect(log).not.toHaveBeenCalled();
-	}
-);
-it('policy read retains HTTP status404', async () => {
+
+it('rejects a malformed list and does not retry an unsuccessful save', async () => {
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(Response.json({}))
+		.mockRejectedValueOnce(new Error('offline'));
+	vi.stubGlobal('fetch', fetcher);
+	await expect(getMachineConnections('session')).rejects.toThrow('Invalid machine connections');
+	await expect(setMachineConnections('session', { MACHINE_CONNECTIONS: [] })).rejects.toThrow(
+		'offline'
+	);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('direct verification with no key omits the authorization header', async () => {
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async () => new Response('{"detail":"missing"}', { status: 404 }))
-	);
-	await expect(getOrchestratorPolicy('fixture', 'url', 'key', 'id')).rejects.toMatchObject({
-		status: 404
-	});
-});
-it('direct config omits authorization for auth none', async () => {
-	vi.stubGlobal(
-		'fetch',
-		vi.fn(async (_url: string, opts: RequestInit) => {
-			expect(new Headers(opts.headers).has('Authorization')).toBe(false);
-			return new Response('{"features":{}}');
+		vi.fn(async (_url: string, options: RequestInit) => {
+			expect(new Headers(options.headers).has('Authorization')).toBe(false);
+			return Response.json({ features: {} });
 		})
 	);
-	expect(await getTerminalConfig('https://fixture.invalid', '')).toEqual({ features: {} });
+	expect(await getTerminalConfig('https://test.invalid', '')).toEqual({ features: {} });
 });
-it('row preserves the confirmed connection after a rejected edit', async () => {
-	const r = run<{ saveConnection: (c: object) => Promise<boolean>; read: () => unknown }>(
-		rowPath,
-		'({saveConnection,read:()=>connection})',
-		{ onSubmit: vi.fn(async () => false) }
-	);
-	await r.api.saveConnection({ ...fixture(), url: 'new' });
-	expect(r.api.read()).toEqual(fixture());
-});
-it('user parent publishes the same terminal snapshot only after persistence', async () => {
-	let resolve!: () => void;
-	const r = run<{
-		saveConnections: (tools: object[], terminals: object[]) => Promise<boolean>;
-		read: () => unknown[];
-	}>(userPath, '({saveConnections,read:()=>terminalServerConfigs})', {
-		saveSettings: vi.fn(
-			() =>
-				new Promise<void>((r) => {
-					resolve = r;
-				})
-		)
-	});
-	for (const m of r.mounts) await m();
-	const next = [{ ...fixture(), url: 'new' }];
-	const pending = r.api.saveConnections([], next);
-	expect(r.api.read()).toEqual([fixture()]);
-	resolve();
-	expect(await pending).toBe(true);
-	expect(r.api.read()).toEqual(next);
-});
-it.each(['policy', 'lifecycle'])(
-	'does not persist settings after a null %s write',
-	async (name) => {
-		const r = modal({
-			[name === 'policy' ? 'putOrchestratorPolicy' : 'putOrchestratorLifecycle']: vi.fn(
-				async () => null
-			)
-		});
-		r.api.init();
-		r.api.set(fixture().url, 'bearer', 'fixture');
-		await r.api.submitHandler();
-		expect(r.context.onSubmit).not.toHaveBeenCalled();
-		expect(r.api.read()).toMatchObject({ show: true, saving: false });
-	}
-);
-it('aborts bounded terminal config fetch without printing raw rejection', async () => {
+
+it('bounds direct verification and sends a single request', async () => {
 	vi.useFakeTimers();
 	const fetcher = vi.fn(
 		(_url: string, opts: RequestInit) =>
@@ -385,29 +178,36 @@ it('aborts bounded terminal config fetch without printing raw rejection', async 
 			)
 	);
 	vi.stubGlobal('fetch', fetcher);
-	const pending = getTerminalConfig('https://fixture.invalid', 'fixture');
+	const pending = getTerminalConfig('https://test.invalid', 'fixture');
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(await pending).toBeNull();
 	expect(fetcher).toHaveBeenCalledOnce();
 	expect(vi.getTimerCount()).toBe(0);
 });
-it('loads a reopened policy draft while the previous settings save is still pending', async () => {
-	let resolve!: (v: boolean) => void;
-	const r = modal({
-		onSubmit: vi.fn(
-			() =>
-				new Promise<boolean>((r) => {
-					resolve = r;
-				})
-		)
-	});
-	r.api.init();
-	const pending = r.api.submitHandler();
-	r.api.init();
-	r.api.set(fixture().url, 'bearer', 'fixture');
-	await r.api.loadPolicy();
-	expect(r.context.getOrchestratorPolicy).toHaveBeenCalledOnce();
-	resolve(true);
-	await pending;
-	expect(r.api.read().show).toBe(true);
+
+it('applies a completed install to its backend row without duplicating it or replacing its credentials', async () => {
+	const installed = { ...machine, url: 'ssh://lab', ssh: { status: 'ready' }, key: 'generated' };
+	const other = { ...machine, id: 'other' };
+	const r = admin([installed, other]);
+	r.api.set([other]);
+	await r.api.submitMachine({ ...installed, name: 'New', key: '', ssh: {} });
+	expect(r.api.read()).toEqual([{ ...installed, name: 'New' }, other]);
+});
+
+it.each([true, false])('detects a direct server with template support=%s', async (supported) => {
+	const fetcher = vi.fn(
+		async (url: string) =>
+			new Response(null, {
+				status: supported || url.endsWith('/api/config') ? 200 : 404
+			})
+	);
+	vi.stubGlobal('fetch', fetcher);
+	expect(await detectTerminalServerType('https://machine.invalid/', '')).toBe(
+		supported ? 'orchestrator' : 'terminal'
+	);
+	const urls = fetcher.mock.calls.map(([url]) => url);
+	expect(urls).toEqual([
+		'https://machine.invalid/api/v1/terminals/templates',
+		...(supported ? [] : ['https://machine.invalid/api/config'])
+	]);
 });

@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.testclient import TestClient
 from open_webui.models.config import Config
 from open_webui.models.users import UserModel
-from open_webui.routers import configs, tasks
+from open_webui.routers import configs, system_model
 from open_webui.utils.auth import get_admin_user, get_verified_user
 
 
@@ -29,6 +29,9 @@ def test_task_responses_preserve_provider_payload_and_http_response(
     async def config(key: str, default: object = None) -> object:
         return True if key.endswith('.enable') else 'fixture'
 
+    async def config_many(*keys: str) -> dict[str, object]:
+        return {key: {} if key == 'system_model.params' else 'fixture' for key in keys}
+
     async def render(*args: object, **kwargs: object) -> str:
         return 'fixture'
 
@@ -43,14 +46,15 @@ def test_task_responses_preserve_provider_payload_and_http_response(
         return provided
 
     monkeypatch.setattr(Config, 'get', config)
+    monkeypatch.setattr(Config, 'get_many', config_many)
     for name in ['title_generation_template', 'follow_up_generation_template', 'image_prompt_generation_template']:
-        monkeypatch.setattr(tasks, name, render)
-    monkeypatch.setattr(tasks, 'process_pipeline_inlet_filter', pipeline)
-    monkeypatch.setattr(tasks, 'generate_chat_completion', completion)
+        monkeypatch.setattr(system_model, name, render)
+    monkeypatch.setattr(system_model, 'process_pipeline_inlet_filter', pipeline)
+    monkeypatch.setattr(system_model, 'generate_chat_completion', completion)
     app = FastAPI()
     app.state.MODELS = {'fixture': {'id': 'fixture'}}
     app.dependency_overrides[get_verified_user] = user
-    app.include_router(tasks.router)
+    app.include_router(system_model.router)
     with TestClient(app) as client:
         response = client.post(path, json={'model': 'fixture', 'messages': []})
     assert response.status_code == (429 if error_response else 200)

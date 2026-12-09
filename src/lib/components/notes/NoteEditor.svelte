@@ -1,39 +1,25 @@
 <script lang="ts">
+
 	import {
 		transferComposerDraft,
 		readComposerDraft,
 		consumeComposerDraft
 	} from '$lib/utils/airis/chat_draft';
-	import { getContext, onDestroy, onMount, tick } from 'svelte';
-	import { v4 as uuidv4 } from 'uuid';
-	import fileSaver from 'file-saver';
-	const { saveAs } = fileSaver;
+	import { updateFolderChatLists } from '$lib/stores/folderStates';
+	import { closeChatTabs } from '$lib/stores/chatViewStates';
+	import { getPageContext, onTabLeave } from '$lib/utils/page';
+	const { goto, url: pageUrl, tab: pageTab } = getPageContext();
 
-	const i18n = getContext('i18n');
-
-	import { marked } from 'marked';
-	import { toast } from 'svelte-sonner';
-	import equal from 'fast-deep-equal';
-
-	import { goto } from '$app/navigation';
-
-	import dayjs from '$lib/dayjs';
-	import calendar from 'dayjs/plugin/calendar';
-	import duration from 'dayjs/plugin/duration';
-	import relativeTime from 'dayjs/plugin/relativeTime';
-
-	dayjs.extend(calendar);
-	dayjs.extend(duration);
-	dayjs.extend(relativeTime);
-
-	import { PaneGroup, Pane } from 'paneforge';
-
-	import { compressImage, copyToClipboard, convertHeicToJpeg } from '$lib/utils';
-	import { WEBUI_BASE_URL } from '$lib/constants';
-	import { getFileById, uploadFile } from '$lib/apis/files';
-	import { generateOpenAIChatCompletion } from '$lib/apis/openai';
-
+	import CommentButton from '$lib/components/comments/CommentButton.svelte';
 	import {
+		commentSelectionDraft,
+		commentSurface,
+		contentHash,
+		noteCommentText,
+		selectedComment
+	} from '$lib/components/comments/anchors';
+	import {
+		baseModels,
 		config,
 		mobile,
 		models,
@@ -44,66 +30,84 @@
 		WEBUI_NAME,
 		pinnedNotes
 	} from '$lib/stores';
+	import CommentsPanel, {
+		type CommentsRequest
+	} from '$lib/components/comments/CommentsPanel.svelte';
+	import Dropdown from '$lib/components/common/Dropdown.svelte';
+	import ChevronUp from '$lib/components/icons/ChevronUp.svelte';
+	import { getContext, onDestroy, onMount, tick } from 'svelte';
+	import { v4 as uuidv4 } from 'uuid';
+	import fileSaver from 'file-saver';
+	const { saveAs } = fileSaver;
 
-	import { downloadPdf } from './utils';
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
+
+	import { marked } from 'marked';
+	import { toast } from 'svelte-sonner';
+
+	import { onNavigate } from '$app/navigation';
+
+	import dayjs from '$lib/dayjs';
+	import calendar from 'dayjs/plugin/calendar';
+	import duration from 'dayjs/plugin/duration';
+	import relativeTime from 'dayjs/plugin/relativeTime';
+
+	dayjs.extend(calendar);
+	dayjs.extend(duration);
+	dayjs.extend(relativeTime);
+
+	import {
+		resolveDefaultModelIds,
+		compressImage,
+		copyToClipboard,
+		convertHeicToJpeg,
+		isHeicImage
+	} from '$lib/utils';
+	import { WEBUI_BASE_URL } from '$lib/constants';
+	import { uploadFile } from '$lib/apis/files';
+	import { generateOpenAIChatCompletion } from '$lib/apis/openai';
+
+	import { contentFiles, downloadNote } from './utils';
+
+	import NoteTabs from './NoteTabs.svelte';
+	import ChevronDown from '../icons/ChevronDown.svelte';
+	import ChevronLeft from '../icons/ChevronLeft.svelte';
+	import type { NotePage, NotePageOperation } from '$lib/apis/notes';
 
 	import Chat from '$lib/components/chat/Chat.svelte';
 
 	import NotePanel from '$lib/components/notes/NotePanel.svelte';
 	import AccessControlModal from '$lib/components/workspace/common/AccessControlModal.svelte';
 
-	async function loadLocale(locales: readonly string[]): Promise<void> {
-		for (const locale of locales) {
-			try {
-				dayjs.locale(locale);
-				break; // Stop after successfully loading the first available locale
-			} catch (error) {
-				console.error(`Could not load locale '${locale}':`, error);
-			}
-		}
-	}
-
-	// Assuming $i18n.languages is an array of language codes
-	$: loadLocale($i18n.languages);
-
 	import {
 		deleteNoteById,
 		createNoteChatById,
 		getNoteById,
-		getNoteChatById,
 		getNoteChatsById,
 		updateNoteById,
+		updateNoteFolderIdById,
+		updateNotePages,
 		updateNoteAccessGrants,
 		toggleNotePinnedStatusById,
-		getPinnedNoteList,
-		type NoteForm
+		getPinnedNoteList
 	} from '$lib/apis/notes';
 	import { deleteChatById } from '$lib/apis/chats';
+	import { refreshFolderChatLists } from '$lib/stores/chatList';
 
-	import {
-		normalizeNote,
-		prepareNoteChatOperation,
-		readNoteChatOperation,
-		completeNoteChatOperation,
-		type NoteRecord,
-		type NoteFile,
-		type NoteEvent,
-		type NoteDownloadType
-	} from '$lib/utils/airis/notes';
+	import { prepareNoteChatOperation, readNoteChatOperation, completeNoteChatOperation, type NoteRecord, type NoteFile, type NoteEvent, type NoteDownloadType } from '$lib/utils/airis/notes';
+	import type MessageInput from '$lib/components/chat/MessageInput.svelte';
 	import type { Editor } from '@tiptap/core';
 	import type { SavedChat, FrontendConfig } from '$lib/utils/airis/frontend-contracts';
 	import type { Settings } from '$lib/stores';
 	import RichTextInput from '../common/RichTextInput.svelte';
-	import FileItem from '../common/FileItem.svelte';
+	import { fileUploadsKey } from '../common/RichTextInput/FileAttachment';
 	import Spinner from '../common/Spinner.svelte';
-	import Mic from '../icons/Mic.svelte';
-	import VoiceRecording from '../chat/MessageInput/VoiceRecording.svelte';
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	import AccessButton from '../common/AccessButton.svelte';
+	import ChatParticipants from '../common/ChatParticipants.svelte';
 
 	import FilesOverlay from '../chat/MessageInput/FilesOverlay.svelte';
-	import RecordMenu from './RecordMenu.svelte';
 	import NoteMenu from './Notes/NoteMenu.svelte';
 	import EllipsisHorizontal from '../icons/EllipsisHorizontal.svelte';
 	import Sparkles from '../icons/Sparkles.svelte';
@@ -111,40 +115,312 @@
 	import ArrowUturnLeft from '../icons/ArrowUturnLeft.svelte';
 	import ArrowUturnRight from '../icons/ArrowUturnRight.svelte';
 	import Sidebar from '../icons/Sidebar.svelte';
-	import ChatBubbleOval from '../icons/ChatBubbleOval.svelte';
 
 	export let id: null | string = null;
+	let noteRoot: HTMLDivElement;
+	let noteContent: HTMLDivElement;
 
 	let editor: Editor | null = null;
+	let revealedSearch = '';
+	$: if (editor && note?.id === id && $pageUrl.searchParams.get('search')) {
+		const query = $pageUrl.searchParams.get('search')!.trim().toLowerCase();
+		const key = `${id}:${activePageId}:${query}`;
+		if (query && revealedSearch !== key) {
+			revealedSearch = key;
+			tick().then(() => {
+				if (!editor || note?.id !== id) return;
+				let found = false;
+				const targetEditor = editor;
+				targetEditor.state.doc.descendants((node, position) => {
+					if (found || !node.isText) return;
+					const text = (node.text ?? '').toLowerCase();
+					const term = [query, ...query.split(/\s+/)].find((term) => text.includes(term));
+					if (term) {
+						const from = position + text.indexOf(term);
+						targetEditor.commands.setTextSelection({ from, to: from + term.length });
+						targetEditor.commands.scrollIntoView();
+						found = true;
+					}
+				});
+			});
+		}
+	}
+	let autoFormat = true;
 	let note: NoteRecord | null = null;
+	let activePageId = '';
+	let activePage: NotePage | undefined;
+	let savedCommentHashes: Record<string, string> = {};
+	let pageBusy = false;
+	let showNoteTabs = false;
+	let noteTabsPreferenceReady = false;
+	$: if (noteTabsPreferenceReady && !$mobile && $user?.id) {
+		localStorage.setItem(`note-tabs-open:${$user.id}`, String(showNoteTabs));
+	}
+	const pendingFileUploads = new Set<Promise<NoteFile | null | undefined>>();
+	let previousPage: NotePage | null = null;
 
-	let files: NoteFile[] = [];
+	// Source mode edits the page's Markdown; the hidden editor follows it.
+	let showSource = false;
+	let sourceText = '';
+	let sourceShown = false;
+	$: (id, activePageId, (showSource = false));
+	$: if (showSource !== sourceShown) {
+		sourceShown = showSource;
+		if (showSource) sourceText = activePage?.content?.md ?? '';
+	}
+	let loadGeneration = 0;
+	let pageScroll: Record<string, number> = {};
+	$: activePage = note?.data?.pages?.find((p) => p.id === activePageId);
+	$: activeDocumentId = activePage
+		? `note:${note?.id}:page:${activePage.id}:${activePage.generation}`
+		: '';
+	let presenceNoteId = '';
+	let cursorTarget: { cursor_position?: number; cursor?: Record<string, unknown> } | null = null;
+	let liveParticipants: {
+		id: string;
+		name: string;
+		page_id?: string;
+		document_id?: string;
+		cursor?: Record<string, unknown>;
+		cursor_position?: number;
+	}[] = [];
+	const clearPresence = () => (liveParticipants = []);
+	$: if (presenceNoteId !== note?.id) {
+		presenceNoteId = note?.id ?? '';
+		clearPresence();
+	}
+	const presenceEventHandler = (event: { note_id: string; users: typeof liveParticipants }) => {
+		if (!$socket?.connected || event.note_id !== note?.id) return;
+		liveParticipants = event.users.filter((person) => person.id !== $user?.id);
+	};
+	const joinNote = () => {
+		if (note?.id)
+			$socket?.emit('note:join', { note_id: note.id, auth: { token: localStorage.token } });
+	};
+	const goToParticipant = async (person: { id: string }) => {
+		const target = liveParticipants.find((participant) => participant.id === person.id);
+		if (!target?.page_id || pageBusy) return;
+		await selectPage(target.page_id);
+		await tick();
+		if (activePageId === target.page_id) cursorTarget = { ...target };
+	};
+	$: if (
+		note?.id === id &&
+		$pageUrl.searchParams.get('page') &&
+		$pageUrl.searchParams.get('page') !== activePageId
+	) {
+		activatePage($pageUrl.searchParams.get('page'));
+	}
+
+	function activatePage(requested: string | null) {
+		const target = note?.data?.pages?.find((p) => p.id === requested);
+		if (!target || target.id === activePageId) return;
+		const body = noteContent;
+		if (body && activePageId) pageScroll[activePageId] = body.scrollTop;
+		cursorTarget = null;
+		activePageId = target.id;
+		selectedContent = null;
+		revealedSearch = '';
+		localStorage.setItem(`note-page:${$user?.id}:${id}`, target.id);
+		tick().then(() => {
+			const container = noteContent;
+			if (container) container.scrollTop = pageScroll[target.id] ?? 0;
+			noteRoot
+				?.querySelector(`[id="note-page-tab-${target.id}"]`)
+				?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		});
+	}
+
+	async function flushActivePage() {
+		while (pendingFileUploads.size) await Promise.all([...pendingFileUploads]);
+		if (note?.write_access && inputElement) await inputElement.flush();
+		if (debounceTimeout || titleInputFocused) {
+			if (debounceTimeout) clearTimeout(debounceTimeout);
+			debounceTimeout = null;
+			await saveHandler(true);
+		}
+	}
+
+	async function selectPage(pageId: string) {
+		if (pageBusy || pageId === activePageId) return;
+		const url = new URL($pageUrl);
+		url.searchParams.set('page', pageId);
+		try {
+			pageBusy = true;
+			await flushActivePage();
+			await goto(url.pathname + url.search, { noScroll: true, keepFocus: true });
+		} catch (error) {
+			toast.error(String(error));
+		} finally {
+			pageBusy = false;
+		}
+	}
+
+	async function pageAction(
+		operation: Omit<NotePageOperation, 'revision'>
+	): Promise<string | null> {
+		if (pageBusy || !note || destroyed || note.id !== id) return null;
+		const targetNote = note;
+		const targetId = id;
+		const token = localStorage.token;
+		const isCurrent = (): boolean =>
+			!destroyed && note === targetNote && id === targetId && localStorage.token === token;
+		pageBusy = true;
+		try {
+			if (
+				['create', 'duplicate'].includes(operation.action) ||
+				(operation.action === 'delete' && operation.page_id === activePageId)
+			) {
+				await flushActivePage();
+			}
+			if (!isCurrent()) return null;
+			const previous = targetNote.data.pages;
+			const activeIndex = previous.findIndex((p) => p.id === activePageId);
+			const newId = ['create', 'duplicate'].includes(operation.action) ? uuidv4() : undefined;
+			const saved = await updateNotePages(token, targetId, {
+				...operation,
+				new_id: newId,
+				revision: targetNote.data.pages_revision
+			});
+			if (!isCurrent()) return null;
+			mergePages(saved.data.pages, saved.data.pages_revision);
+			const target =
+				newId ??
+				(saved.data.pages.some((p) => p.id === activePageId)
+					? activePageId
+					: saved.data.pages[Math.min(activeIndex, saved.data.pages.length - 1)].id);
+			activatePage(target);
+			const url = new URL($pageUrl);
+			url.searchParams.set('page', target);
+			// The old page was flushed above; the new editor is still initializing.
+			await goto(url.pathname + url.search, {
+				replaceState: true,
+				noScroll: true,
+				keepFocus: true
+			});
+			return newId ?? target;
+		} catch (error) {
+			toast.error(String(error));
+			const current = await getNoteById(token, targetId).catch(() => null);
+			if (isCurrent() && current) mergePages(current.data.pages, current.data.pages_revision);
+			return null;
+		} finally {
+			pageBusy = false;
+		}
+	}
+
+	function mergePages(incoming: NotePage[], revision: number = 0) {
+		if (!note || destroyed || !incoming.length || revision < (note.data.pages_revision ?? 0))
+			return;
+		const previous = note.data.pages;
+		const oldIndex = previous.findIndex((p) => p.id === activePageId);
+		const oldPage = previous[oldIndex];
+		const nextPage = incoming.find((p) => p.id === activePageId);
+		if (
+			!pageBusy &&
+			note.write_access &&
+			oldPage?.content?.md &&
+			(!nextPage ||
+				(nextPage.generation > oldPage.generation && nextPage.content.md !== oldPage.content.md))
+		) {
+			previousPage = structuredClone(oldPage);
+		}
+		note.data.pages = incoming.map((remote) => {
+			savedCommentHashes[remote.id] = contentHash(noteCommentText(remote.content));
+			const local = previous.find((p) => p.id === remote.id);
+			if (local && local.generation > remote.generation)
+				return {
+					...local,
+					title: remote.title,
+					inherit_note_title: remote.inherit_note_title,
+					parent_id: remote.parent_id
+				};
+			if (local && local.generation === remote.generation) {
+				if (local.revision > remote.revision)
+					return {
+						...local,
+						title: remote.title,
+						inherit_note_title: remote.inherit_note_title,
+						parent_id: remote.parent_id
+					};
+				if (remote.id === activePageId && note?.write_access)
+					return { ...remote, content: local.content };
+			}
+			return remote;
+		});
+		note.data.pages_revision = revision;
+		if (!note.data.pages.some((p) => p.id === activePageId)) {
+			activatePage(note.data.pages[Math.max(0, Math.min(oldIndex, note.data.pages.length - 1))].id);
+			const url = new URL($pageUrl);
+			url.searchParams.set('page', activePageId);
+			void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		}
+	}
+
 
 	let wordCount = 0;
 	let charCount = 0;
 
-	let versionIdx: number | null = null;
-	let selectedModelId: string | null = null;
+	$: if (editor) {
+		wordCount = editor.storage.characterCount.words();
+		charCount = editor.storage.characterCount.characters();
+	}
 
-	let recording = false;
-	let displayMediaRecord = false;
+	let selectedModelId = '';
 
-	let showNoteChat = false;
+	$: commentsEnabled = !!($config?.features?.enable_comments && $user && note?.id);
+	let currentNoteComments: CommentsRequest | null = null;
+	let linkedComment = '';
+	$: if (commentsEnabled && note?.id === id && $pageUrl.href !== linkedComment) {
+		linkedComment = $pageUrl.href;
+		const comment_id = $pageUrl.searchParams.get('comment');
+		if (comment_id)
+			currentNoteComments = { resource_type: 'note', resource_id: note.id, comment_id };
+	}
+	$: if (currentNoteComments && (!commentsEnabled || currentNoteComments.resource_id !== note?.id))
+		currentNoteComments = null;
+	// Editable notes comment from the formatting toolbar instead of the floating selection button.
+	$: selectionCommentsEnabled = commentsEnabled && !!note?.write_access;
+	const commentOnSelection = async () => {
+		if (!note) return;
+		const selected = selectedComment();
+		if (!selected) {
+			currentNoteComments = { resource_type: 'note', resource_id: note.id };
+			return;
+		}
+		try {
+			await selected.options.prepare?.();
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : String(e));
+			return;
+		}
+		commentSelectionDraft.set(selected);
+		window.getSelection()?.removeAllRanges();
+	};
 	let noteChatId: string | null = null;
+	let noteChatExpanded = false;
+	let noteChatExpandButtonElement: HTMLButtonElement;
+	let noteChatMessageInput: MessageInput | undefined;
+	// The chat composer records audio; in a note chat it lands in the note instead of the message.
+	$: noteAudioHandler = note?.write_access ? (file: File) => inputFileHandler(file) : null;
+	// Opening a note lands in its body; the docked chat composer no longer takes focus.
+	let focusedNoteId = '';
+	const focusOpenedNote = (instance: Editor | null) => {
+		if (!instance || instance.isDestroyed || !note?.id || note.id === focusedNoteId) return;
+		focusedNoteId = note.id;
+		if (note.write_access && !$mobile && document.activeElement === document.body)
+			instance.commands.focus('start', { scrollIntoView: false });
+	};
+	let noteChatNoteId = '';
 	let noteChatLoading = false;
 	let noteChats: SavedChat[] = [];
 	let noteChatDraftKey = '';
 	let noteChatCreating = false;
 
 	let selectedContent: { text: string; from: number; to: number } | null = null;
-	let noteAttachmentFiles: NoteFile[] = [];
-	let noteChatSuggestedPrompts: string[] = [];
-	let pendingNoteEvent: NoteEvent | null = null;
-	let pendingNoteEventTimer: ReturnType<typeof setTimeout> | null = null;
-	let lastLocalContentChangeAt = 0;
-	$: noteAttachmentFiles = (files ?? []).filter(
-		(file) => file?.type !== 'image' && !(file?.content_type ?? '').startsWith('image/')
-	);
+	let noteAttachmentFiles = [];
+	let noteChatSuggestedPrompts = [];
+	$: noteAttachmentFiles = contentFiles(activePage?.content);
 	$: noteChatSuggestedPrompts = [
 		$i18n.t('Enhance this note and update it.'),
 		$i18n.t('Summarize this note.'),
@@ -154,10 +430,13 @@
 
 	let showDeleteConfirm = false;
 	let showAccessControlModal = false;
+	let savedAccessGrants: NoteRecord['access_grants'] = [];
 
 	let ignoreBlur = false;
 	let titleInputFocused = false;
 	let titleGenerating = false;
+	let titleInputElement: HTMLInputElement;
+	let pagesToggleElement: HTMLButtonElement;
 
 	let dragged = false;
 	let loading = false;
@@ -166,10 +445,9 @@
 
 	// Computed HTML for editor: fall back to markdown if HTML is missing
 	$: editorHtml =
-		note?.data?.content?.html ||
-		(note?.data?.content?.md ? marked.parse(note.data.content.md) : '');
+		activePage?.content?.html ||
+		(activePage?.content?.md ? marked.parse(activePage.content.md) : '');
 
-	let loadGeneration = 0;
 	let destroyed = false;
 
 	const init = async (): Promise<void> => {
@@ -186,51 +464,110 @@
 			generation === loadGeneration &&
 			id === requestedId &&
 			localStorage.token === token;
+
+		autoFormat = true;
 		loading = true;
-		try {
-			const res = await getNoteById(token, requestedId);
-			if (!isCurrent()) return;
-			note = res;
-			files = res.data.files;
-			$socket?.emit('join-note', { note_id: requestedId, auth: { token } });
-			$socket?.off('events:note', noteEventHandler);
-			$socket?.on('events:note', noteEventHandler);
-		} catch (error) {
+		const res = await getNoteById(token, requestedId).catch((error) => {
 			if (isCurrent()) toast.error(`${error}`);
-		} finally {
-			if (isCurrent()) loading = false;
+			return null;
+		});
+
+		if (!isCurrent()) return;
+		if (res) {
+			if (note?.id && note.id !== res.id) $socket?.emit('note:leave', { note_id: note.id });
+			previousPage = null;
+			note = res;
+			savedAccessGrants = structuredClone(res.access_grants);
+			savedCommentHashes = Object.fromEntries(
+				res.data.pages.map((p: NotePage) => [p.id, contentHash(noteCommentText(p.content))])
+			);
+			const requested = $pageUrl.searchParams.get('page');
+			const remembered = localStorage.getItem(`note-page:${$user?.id}:${id}`);
+			activePageId = '';
+			activatePage(
+				note.data.pages.find((p) => p.id === (requested || remembered))?.id ??
+					note.data.pages[0]?.id ??
+					null
+			);
+			if (requested && requested !== activePageId)
+				toast.info($i18n.t('This page no longer exists'));
+			if (!Array.isArray(note?.access_grants)) {
+				note.access_grants = [];
+			}
+
+			$socket?.off('events', noteEventHandler);
+			$socket?.on('events', noteEventHandler);
+			$socket?.off('disconnect', clearPresence);
+			$socket?.on('disconnect', clearPresence);
+			$socket?.off('connect', joinNote);
+			$socket?.on('connect', joinNote);
+			joinNote();
+		} else {
+			if (note?.id) $socket?.emit('note:leave', { note_id: note.id });
+			note = null;
+			loading = false;
+			return;
 		}
+		if (isCurrent()) loading = false;
 	};
 
-	const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-	const changeDebounceHandler = (): void => {
-		if (!note) return;
-		const noteId: string = note.id;
-		const token: string = localStorage.token;
-		const payload: NoteForm = structuredClone({
-			title: note.title === '' ? $i18n.t('Untitled') : note.title,
-			data: { files },
-			access_grants: note.access_grants ?? []
+	const moveHandler = async (folderId: string | null) => {
+		if (!note || note.id !== id) return;
+		const movingNote = note;
+		const previous = movingNote.folder_id;
+		const res = await updateNoteFolderIdById(localStorage.token, movingNote.id, folderId).catch((e) => {
+			toast.error(`${e}`);
+			return null;
 		});
+		if (!res) return;
+
+		if (note === movingNote) note.folder_id = folderId;
+		toast.success($i18n.t('Note moved successfully'));
+		for (const moved of [previous, folderId]) if (moved) void refreshFolderChatLists(moved);
+	};
+
+	let debounceTimeout: ReturnType<typeof setTimeout> | null = null;
+
+	const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	const saveTitle = async (
+		token: string,
+		noteId: string,
+		title: string,
+		propagateError = false
+	): Promise<void> => {
+		if (localStorage.token !== token) return;
+		try {
+			const result = await updateNoteById(token, noteId, { title });
+			if (!result) throw new Error($i18n.t('Failed to save note'));
+			if (destroyed || localStorage.token !== token) return;
+			const pinned = await getPinnedNoteList(token);
+			if (!destroyed && localStorage.token === token) pinnedNotes.set(pinned);
+		} catch (error) {
+			if (!destroyed && localStorage.token === token) toast.error(String(error));
+			if (propagateError) throw error;
+		}
+	};
+	const saveHandler = async (propagateError = false): Promise<void> => {
+		if (!note || destroyed) return;
+		const timer = saveTimers.get(note.id);
+		if (timer !== undefined) clearTimeout(timer);
+		saveTimers.delete(note.id);
+		await saveTitle(localStorage.token, note.id, note.title || $i18n.t('Untitled'), propagateError);
+	};
+	const changeDebounceHandler = (): void => {
+		if (!note || destroyed) return;
+		const noteId = note.id;
+		const token = localStorage.token;
+		const title = note.title || $i18n.t('Untitled');
 		const previous = saveTimers.get(noteId);
 		if (previous !== undefined) clearTimeout(previous);
-		saveTimers.set(
-			noteId,
-			setTimeout(async (): Promise<void> => {
-				saveTimers.delete(noteId);
-				// Do not issue a delayed write after logout/account change.
-				if (localStorage.token !== token) return;
-				try {
-					await updateNoteById(token, noteId, payload);
-					if (localStorage.token !== token) return;
-					const pinned = await getPinnedNoteList(token);
-					if (localStorage.token === token) pinnedNotes.set(pinned);
-				} catch (error) {
-					if (localStorage.token === token) toast.error(`${error}`);
-				}
-			}, 200)
-		);
+		const timer = setTimeout(async (): Promise<void> => {
+			saveTimers.delete(noteId);
+			if (debounceTimeout === timer) debounceTimeout = null;
+			await saveTitle(token, noteId, title);
+		}, 200);
+		saveTimers.set(noteId, timer);
+		debounceTimeout = timer;
 	};
 
 	const pinHandler = async (): Promise<void> => {
@@ -247,123 +584,33 @@
 		}
 	};
 
-	const applyExternalNoteContent = async (_note: NoteEvent): Promise<boolean> => {
-		if (!note || _note.id !== id || _note.id !== note.id) return false;
-		const incomingContent = _note.data?.content;
-		if (!incomingContent) return false;
-		const contentLength = incomingContent?.md?.length ?? incomingContent?.html?.length ?? 0;
-
-		console.info('[note-chat] external note event apply requested', {
-			noteId: _note.id,
-			eventUpdatedAt: _note.updated_at,
-			currentUpdatedAt: note?.updated_at,
-			editorPresent: !!editor,
-			contentLength
-		});
-
-		if (_note.updated_at && note?.updated_at && _note.updated_at < note.updated_at) {
-			console.info('[note-chat] external note event skipped', {
-				noteId: _note.id,
-				reason: 'stale',
-				eventUpdatedAt: _note.updated_at,
-				currentUpdatedAt: note.updated_at,
-				contentLength
-			});
-			return false;
+	const flushBeforeLeave = async () => {
+		if (!note || !inputElement || loading || pageBusy) return;
+		try {
+			await flushActivePage();
+		} catch (error) {
+			toast.error(String(error));
+			throw error;
 		}
-
-		const elapsed = Date.now() - lastLocalContentChangeAt;
-		if (elapsed < 800) {
-			pendingNoteEvent = _note;
-			if (pendingNoteEventTimer) {
-				clearTimeout(pendingNoteEventTimer);
-			}
-			pendingNoteEventTimer = setTimeout(async () => {
-				const event = pendingNoteEvent;
-				pendingNoteEvent = null;
-				if (event) {
-					await applyExternalNoteContent(event);
-				}
-			}, 850 - elapsed);
-
-			console.info('[note-chat] external note event deferred', {
-				noteId: _note.id,
-				reason: 'local-edit-settling',
-				eventUpdatedAt: _note.updated_at,
-				contentLength
-			});
-			return false;
-		}
-
-		note.data.content = normalizeNote({
-			...note,
-			data: { ...note.data, content: { ...note.data.content, ...incomingContent } }
-		}).data.content;
-		if (_note.updated_at) {
-			note.updated_at = _note.updated_at;
-		}
-
-		if (!editor) {
-			console.info('[note-chat] external note event applied', {
-				noteId: _note.id,
-				reason: 'no-editor',
-				eventUpdatedAt: _note.updated_at,
-				contentLength
-			});
-			return true;
-		}
-
-		const selection = editor.state.selection;
-		editor.commands.setContent(incomingContent.html || marked.parse(incomingContent.md ?? ''));
-		await tick();
-
-		const docSize = editor.state.doc.content.size;
-		const from = Math.min(selection.from, docSize);
-		const to = Math.min(selection.to, docSize);
-		if (from < to) {
-			editor.commands.setTextSelection({ from, to });
-			const text = editor.state.doc.textBetween(from, to, ' ');
-			selectedContent = text ? { text, from, to } : null;
-		} else {
-			selectedContent = null;
-		}
-
-		console.info('[note-chat] external note event applied', {
-			noteId: _note.id,
-			reason: 'content',
-			eventUpdatedAt: _note.updated_at,
-			contentLength
-		});
-		return true;
 	};
+	onNavigate(flushBeforeLeave);
+	onTabLeave(flushBeforeLeave);
 
 	$: if (id) {
 		init();
 	}
 
-	function areContentsEqual(a: unknown, b: unknown): boolean {
-		return equal(a, b);
-	}
-
-	function insertNoteVersion(note: NoteRecord): boolean {
-		const current = {
-			json: note.data.content.json,
-			html: note.data.content.html,
-			md: note.data.content.md
-		};
-		const lastVersion = note.data.versions?.at(-1);
-
-		if (!lastVersion || !areContentsEqual(lastVersion, current)) {
-			note.data.versions = (note.data.versions ?? []).concat(current);
-			return true;
-		}
-		return false;
-	}
-
 	const generateTitleHandler = async (): Promise<void> => {
 		if (!note || titleGenerating) return;
 		const targetNote = note;
-		const content = note.data.content.md;
+		const token = localStorage.token;
+		const generation = loadGeneration;
+		const isCurrent = (): boolean =>
+			!destroyed &&
+			note === targetNote &&
+			localStorage.token === token &&
+			loadGeneration === generation;
+		const content = note.data.pages.map((p) => `${p.title}\n${p.content.md}`).join('\n\n');
 		const DEFAULT_TITLE_GENERATION_PROMPT_TEMPLATE = `### Task:
 Generate a concise title summarizing the content in the content's primary language.
 ### Guidelines:
@@ -404,7 +651,7 @@ ${content}
 				},
 				`${WEBUI_BASE_URL}/api`
 			);
-			if (note !== targetNote) return;
+			if (!isCurrent()) return;
 			const response = res?.choices?.[0]?.message?.content ?? '';
 			const jsonStartIndex = response.indexOf('{');
 			const jsonEndIndex = response.lastIndexOf('}');
@@ -422,6 +669,7 @@ ${content}
 				}
 			}
 		} catch {
+			if (!isCurrent()) return;
 			console.error('Failed to generate note title');
 			toast.error($i18n.t('Failed to generate title'));
 			return;
@@ -430,102 +678,16 @@ ${content}
 		}
 
 		await tick();
-		if (note === targetNote) changeDebounceHandler();
+		if (document.activeElement === document.body) titleInputElement?.focus();
+		if (isCurrent()) changeDebounceHandler();
 	};
-	const uploadFileHandler = async (file: File): Promise<NoteFile | null | undefined> => {
-		if (!note) return;
-		const targetNote = note;
-		const token: string = localStorage.token;
-		const generation = loadGeneration;
-		const isCurrent = (): boolean =>
-			!destroyed &&
-			note === targetNote &&
-			id === targetNote.id &&
-			generation === loadGeneration &&
-			localStorage.token === token;
-		const tempItemId = uuidv4();
-		const fileItem: NoteFile = {
-			type: 'file',
-			file: '',
-			id: null,
-			url: '',
-			name: file.name,
-			collection_name: '',
-			status: 'uploading',
-			size: file.size,
-			error: '',
-			itemId: tempItemId
-		};
 
-		if (fileItem.size == 0) {
-			toast.error($i18n.t('You cannot upload an empty file.'));
-			return null;
-		}
-
-		files = [...files, fileItem];
-
-		try {
-			// If the file is an audio file, provide the language for STT.
-			let metadata = null;
-			if (
-				(file.type.startsWith('audio/') || file.type.startsWith('video/')) &&
-				$settings?.audio?.stt?.language
-			) {
-				metadata = {
-					language: $settings?.audio?.stt?.language
-				};
-			}
-
-			// During the file upload, file content is automatically extracted.
-			const uploadedFile = await uploadFile(token, file, metadata);
-			if (!isCurrent()) return;
-
-			if (uploadedFile) {
-				console.log('File upload completed:', uploadedFile);
-
-				if (uploadedFile.error) {
-					console.warn('File upload warning:', uploadedFile.error);
-					toast.warning(uploadedFile.error);
-				}
-
-				fileItem.status = 'uploaded';
-				fileItem.file = await getFileById(token, uploadedFile.id).catch((e) => {
-					if (isCurrent()) toast.error(`${e}`);
-					return null;
-				});
-				if (!isCurrent()) return;
-				fileItem.id = uploadedFile.id;
-				fileItem.collection_name =
-					uploadedFile?.meta?.collection_name || uploadedFile?.collection_name;
-
-				fileItem.url = `${uploadedFile.id}`;
-
-				files = files;
-			} else {
-				files = files.filter((item) => item?.itemId !== tempItemId);
-			}
-		} catch (e) {
-			if (!isCurrent()) return;
-			toast.error(`${e}`);
-			files = files.filter((item) => item?.itemId !== tempItemId);
-		}
-
-		targetNote.data.files = files;
-
-		if (editor) {
-			editor.storage.files = files;
-		}
-
-		changeDebounceHandler();
-
-		return fileItem;
-	};
 
 	const compressImageHandler = async (
 		imageUrl: string,
 		settings: Pick<Settings, 'imageCompression' | 'imageCompressionSize'> = {},
-		config: Pick<FrontendConfig, 'file'> | null = {}
-	): Promise<string> => {
+		config: Pick<FrontendConfig, 'file'> | undefined = {}
+	) => {
 		// Quick shortcut so we don’t do unnecessary work.
 		const settingsCompression = settings?.imageCompression ?? false;
 		const configWidth = config?.file?.image_compression?.width ?? null;
@@ -542,8 +704,8 @@ ${content}
 
 		// If user/settings want compression, pick their preferred size.
 		if (settingsCompression) {
-			width = settings?.imageCompressionSize?.width ?? null;
-			height = settings?.imageCompressionSize?.height ?? null;
+			width = settings?.imageCompressionSize?.width || null;
+			height = settings?.imageCompressionSize?.height || null;
 		}
 
 		// Apply config limits as an upper bound if any
@@ -562,10 +724,69 @@ ${content}
 	};
 
 	type NoteImage = { id: string; type: 'image'; url: string };
+	const inputFileHandler = (
+		file: File,
+		uploadEditor = editor,
+		pos = uploadEditor?.state.selection.from
+	) => {
+		if (!uploadEditor || uploadEditor.isDestroyed || !file) return Promise.resolve(null);
+		const targetNote = note;
+		const targetPage = activePageId;
+		const token = localStorage.token;
+		const id = uuidv4();
+		// Keep upload UI local so unfinished files never enter saved or shared content.
+		uploadEditor.view.dispatch(
+			uploadEditor.state.tr.setMeta(fileUploadsKey, { add: { id, pos, file } })
+		);
+		const pending = (async () => {
+			try {
+				const item = await processInputFile(file);
+				if (
+					!item ||
+					destroyed ||
+					note !== targetNote ||
+					targetPage !== activePageId ||
+					localStorage.token !== token ||
+					uploadEditor.isDestroyed
+				)
+					return null;
+				const placeholder = fileUploadsKey
+					.getState(uploadEditor.state)
+					?.find(undefined, undefined, (spec) => spec.id === id)[0];
+				if (!placeholder) return null;
+				uploadEditor
+					.chain()
+					.setMeta(fileUploadsKey, { remove: id })
+					.insertContentAt(
+						placeholder.from,
+						item.type === 'image'
+							? { type: 'image', attrs: { src: item.url } }
+							: { type: 'fileAttachment', attrs: { id: item.id, name: item.name, size: item.size } }
+					)
+					.focus()
+					.run();
+				return item;
+			} catch (error) {
+				if (
+					!destroyed &&
+					note === targetNote &&
+					targetPage === activePageId &&
+					localStorage.token === token
+				)
+					toast.error(String(error));
+				return null;
+			} finally {
+				if (!uploadEditor.isDestroyed) {
+					uploadEditor.view.dispatch(uploadEditor.state.tr.setMeta(fileUploadsKey, { remove: id }));
+				}
+			}
+		})();
+		pendingFileUploads.add(pending);
+		pending.finally(() => pendingFileUploads.delete(pending));
+		return pending;
+	};
 
-	const inputFileHandler = async (
-		file: File
-	): Promise<Awaited<ReturnType<typeof uploadFileHandler>> | NoteImage | undefined> => {
+	const processInputFile = async (file: File): Promise<NoteFile | null | undefined> => {
 		if (!note) return;
 		const targetNote = note;
 		const token: string = localStorage.token;
@@ -576,6 +797,7 @@ ${content}
 			id === targetNote.id &&
 			generation === loadGeneration &&
 			localStorage.token === token;
+
 		console.log('Processing file:', {
 			name: file.name,
 			type: file.type,
@@ -599,8 +821,8 @@ ${content}
 			return;
 		}
 
-		if (file['type'].startsWith('image/')) {
-			const imageFile = file.type === 'image/heic' ? await convertHeicToJpeg(file) : file;
+		if (file.type.startsWith('image/') || isHeicImage(file)) {
+			const imageFile = isHeicImage(file) ? await convertHeicToJpeg(file) : file;
 			if (Array.isArray(imageFile)) throw new Error('Expected a single converted image');
 			const uploadImagePromise = new Promise<NoteImage | undefined>((resolve, reject) => {
 				let reader = new FileReader();
@@ -620,13 +842,6 @@ ${content}
 							type: 'image',
 							url: `${imageUrl}`
 						};
-						files = [...files, fileItem];
-						targetNote.data.files = files;
-						if (editor) {
-							editor.storage.files = files;
-						}
-
-						changeDebounceHandler();
 						resolve(fileItem);
 					} catch (err) {
 						reject(err);
@@ -639,84 +854,75 @@ ${content}
 
 			return await uploadImagePromise;
 		} else {
-			return await uploadFileHandler(file);
+			if (!file.size) throw new Error($i18n.t('You cannot upload an empty file.'));
+			const metadata =
+				(file.type.startsWith('audio/') || file.type.startsWith('video/')) &&
+				$settings?.audio?.stt?.language
+					? { language: $settings.audio.stt.language }
+					: null;
+			// Save the attachment as soon as it is uploaded; transcription runs on the server.
+			const uploaded = await uploadFile(token, file, metadata, null, false);
+			if (!isCurrent()) return;
+			if (!uploaded?.id) return null;
+			if (uploaded.error) toast.warning(uploaded.error);
+			return { type: 'file', id: uploaded.id, name: file.name, size: file.size };
 		}
 	};
 
-	const inputFilesHandler = async (inputFiles: File[]): Promise<void> => {
-		console.log('Input files handler called with:', inputFiles);
-		inputFiles.forEach(async (file) => {
-			await inputFileHandler(file);
-		});
+	const inputFilesHandler = async (
+		inputFiles: File[],
+		uploadEditor = editor,
+		position = uploadEditor?.state.selection.from
+	) => {
+		for (const file of inputFiles) {
+			await inputFileHandler(file, uploadEditor, position);
+			position = uploadEditor?.state.selection.to;
+		}
 	};
 
 	const uploadNoteFilesHandler = () => {
 		const input = document.createElement('input');
 		input.type = 'file';
 		input.multiple = true;
+		const uploadEditor = editor;
+		const position = uploadEditor?.state.selection.from;
+		input.onchange = () => inputFilesHandler(Array.from(input.files ?? []), uploadEditor, position);
 		input.click();
-
-		input.onchange = async () => {
-			const inputFiles = Array.from(input.files ?? []);
-			if (inputFiles.length > 0) {
-				await inputFilesHandler(inputFiles);
-			}
-		};
 	};
 
-	const openNoteChat = async (): Promise<void> => {
-		console.info('[note-chat] open requested', {
-			noteId: note?.id,
-			alreadyLoading: noteChatLoading,
-			currentChatId: noteChatId,
-			sidebarOpen: showNoteChat
+	// The docked composer is always mounted, so list existing chats without creating one;
+	// an empty note gets a draft whose backing chat is created on the first message.
+	const loadNoteChat = async (noteId: string): Promise<void> => {
+		const actor = $user?.id, token = localStorage.token;
+		if (!actor) return;
+		noteChatId = null;
+		noteChats = [];
+		noteChatDraftKey = '';
+		noteChatExpanded = false;
+		noteChatLoading = true;
+		const chats = await getNoteChatsById(localStorage.token, noteId).catch((error) => {
+			console.error('[note-chat] history failed', { noteId, error });
+			return [];
 		});
-		if (!note?.id || !$user?.id || noteChatLoading) return;
-		const actor = $user.id,
-			noteId = note.id,
-			token = localStorage.token;
+		if (destroyed || actor !== $user?.id || token !== localStorage.token || note?.id !== noteId) return;
+		noteChatLoading = false;
+		noteChats = chats ?? [];
 		try {
-			const operation = readNoteChatOperation(localStorage, actor, noteId);
-			if (operation) {
-				noteChatId = null;
-				noteChatDraftKey = operation;
-				showNoteChat = true;
-				return;
+			const pending = readNoteChatOperation(localStorage, actor, noteId);
+			if (!pending && noteChats.length) noteChatId = noteChats[0].id;
+			else {
+				const operation = pending ?? await prepareNoteChatOperation(localStorage, actor, noteId);
+				if (!destroyed && actor === $user?.id && token === localStorage.token && note?.id === noteId)
+					noteChatDraftKey = operation;
 			}
 		} catch {
 			toast.error($i18n.t('The request could not be saved safely. Sending is paused.'));
-			return;
-		}
-
-		noteChatLoading = true;
-		const chat = await getNoteChatById(localStorage.token, note.id).catch((error) => {
-			console.error('[note-chat] open failed', { noteId: note?.id, error });
-			toast.error(`${error}`);
-			return null;
-		});
-		const chats = chat
-			? await getNoteChatsById(localStorage.token, note.id).catch((error) => {
-					console.error('[note-chat] history failed', { noteId: note?.id, error });
-					return null;
-				})
-			: null;
-		noteChatLoading = false;
-		if ($user?.id !== actor || note?.id !== noteId || localStorage.token !== token) return;
-
-		if (chat?.id) {
-			console.info('[note-chat] open resolved', {
-				noteId: note.id,
-				chatId: chat.id,
-				title: chat.title,
-				hasChatPayload: !!chat.chat
-			});
-			noteChatId = chat.id;
-			noteChats = chats ?? [chat];
-			showNoteChat = true;
-		} else {
-			console.warn('[note-chat] open returned no chat id', { noteId: note.id, chat });
 		}
 	};
+	$: if (note?.id && note.id !== noteChatNoteId) {
+		noteChatNoteId = note.id;
+		loadNoteChat(note.id);
+	}
 
 	const createNoteChat = async (): Promise<void> => {
 		if (!note?.id || !$user?.id || noteChatLoading || noteChatCreating) return;
@@ -728,7 +934,7 @@ ${content}
 			if ($user?.id !== actor || note?.id !== noteId || localStorage.token !== token) return;
 			noteChatId = null;
 			noteChatDraftKey = operation;
-			showNoteChat = true;
+			noteChatExpanded = true;
 		} catch {
 			toast.error($i18n.t('The request could not be saved safely. Sending is paused.'));
 		}
@@ -763,7 +969,7 @@ ${content}
 
 			if (chat?.id) {
 				noteChats = chats ?? [chat, ...noteChats.filter((item) => item.id !== chat.id)];
-				showNoteChat = true;
+				noteChatExpanded = true;
 				try {
 					const draft = readComposerDraft(sessionStorage, actor, `note:${operation}`);
 					transferComposerDraft(sessionStorage, actor, `note:${operation}`, chat.id);
@@ -792,6 +998,8 @@ ${content}
 		});
 
 		if (!deleted) return;
+		updateFolderChatLists({ id: chatId }, undefined, true);
+		closeChatTabs(chatId);
 
 		let chats =
 			(await getNoteChatsById(localStorage.token, note.id).catch((error) => {
@@ -800,36 +1008,21 @@ ${content}
 			})) ?? [];
 
 		if (noteChatId === chatId) {
-			let nextChat: SavedChat | null | undefined = chats[0];
-			if (!nextChat) {
-				nextChat = await getNoteChatById(localStorage.token, note.id).catch((error) => {
-					console.error('[note-chat] recreate failed after delete', { noteId: note?.id, error });
-					toast.error(`${error}`);
-					return null;
-				});
-				chats = nextChat ? [nextChat] : [];
-			}
-			noteChatId = nextChat?.id ?? null;
+			noteChatId = chats[0]?.id ?? null;
+			if (!noteChatId) await createNoteChat();
 		}
 
 		noteChats = chats;
 	};
 
-	const downloadHandler = async (type: NoteDownloadType): Promise<void> => {
-		if (!note) return;
-		console.log('downloadHandler', type);
-		if (type === 'txt') {
-			const blob = new Blob([note.data.content.md], { type: 'text/plain' });
-			saveAs(blob, `${note.title}.txt`);
-		} else if (type === 'md') {
-			const blob = new Blob([note.data.content.md], { type: 'text/markdown' });
-			saveAs(blob, `${note.title}.md`);
-		} else if (type === 'pdf') {
-			try {
-				await downloadPdf(note);
-			} catch (error) {
-				toast.error(`${error}`);
-			}
+	const downloadHandler = async (type: NoteDownloadType, pageId: string | null = null) => {
+		try {
+			await flushActivePage();
+			if (!id || !note || destroyed) return;
+			const saved = await getNoteById(localStorage.token, id);
+			if (saved) await downloadNote(saved, type, pageId);
+		} catch (error) {
+			toast.error(String(error));
 		}
 	};
 
@@ -840,6 +1033,10 @@ ${content}
 		});
 
 		if (res) {
+			if (debounceTimeout) clearTimeout(debounceTimeout);
+			debounceTimeout = null;
+			$socket?.emit('note:leave', { note_id: id });
+			note = null;
 			pinnedNotes.set(await getPinnedNoteList(localStorage.token).catch(() => []));
 			toast.success($i18n.t('Note deleted successfully'));
 			goto('/notes');
@@ -848,111 +1045,92 @@ ${content}
 		}
 	};
 
-	const insertHandler = (content: string): void => {
-		if (!note) return;
-		insertNoteVersion(note);
-		inputElement?.insertContent(content);
-	};
-
-	const noteEventHandler = async (_note: NoteEvent): Promise<void> => {
-		console.log('noteEventHandler', _note);
-		if (!note || _note.id !== id || _note.id !== note.id) return;
-
-		if (_note.updated_at && note?.updated_at && _note.updated_at < note.updated_at) {
-			console.info('[note-chat] external note event skipped', {
-				noteId: _note.id,
-				reason: 'stale-event',
-				eventUpdatedAt: _note.updated_at,
-				currentUpdatedAt: note.updated_at,
-				contentLength: _note.data?.content?.md?.length ?? _note.data?.content?.html?.length ?? 0
-			});
+	const noteEventHandler = async (event: { data?:
+		| { type: 'note:updated'; data: NoteEvent }
+		| { type: 'note:presence'; data: Parameters<typeof presenceEventHandler>[0] }
+	}) => {
+		if (!event?.data) return;
+		const { type, data } = event.data;
+		if (!data) return;
+		if (type === 'note:presence') {
+			presenceEventHandler(data);
 			return;
 		}
-
-		if (_note.access_grants && _note.access_grants !== note.access_grants) {
-			note.access_grants = _note.access_grants;
-		}
-
-		if (_note.data && 'files' in _note.data) {
-			files = _note.data.files ?? [];
-			note.data.files = files;
-		}
-
-		if (_note.data?.content) {
-			await applyExternalNoteContent(_note);
-		}
-
-		if (_note.title && _note.title) {
-			note.title = _note.title;
-		}
-
-		if (_note.updated_at) {
-			note.updated_at = _note.updated_at;
-		}
-
-		if (editor) {
-			editor.storage.files = files;
-		}
-		await tick();
-
-		for (const file of files) {
-			if (file.type === 'image' || (file?.content_type ?? '').startsWith('image/')) {
-				const e = new CustomEvent('data');
-
-				const img = document.getElementById(`image:${file.id}`);
-				if (img) {
-					img.dispatchEvent(e);
-				}
+		if (type !== 'note:updated') return;
+		const _note = data;
+		if (destroyed || _note.id !== id || !note || note.id !== id) return;
+		if (_note.page) {
+			const remote = _note.page;
+			const local = note.data.pages.find((p) => p.id === remote.id);
+			if (!local || remote.revision < local.revision || remote.generation < local.generation)
+				return;
+			savedCommentHashes[remote.id] = contentHash(noteCommentText(remote.content));
+			if (
+				remote.id === activePageId &&
+				note.write_access &&
+				remote.generation === local.generation
+			) {
+				local.revision = remote.revision;
+			} else {
+				note.data.pages = note.data.pages.map((p) => (p.id === remote.id ? remote : p));
+				if (remote.id === activePageId && !note.write_access)
+					editor?.commands.setContent(
+						remote.content.json || remote.content.html || marked.parse(remote.content.md, { async: false })
+					);
 			}
+			return;
 		}
+		if (_note.data?.pages) mergePages(_note.data.pages, _note.data.pages_revision);
+		if (_note.access_grants) note.access_grants = _note.access_grants;
+		if (_note.title && !titleInputFocused && !debounceTimeout) note.title = _note.title;
+
+		if (_note.updated_at) note.updated_at = _note.updated_at;
 	};
 
 	onMount(async () => {
+		showNoteTabs = !$mobile && localStorage.getItem(`note-tabs-open:${$user?.id}`) === 'true';
+		noteTabsPreferenceReady = true;
 		await tick();
 
-		if ($settings?.models) {
-			selectedModelId = $settings?.models[0];
-		} else if ($config?.default_models) {
-			selectedModelId = $config?.default_models.split(',')[0];
-		} else {
-			selectedModelId = '';
-		}
+		selectedModelId =
+			resolveDefaultModelIds(
+				$baseModels,
+				$settings?.models,
+				$config?.default_models?.split(','),
+				$config?.fallback_default_models?.split(',')
+			)[0] ?? '';
 
-		if (selectedModelId) {
-			const model = $models
-				.filter((model) => model.id === selectedModelId && !(model?.info?.meta?.hidden ?? false))
-				.find((model) => model.id === selectedModelId);
-
-			if (!model) {
-				selectedModelId = '';
-			}
-		}
-
-		if (!selectedModelId) {
-			selectedModelId =
-				$models.filter((model) => !(model?.info?.meta?.hidden ?? false)).at(0)?.id || '';
-		}
 	});
 
 	onDestroy(() => {
 		destroyed = true;
-		console.log('destroy');
-		$socket?.off('events:note', noteEventHandler);
-		if (pendingNoteEventTimer) {
-			clearTimeout(pendingNoteEventTimer);
+		loadGeneration++;
+		if (note?.id) $socket?.emit('note:leave', { note_id: note.id });
+		$socket?.off('events', noteEventHandler);
+		$socket?.off('disconnect', clearPresence);
+		$socket?.off('connect', joinNote);
+
+		const dropzoneElement = document.getElementById('note-editor');
+
+		if (dropzoneElement) {
+			// dropzoneElement?.removeEventListener('dragover', onDragOver);
+			// dropzoneElement?.removeEventListener('drop', onDrop);
+			// dropzoneElement?.removeEventListener('dragleave', onDragLeave);
 		}
 	});
+	import PageTitle from '$lib/components/common/PageTitle.svelte';
 </script>
 
-<svelte:head>
-	<title>
-		{note?.title
-			? `${note?.title.length > 30 ? `${note?.title.slice(0, 30)}...` : note?.title} / ${$WEBUI_NAME}`
-			: `${$WEBUI_NAME}`}
-	</title>
-</svelte:head>
+<!-- LICENSE covers this Open WebUI browser-title identifier.
+	Do not alter, remove, obscure, or replace it except as LICENSE permits:
+	https://docs.openwebui.com/license. -->
+<PageTitle
+	title={note?.title
+		? `${note?.title.length > 30 ? `${note?.title.slice(0, 30)}...` : note?.title} / ${$WEBUI_NAME}`
+		: `${$WEBUI_NAME}`}
+/>
 
-{#if note}
+{#if note && activePage}
 	<AccessControlModal
 		bind:show={showAccessControlModal}
 		bind:accessGrants={note.access_grants}
@@ -960,12 +1138,20 @@ ${content}
 		share={$user?.permissions?.sharing?.notes || $user?.role === 'admin'}
 		sharePublic={$user?.permissions?.sharing?.public_notes || $user?.role === 'admin'}
 		shareUsers={($user?.permissions?.access_grants?.allow_users ?? true) || $user?.role === 'admin'}
+		allowGroups={($user?.permissions?.access_grants?.allow_groups ?? true) ||
+			$user?.role === 'admin'}
 		onChange={async () => {
 			if (id && note) {
 				try {
-					await updateNoteAccessGrants(localStorage.token, id, note.access_grants ?? []);
+					const saved = await updateNoteAccessGrants(
+						localStorage.token,
+						id,
+						note.access_grants ?? []
+					);
+					if (saved) savedAccessGrants = structuredClone(saved.access_grants);
 					toast.success($i18n.t('Saved'));
 				} catch (error) {
+					note.access_grants = structuredClone(savedAccessGrants);
 					toast.error(`${error}`);
 				}
 			}
@@ -975,41 +1161,40 @@ ${content}
 
 <FilesOverlay show={dragged} />
 
-{#if note}
-	<DeleteConfirmDialog
-		bind:show={showDeleteConfirm}
-		title={$i18n.t('Delete note?')}
-		on:confirm={() => {
-			if (note) deleteNoteHandler(note.id);
-			showDeleteConfirm = false;
-		}}
-	>
-		<div class=" text-sm text-gray-500">
-			{$i18n.t('This will delete')} <span class="  font-normal">{note.title}</span>.
-		</div>
-	</DeleteConfirmDialog>
-{/if}
+<DeleteConfirmDialog
+	bind:show={showDeleteConfirm}
+	title={$i18n.t('Delete note?')}
+	on:confirm={() => {
+		if (note) deleteNoteHandler(note.id);
+		showDeleteConfirm = false;
+	}}
+>
+	<div class=" text-sm text-base-500">
+		{$i18n.t('This will delete')} <span class="  font-normal">{note?.title}</span>.
+	</div>
+</DeleteConfirmDialog>
 
-<PaneGroup direction="horizontal" class="w-full h-full">
-	<Pane defaultSize={70} minSize={30} class="h-full flex flex-col w-full relative">
-		<div class="relative flex-1 w-full h-full flex justify-center pt-2" id="note-editor">
+<div bind:this={noteRoot} class="w-full h-full flex">
+	<div class="h-full flex flex-col min-w-0 flex-1 relative">
+		<div class="relative flex-1 w-full h-full flex justify-center" id="note-editor">
 			{#if loading}
-				<div class=" absolute top-0 bottom-0 left-0 right-0 flex">
+				<div class=" absolute top-0 bottom-0 start-0 end-0 flex">
 					<div class="m-auto">
 						<Spinner className="size-5" />
 					</div>
 				</div>
-			{:else if note && note.id === id}
+			{:else if note && note.id === id && activePage}
+				{@const shownNote = note}
 				<div class=" w-full flex flex-col {loading ? 'opacity-20' : ''}">
-					<div class="shrink-0 w-full flex justify-between items-center px-3">
+					<div class="shrink-0 w-full flex justify-between items-center px-1.5 md:px-3">
 						<div class="w-full min-w-0 flex items-center">
-							{#if $mobile}
+							{#if $mobile && !pageTab}
 								<Tooltip
 									content={$showSidebar ? $i18n.t('Close Sidebar') : $i18n.t('Open Sidebar')}
 								>
 									<button
 										id="sidebar-toggle-button"
-										class=" cursor-pointer flex rounded-lg hover:bg-gray-100 dark:hover:bg-gray-850 transition cursor-"
+										class=" cursor-pointer flex rounded-lg hover:bg-base-100 dark:hover:bg-base-850 transition cursor-"
 										aria-label={$showSidebar ? $i18n.t('Close Sidebar') : $i18n.t('Open Sidebar')}
 										type="button"
 										on:click={() => {
@@ -1023,23 +1208,43 @@ ${content}
 								</Tooltip>
 							{/if}
 
+							<Tooltip content={$i18n.t('Back')} className="flex shrink-0 ms-px md:-ms-1">
+								<button
+									class="flex h-6 {($settings?.highContrastMode ?? false)
+										? 'w-6'
+										: 'w-4'} items-center justify-center rounded-md text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
+									aria-label={$i18n.t('Back')}
+									type="button"
+									on:click={() => goto('/notes')}
+								>
+									<ChevronLeft className="size-3" strokeWidth="2" />
+								</button>
+							</Tooltip>
+
 							<input
-								class="w-full text-sm font-normal bg-transparent outline-hidden {$mobile
-									? 'ml-1'
-									: ''}"
+								class="w-full min-w-0 ms-0.5 text-sm font-normal bg-transparent outline-hidden"
 								type="text"
+								bind:this={titleInputElement}
 								bind:value={note.title}
 								placeholder={titleGenerating ? $i18n.t('Generating...') : $i18n.t('Title')}
+								aria-label={$i18n.t('Title')}
 								disabled={(note?.user_id !== $user?.id && $user?.role !== 'admin') ||
 									titleGenerating}
 								required
 								on:focus={() => {
 									titleInputFocused = true;
 								}}
-								on:blur={(): void => {
+								on:blur={(e) => {
 									// check if target is generate button
 									if (ignoreBlur) {
 										ignoreBlur = false;
+										return;
+									}
+
+									if (
+										e.relatedTarget instanceof HTMLElement &&
+										e.relatedTarget.id === 'generate-title-button'
+									) {
 										return;
 									}
 
@@ -1050,16 +1255,21 @@ ${content}
 
 							{#if titleInputFocused && !titleGenerating}
 								<div
-									class="flex self-center items-center space-x-1.5 z-10 translate-y-[0.5px] -translate-x-[0.5px] pl-2 pr-0.5"
+									class="flex self-center items-center space-x-1.5 z-10 translate-y-[0.5px] -translate-x-[0.5px] ps-2 pe-0.5"
 								>
 									<Tooltip content={$i18n.t('Generate')}>
 										<button
-											class="flex size-5 items-center justify-center self-center dark:hover:text-white transition disabled:cursor-not-allowed"
+											class="flex size-5 items-center justify-center self-center dark:hover:text-base-0 transition disabled:cursor-not-allowed"
 											id="generate-title-button"
+											aria-label={$i18n.t('Generate')}
 											disabled={(note?.user_id !== $user?.id && $user?.role !== 'admin') ||
 												titleGenerating}
 											on:mouseenter={() => {
 												ignoreBlur = true;
+											}}
+											on:blur={() => {
+												titleInputFocused = false;
+												changeDebounceHandler();
 											}}
 											on:click={(e) => {
 												e.preventDefault();
@@ -1078,11 +1288,12 @@ ${content}
 
 							<div class="flex items-center gap-0.5 shrink-0">
 								{#if note?.write_access}
-									{#if editor}
+									{#if editor && !showSource}
 										<div>
 											<div class="flex items-center gap-0.5 self-center min-w-fit" dir="ltr">
 												<button
-													class="self-center p-1 hover:enabled:bg-black/5 dark:hover:enabled:bg-white/5 dark:hover:enabled:text-white hover:enabled:text-black rounded-md transition disabled:cursor-not-allowed disabled:text-gray-500 disabled:hover:text-gray-500"
+													class="self-center p-1 hover:enabled:bg-base-1000/5 dark:hover:enabled:bg-base-0/5 dark:hover:enabled:text-base-0 hover:enabled:text-base-1000 rounded-md transition disabled:cursor-not-allowed disabled:text-base-500 disabled:hover:text-base-500"
+													aria-label={$i18n.t('Undo')}
 													on:click={() => {
 														editor?.chain().focus().undo().run();
 													}}
@@ -1092,7 +1303,8 @@ ${content}
 												</button>
 
 												<button
-													class="self-center p-1 hover:enabled:bg-black/5 dark:hover:enabled:bg-white/5 dark:hover:enabled:text-white hover:enabled:text-black rounded-md transition disabled:cursor-not-allowed disabled:text-gray-500 disabled:hover:text-gray-500"
+													class="self-center p-1 hover:enabled:bg-base-1000/5 dark:hover:enabled:bg-base-0/5 dark:hover:enabled:text-base-0 hover:enabled:text-base-1000 rounded-md transition disabled:cursor-not-allowed disabled:text-base-500 disabled:hover:text-base-500"
+													aria-label={$i18n.t('Redo')}
 													on:click={() => {
 														editor?.chain().focus().redo().run();
 													}}
@@ -1105,82 +1317,52 @@ ${content}
 									{/if}
 								{/if}
 
-								<Tooltip content={$i18n.t('Chat')} placement="top">
-									<button
-										type="button"
-										class="p-1 bg-transparent hover:bg-white/5 transition rounded-lg"
-										aria-label={$i18n.t('Chat')}
-										on:click={openNoteChat}
-									>
-										<ChatBubbleOval className="size-4" strokeWidth="1.8" />
-									</button>
-								</Tooltip>
-
-								{#if note?.write_access}
-									<RecordMenu
-										onRecord={async () => {
-											displayMediaRecord = false;
-
-											try {
-												let stream = await navigator.mediaDevices
-													.getUserMedia({ audio: true })
-													.catch(function (err) {
-														toast.error(
-															$i18n.t(`Permission denied when accessing microphone: {{error}}`, {
-																error: err
-															})
-														);
-														return null;
-													});
-
-												if (stream) {
-													recording = true;
-													const tracks = stream.getTracks();
-													tracks.forEach((track) => track.stop());
-												}
-												stream = null;
-											} catch {
-												toast.error($i18n.t('Permission denied when accessing microphone'));
-											}
-										}}
-										onCaptureAudio={async () => {
-											displayMediaRecord = true;
-
-											recording = true;
-										}}
-										onUpload={async () => {
-											const input = document.createElement('input');
-											input.type = 'file';
-											input.accept = 'audio/*';
-											input.multiple = false;
-											input.click();
-
-											input.onchange = async () => {
-												const files = input.files;
-
-												if (files && files.length > 0) {
-													await uploadFileHandler(files[0]);
-												}
-											};
+								{#if commentsEnabled}
+									<Dropdown
+										show={!!currentNoteComments}
+										role="dialog"
+										ariaLabel={$i18n.t('Comments')}
+										align="end"
+										maxHeight="min(36rem, calc(100dvh - 6rem))"
+										contentClass="w-[min(24rem,calc(100vw-2rem))] h-[min(36rem,calc(100dvh-6rem))] rounded-3xl border border-base-100/50 dark:border-base-800/50 bg-base-0 dark:bg-base-900 shadow-lg overflow-hidden! z-50"
+										onOpenChange={(open) => {
+											if (!open) currentNoteComments = null;
+											else currentNoteComments ??= { resource_type: 'note', resource_id: shownNote.id };
 										}}
 									>
-										<Tooltip content={$i18n.t('Record')} placement="top">
-											<div class="p-1 bg-transparent hover:bg-white/5 transition rounded-lg">
-												<Mic className="size-4" />
-											</div>
-										</Tooltip>
-									</RecordMenu>
+										<CommentButton
+											className="flex items-center justify-center p-1 bg-transparent hover:bg-base-0/5 transition rounded-lg"
+											onComment={(request) =>
+												(currentNoteComments = currentNoteComments ? null : request)}
+											resource={{ resource_type: 'note', resource_id: shownNote.id }}
+										/>
+										<div slot="content" class="h-full">
+											{#if currentNoteComments}
+												{#key `${$user?.id}:${note.id}:${currentNoteComments.comment_id ?? ''}`}
+													<CommentsPanel
+														bind:view={currentNoteComments}
+														onClose={() => (currentNoteComments = null)}
+													/>
+												{/key}
+											{/if}
+										</div>
+									</Dropdown>
 								{/if}
 
 								<NoteMenu
+									bind:autoFormat
+									showAutoFormat={note?.write_access ?? false}
+									bind:source={showSource}
+									showSourceToggle={!!editor}
 									onUploadFiles={note?.write_access ? uploadNoteFilesHandler : null}
+									folderId={note?.folder_id}
+									onMove={note?.user_id === $user?.id ? moveHandler : null}
 									onDownload={(type) => {
 										downloadHandler(type);
 									}}
 									onCopyLink={async () => {
-										if (!note) return;
 										const baseUrl = window.location.origin;
-										const res = await copyToClipboard(`${baseUrl}/notes/${note.id}`);
+										const res = await copyToClipboard(`${baseUrl}/notes/${shownNote.id}`);
 
 										if (res) {
 											toast.success($i18n.t('Copied link to clipboard'));
@@ -1189,10 +1371,9 @@ ${content}
 										}
 									}}
 									onCopyToClipboard={async () => {
-										if (!note) return;
 										const res = await copyToClipboard(
-											note.data.content.md,
-											note.data.content.html,
+											activePage.content.md,
+											activePage.content.html,
 											true
 										).catch((error) => {
 											toast.error(`${error}`);
@@ -1209,22 +1390,40 @@ ${content}
 									isPinned={$pinnedNotes.some((n) => n.id === note?.id)}
 									onPin={pinHandler}
 								>
-									<div class="p-1 bg-transparent hover:bg-white/5 transition rounded-lg">
+									<button
+										type="button"
+										class="p-1 bg-transparent hover:bg-base-0/5 transition rounded-lg"
+										aria-label={$i18n.t('Note Menu')}
+									>
 										<EllipsisHorizontal className="size-5" />
-									</div>
+									</button>
 								</NoteMenu>
 
-								{#if note?.write_access}
-									<div class="ml-1.5">
-										<AccessButton
-											on:click={() => {
-												showAccessControlModal = true;
-											}}
-											disabled={note?.user_id !== $user?.id && $user?.role !== 'admin'}
+								{#if liveParticipants.length > 0}
+									<div class="ms-1 me-0.5">
+										<ChatParticipants
+											participants={liveParticipants}
+											onSelect={goToParticipant}
+											mode="presence"
+											avatarClass="size-5"
 										/>
 									</div>
+								{/if}
+
+								{#if note?.write_access}
+									{#if $user?.permissions?.sharing?.notes || $user?.role === 'admin'}
+										<div class="ms-1.5">
+											<AccessButton
+												on:click={() => {
+													savedAccessGrants = structuredClone(shownNote.access_grants ?? []);
+													showAccessControlModal = true;
+												}}
+												disabled={note?.user_id !== $user?.id && $user?.role !== 'admin'}
+											/>
+										</div>
+									{/if}
 								{:else}
-									<div class="shrink-0 text-xs text-gray-500 px-2 py-1">
+									<div class="shrink-0 text-xs text-base-500 px-2 py-1">
 										{$i18n.t('Read-Only Access')}
 									</div>
 								{/if}
@@ -1243,31 +1442,59 @@ ${content}
 							}}
 						>
 							<div
-								class="flex gap-0.5 items-center text-xs font-normal text-gray-500 dark:text-gray-500 w-fit"
+								class="flex gap-0.5 items-center text-xs font-normal text-base-500 dark:text-base-500 w-full"
 							>
-								<button class=" flex items-center gap-1 w-fit py-1 px-1.5 rounded-lg min-w-fit">
+								<div class="min-w-0 max-w-40 ps-2 pe-1">
+									<button
+										class="flex max-w-full items-center gap-1 bg-transparent text-xs text-base-500 hover:text-base-900 dark:hover:text-base-100 transition"
+										aria-expanded={showNoteTabs}
+										aria-controls="note-tabs-panel"
+										bind:this={pagesToggleElement}
+										on:click={() => {
+											showNoteTabs = !showNoteTabs;
+										}}
+										><span class="sr-only">{$i18n.t('Toggle pages')}</span><span class="truncate"
+											>{activePage?.id === 'main' && activePage.inherit_note_title !== false
+												? note.title || $i18n.t('Untitled')
+												: activePage?.title}</span
+										><ChevronDown className="size-3 shrink-0" /></button
+									>
+								</div>
+								<div class=" flex items-center gap-1 w-fit py-1 px-1.5 rounded-lg min-w-fit">
 									<!-- check for same date, yesterday, last week, and other -->
 
-									{#if dayjs(note.created_at / 1000000).isSame(dayjs(), 'day')}
+									{#if dayjs(note.created_at / 1000000)
+										.locale($i18n.language)
+										.isSame(dayjs().locale($i18n.language), 'day')}
 										<span
-											>{dayjs(note.created_at / 1000000).format($i18n.t('[Today at] h:mm A'))}</span
+											>{dayjs(note.created_at / 1000000)
+												.locale($i18n.language)
+												.format($i18n.t('[Today at] h:mm A'))}</span
 										>
-									{:else if dayjs(note.created_at / 1000000).isSame(dayjs().subtract(1, 'day'), 'day')}
+									{:else if dayjs(note.created_at / 1000000)
+										.locale($i18n.language)
+										.isSame(dayjs().locale($i18n.language).subtract(1, 'day'), 'day')}
 										<span
-											>{dayjs(note.created_at / 1000000).format(
-												$i18n.t('[Yesterday at] h:mm A')
-											)}</span
+											>{dayjs(note.created_at / 1000000)
+												.locale($i18n.language)
+												.format($i18n.t('[Yesterday at] h:mm A'))}</span
 										>
-									{:else if dayjs(note.created_at / 1000000).isSame(dayjs().subtract(1, 'week'), 'week')}
+									{:else if dayjs(note.created_at / 1000000)
+										.locale($i18n.language)
+										.isAfter(dayjs().subtract(7, 'day'), 'day')}
 										<span
-											>{dayjs(note.created_at / 1000000).format(
-												$i18n.t('[Last] dddd [at] h:mm A')
-											)}</span
+											>{dayjs(note.created_at / 1000000)
+												.locale($i18n.language)
+												.format($i18n.t('[Last] dddd [at] h:mm A'))}</span
 										>
 									{:else}
-										<span>{dayjs(note.created_at / 1000000).format($i18n.t('DD/MM/YYYY'))}</span>
+										<span
+											>{dayjs(note.created_at / 1000000)
+												.locale($i18n.language)
+												.format('L')}</span
+										>
 									{/if}
-								</button>
+								</div>
 
 								{#if editor}
 									<div class="flex items-center gap-1 px-1 min-w-fit">
@@ -1287,139 +1514,278 @@ ${content}
 						</div>
 					</div>
 
-					<div
-						class=" flex-1 w-full h-full overflow-auto px-3 relative flex flex-col"
-						id="note-content-container"
-					>
-						{#if noteAttachmentFiles.length > 0}
-							<div class="shrink-0 flex flex-wrap gap-1.5 px-0.5 pt-1.5 pb-2">
-								{#each noteAttachmentFiles as file, fileIdx (file?.id ?? file?.itemId ?? file?.url ?? fileIdx)}
-									<FileItem
-										item={file}
-										name={file.name}
-										type={file.type}
-										size={file?.size}
-										loading={file.status === 'uploading'}
-										dismissible={versionIdx === null && note?.write_access}
-										edit={true}
-										small={true}
-										modal={['file', 'collection'].includes(file?.type ?? '')}
-										className="w-56 max-w-full"
-										colorClassName="bg-gray-50/60 dark:bg-white/[0.03] border border-gray-100/80 dark:border-white/5"
-										on:dismiss={() => {
-											if (!note) return;
-											files = files.filter((item) => item !== file);
-											note.data.files = files;
-											if (editor) {
-												editor.storage.files = files;
-											}
-											changeDebounceHandler();
-										}}
-									/>
-								{/each}
+					{#if previousPage}
+						{@const recoveryPage = previousPage}
+						<div
+							role="status"
+							class="mx-3 mt-2 mb-1 flex items-center gap-3 rounded-xl bg-base-50 px-3 py-1.5 text-xs text-base-600 dark:bg-base-850 dark:text-base-300"
+						>
+							<span class="min-w-0 flex-1"
+								>{$i18n.t(
+									'A page changed elsewhere. Your previous text is available to download.'
+								)}</span
+							>
+							<button
+								type="button"
+								class="shrink-0 text-base-900 transition hover:underline dark:text-base-100"
+								on:click={() =>
+									saveAs(
+										new Blob([recoveryPage.content.md], { type: 'text/markdown' }),
+										`${recoveryPage.title}.md`
+									)}>{$i18n.t('Download')}</button
+							>
+							<button
+								type="button"
+								class="shrink-0 text-base-500 transition hover:text-base-900 dark:text-base-400 dark:hover:text-base-100"
+								on:click={() => (previousPage = null)}>{$i18n.t('Dismiss')}</button
+							>
+						</div>
+					{/if}
+					<div class="relative flex min-h-0 flex-1">
+						<NotePanel
+							bind:show={showNoteTabs}
+							ariaLabel={$i18n.t('Pages')}
+							side="left"
+							panelWidth={280}
+							minWidth={180}
+							closeOnDragBelowMinWidth={false}
+							resizerId="note-tabs-resizer"
+							storageKey={`note-tabs-width:${$user?.id}`}
+							floating
+						>
+							<NoteTabs
+								onClose={async () => {
+									showNoteTabs = false;
+									await tick();
+									pagesToggleElement?.focus();
+								}}
+								pages={note.data.pages.map((page) =>
+									page.id === 'main' && page.inherit_note_title !== false
+										? { ...page, title: shownNote.title || $i18n.t('Untitled') }
+										: page
+								)}
+								activeId={activePageId}
+								editable={note.write_access}
+								busy={pageBusy}
+								onSelect={async (pageId) => {
+									await selectPage(pageId);
+									if ($mobile) showNoteTabs = false;
+								}}
+								onAction={pageAction}
+								onCopyLink={async (pageId) => {
+									await copyToClipboard(
+										`${window.location.origin}/notes/${id}?page=${encodeURIComponent(pageId)}`
+									);
+									toast.success($i18n.t('Copied link to clipboard'));
+								}}
+								onDownload={(pageId, format) => downloadHandler(format, pageId)}
+							/>
+						</NotePanel>
+						<div class="relative min-w-0 flex-1 h-full flex flex-col">
+							<div
+								class="min-w-0 flex-1 h-full overflow-auto px-3 pb-32 relative flex flex-col"
+								id="note-content-container"
+								bind:this={noteContent}
+								role="tabpanel"
+								aria-label={activePage?.id === 'main' && activePage.inherit_note_title !== false
+									? note.title || $i18n.t('Untitled')
+									: activePage?.title}
+							>
+								{#if showSource}
+									<textarea
+										class="pt-2 flex-1 min-h-[12rem] w-full resize-none bg-transparent text-sm outline-hidden [field-sizing:content]"
+										aria-label={$i18n.t('Markdown')}
+										placeholder={$i18n.t('Write something...')}
+										readonly={!note?.write_access}
+										bind:value={sourceText}
+										on:input={() => editor?.commands.setContent(marked.parse(sourceText))}
+									></textarea>
+								{/if}
+								<div
+									class:hidden={showSource}
+									use:commentSurface={{
+										resource_type: 'note',
+										resource_id: shownNote.id,
+										target_type: 'note_page',
+										target_id: activePageId,
+										surface_id: activePageId,
+										content_hash: () =>
+											shownNote.write_access
+												? contentHash(noteCommentText(activePage.content))
+												: savedCommentHashes[activePageId],
+										toolbar_id: selectionCommentsEnabled ? `note-${note.id}-formatting` : undefined,
+										prepare: flushActivePage,
+										onComment: (target) =>
+											(currentNoteComments = {
+												resource_type: 'note',
+												resource_id: shownNote.id,
+												...target
+											})
+									}}
+								>
+									{#each [activePage] as renderedPage (`${note.id}:${renderedPage.id}:${renderedPage.generation}:${autoFormat}`)}
+										<RichTextInput
+											{autoFormat}
+											bind:this={inputElement}
+											on:editor={(event) => {
+												editor = event.detail;
+												focusOpenedNote(event.detail);
+											}}
+											id={`note-${note.id}-${renderedPage.id}`}
+											className="input-prose-sm ps-4 pe-0.5 pt-2 flex-1 min-h-[12rem]"
+											json={true}
+											bind:value={renderedPage.content.json}
+											html={editorHtml}
+											documentId={activeDocumentId}
+											bind:cursorTarget
+											collaboration={true}
+											socket={$socket}
+											user={$user}
+											dragHandle={true}
+											link={true}
+											image={true}
+											attachments={true}
+											placeholder={$i18n.t('Write something...')}
+											editable={note?.write_access}
+											onComment={selectionCommentsEnabled ? commentOnSelection : null}
+											onSelectionUpdate={({ editor }) => {
+												const { from, to } = editor.state.selection;
+												const selectedText = editor.state.doc.textBetween(from, to, ' ');
+
+												if (selectedText.length === 0) {
+													selectedContent = null;
+												} else {
+													selectedContent = {
+														text: selectedText,
+														from: from,
+														to: to
+													};
+												}
+											}}
+											onChange={(content) => {
+												renderedPage.content.json = content.json;
+												renderedPage.content.html = content.html;
+												renderedPage.content.md = content.md;
+											}}
+											fileHandler={true}
+											onFileDrop={(currentEditor, files, pos) =>
+												inputFilesHandler(files, currentEditor, pos)}
+											onFilePaste={() => {}}
+											on:paste={(event) => {
+												const e = event.detail.event || event;
+												const pasted = e instanceof ClipboardEvent ? Array.from(e.clipboardData?.files ?? []) : [];
+												if (pasted.length) {
+													e.preventDefault();
+													inputFilesHandler(pasted);
+												}
+											}}
+										/>
+									{/each}
+								</div>
+							</div>
+						</div>
+						{#if note}
+							<!-- The composer keeps its position; expanding only grows the conversation above it. -->
+							<!-- Collapsed, it floats over the page on the same fade as the folder composer. -->
+							<!-- It sits on the whole row, so the pages panel doesn't shift it. -->
+							<div
+								class="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col {noteChatExpanded
+									? ''
+									: 'bg-linear-to-t from-base-0 from-40% to-transparent pt-8 dark:from-base-900'}"
+							>
+								{#if noteChatExpanded}
+									<!-- The fade stays at the composer's height, so text beside the open chat stays readable. -->
+									<div
+										class="absolute inset-x-0 bottom-0 h-36 bg-linear-to-t from-base-0 from-40% to-transparent dark:from-base-900"
+									></div>
+								{/if}
+								<div class="relative flex justify-center">
+									<!-- Side padding lives on the column so the composer keeps its box in both states. -->
+									<div
+										class="pointer-events-auto flex w-full max-w-3xl flex-col rounded-t-3xl border border-b-0 {noteChatExpanded
+											? 'h-[min(60dvh,36rem)] border-base-100/40 bg-base-0 pt-1.5 dark:border-base-800/25 dark:bg-base-900'
+											: 'border-transparent'}"
+									>
+										{#if !noteChatExpanded}
+											<button
+												type="button"
+												class="mb-0.5 ms-3 flex max-w-full items-center gap-1 self-start rounded-lg px-1.5 py-0.5 text-xs text-base-500 transition hover:text-base-800 dark:text-base-400 dark:hover:text-base-100"
+												aria-expanded="false"
+												bind:this={noteChatExpandButtonElement}
+												on:click={async () => {
+													noteChatExpanded = true;
+													await tick();
+													if (!$mobile && document.activeElement === document.body)
+														noteChatMessageInput?.focus({ preventScroll: true });
+												}}
+											>
+												<ChevronUp className="size-3 shrink-0" strokeWidth="2" />
+												<span class="truncate"
+													>{noteChats.find((chat) => chat.id === noteChatId)?.title ||
+														$i18n.t('Chat')}</span
+												>
+												<span class="sr-only">{$i18n.t('Expand')}</span></button
+											>
+										{/if}
+										<div class="flex min-h-0 flex-1 flex-col">
+											{#if !noteChatLoading && (noteChatId || noteChatDraftKey)}
+												{#key note.id}
+													<Chat
+														embedded={true}
+														chatIdProp={noteChatId ?? ''}
+														embeddedChats={noteChats}
+														embeddedDraftKey={noteChatDraftKey}
+														suggestedPrompts={noteChatSuggestedPrompts}
+														selectedText={selectedContent?.text ?? ''}
+														notePageId={activePageId}
+														noteFiles={noteAttachmentFiles}
+														embeddedCollapsed={!noteChatExpanded}
+														embeddedInset
+														onRecordedAudio={noteAudioHandler}
+														bind:messageInput={noteChatMessageInput}
+														onCollapseEmbedded={async () => {
+															noteChatExpanded = false;
+															await tick();
+															if (document.activeElement === document.body)
+																noteChatExpandButtonElement?.focus();
+														}}
+														onBeforeNoteSubmit={async () => {
+															noteChatExpanded = true;
+															await flushActivePage();
+														}}
+														onInsertToNote={note?.write_access
+															? (content) => inputElement?.insertContent(content)
+															: null}
+														onNewEmbeddedChat={createNoteChat}
+														onCreateEmbeddedChat={createNoteChatOnFirstMessage}
+														onSelectEmbeddedChat={(chatId) => {
+															if (!chatId || chatId === noteChatId) return;
+															noteChatId = chatId;
+															noteChatDraftKey = '';
+														}}
+														onDeleteEmbeddedChat={deleteNoteChat}
+														onEmbeddedChatTitle={(chatId, title) => {
+															noteChats = noteChats.map((chat) =>
+																chat.id === chatId
+																	? {
+																			...chat,
+																			title,
+																			chat: {
+																				...(chat.chat ?? {}),
+																				title
+																			}
+																		}
+																	: chat
+															);
+														}}
+													/>
+												{/key}
+											{/if}
+										</div>
+									</div>
+								</div>
 							</div>
 						{/if}
-
-						<RichTextInput
-							bind:this={inputElement}
-							bind:editor
-							id={`note-${note.id}`}
-							className="input-prose-sm px-0.5 flex-1 min-h-[12rem]"
-							json={true}
-							bind:value={note.data.content.json}
-							html={editorHtml}
-							documentId={`note:${note.id}`}
-							collaboration={true}
-							socket={$socket}
-							user={$user}
-							dragHandle={true}
-							link={true}
-							image={true}
-							{files}
-							placeholder={$i18n.t('Write something...')}
-							editable={versionIdx === null && note?.write_access}
-							onSelectionUpdate={({ editor }) => {
-								const { from, to } = editor.state.selection;
-								const selectedText = editor.state.doc.textBetween(from, to, ' ');
-
-								if (selectedText.length === 0) {
-									selectedContent = null;
-								} else {
-									selectedContent = {
-										text: selectedText,
-										from: from,
-										to: to
-									};
-								}
-							}}
-							onChange={(content) => {
-								if (!note) return;
-								lastLocalContentChangeAt = Date.now();
-								note.data.content.html = content.html;
-								note.data.content.md = content.md;
-
-								if (editor) {
-									wordCount = editor.storage.characterCount.words();
-									charCount = editor.storage.characterCount.characters();
-								}
-							}}
-							fileHandler={true}
-							onFileDrop={(currentEditor, files, pos) => {
-								files.forEach(async (file) => {
-									const fileItem = await inputFileHandler(file).catch((): null => {
-										return null;
-									});
-
-									if (fileItem?.type === 'image') {
-										// If the file is an image, insert it directly
-										currentEditor
-											.chain()
-											.insertContentAt(pos, {
-												type: 'image',
-												attrs: {
-													src: `data://${fileItem.id}`
-												}
-											})
-											.focus()
-											.run();
-									}
-								});
-							}}
-							onFilePaste={() => {}}
-							on:paste={async (event) => {
-								const e = event.detail.event;
-								const clipboardData = e.clipboardData || window.clipboardData;
-								console.log('Clipboard data:', clipboardData);
-
-								if (clipboardData && clipboardData.items) {
-									console.log('Clipboard data items:', clipboardData.items);
-									for (const item of clipboardData.items) {
-										console.log('Clipboard item:', item);
-										if (item.type.indexOf('image') !== -1) {
-											const blob = item.getAsFile();
-											const fileItem = await inputFileHandler(blob);
-
-											if (editor && fileItem?.type === 'image') {
-												editor
-													?.chain()
-													.insertContentAt(editor.state.selection.$anchor.pos, {
-														type: 'image',
-														attrs: {
-															src: `data://${fileItem.id}` // Use data URI for the image
-														}
-													})
-													.focus()
-													.run();
-											}
-										} else if (item?.kind === 'file') {
-											const file = item.getAsFile();
-											await inputFileHandler(file);
-											e.preventDefault();
-										}
-									}
-								}
-							}}
-						/>
 					</div>
 				</div>
 			{:else}
@@ -1429,73 +1795,5 @@ ${content}
 				</div>
 			{/if}
 		</div>
-		{#if recording}
-			<div class="absolute z-50 bottom-0 right-0 p-3.5 flex select-none">
-				<div class="flex-1 w-full">
-					<VoiceRecording
-						bind:recording
-						className="p-1 w-full max-w-full"
-						transcribe={false}
-						displayMedia={displayMediaRecord}
-						echoCancellation={false}
-						noiseSuppression={false}
-						onCancel={() => {
-							recording = false;
-							displayMediaRecord = false;
-						}}
-						onConfirm={(data) => {
-							if (data?.file) {
-								uploadFileHandler(data?.file);
-							}
-
-							recording = false;
-							displayMediaRecord = false;
-						}}
-					/>
-				</div>
-			</div>
-		{/if}
-	</Pane>
-	<NotePanel bind:show={showNoteChat}>
-		{#if noteChatLoading}
-			<div class="flex h-full items-center justify-center">
-				<Spinner className="size-5" />
-			</div>
-		{:else if noteChatId || noteChatDraftKey}
-			<Chat
-				embedded={true}
-				chatIdProp={noteChatId ?? ''}
-				embeddedChats={noteChats}
-				embeddedDraftKey={noteChatDraftKey}
-				suggestedPrompts={noteChatSuggestedPrompts}
-				selectedText={selectedContent?.text ?? ''}
-				onInsertToNote={insertHandler}
-				onNewEmbeddedChat={createNoteChat}
-				onCreateEmbeddedChat={createNoteChatOnFirstMessage}
-				onSelectEmbeddedChat={(chatId) => {
-					if (!chatId || chatId === noteChatId) return;
-					noteChatId = chatId;
-					noteChatDraftKey = '';
-				}}
-				onDeleteEmbeddedChat={deleteNoteChat}
-				onEmbeddedChatTitle={(chatId, title) => {
-					noteChats = noteChats.map((chat) =>
-						chat.id === chatId
-							? {
-									...chat,
-									title,
-									chat: {
-										...(chat.chat ?? {}),
-										title
-									}
-								}
-							: chat
-					);
-				}}
-				onCloseEmbedded={() => {
-					showNoteChat = false;
-				}}
-			/>
-		{/if}
-	</NotePanel>
-</PaneGroup>
+	</div>
+</div>

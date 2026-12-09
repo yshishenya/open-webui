@@ -163,7 +163,7 @@
 
 			if (items) {
 				const existingIds = new Set(items.map((item) => item.id));
-				const newItems = pageItems.filter((item) => !existingIds.has(item.id));
+				const newItems = pageItems.filter((item: KnowledgeListItem) => !existingIds.has(item.id));
 				items = [...items, ...newItems];
 			} else {
 				items = pageItems;
@@ -201,15 +201,15 @@
 					<Spinner />
 				</div>
 			{:else if items.length === 0}
-				<div class="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+				<div class="py-4 text-center text-sm text-base-500 dark:text-base-400">
 					{$i18n.t('No knowledge bases found.')}
 				</div>
 			{:else}
 				{#each items as item, idx (item.id)}
 					<div
-						class=" h-[1.6875rem] px-2 rounded-xl w-full text-left flex justify-between items-center text-[13px] font-normal hover:bg-gray-50/40 hover:text-gray-900 dark:hover:bg-gray-800/40 dark:hover:text-gray-100 {idx ===
+						class=" h-[1.6875rem] px-2 rounded-xl w-full text-start flex justify-between items-center text-[0.8125rem] font-normal hover:bg-base-50/40 hover:text-base-900 dark:hover:bg-base-800/40 dark:hover:text-base-100 {idx ===
 						selectedIdx
-							? ' bg-gray-50/40 dark:bg-gray-800/40 dark:text-gray-100 selected-command-option-button'
+							? ' bg-base-50/40 dark:bg-base-800/40 dark:text-base-100 selected-command-option-button'
 							: ''}"
 					>
 						<button
@@ -231,8 +231,10 @@
 							}}
 							data-selected={idx === selectedIdx}
 						>
-							<div class="w-full text-left text-black dark:text-gray-100 flex items-center gap-1">
-								<Tooltip content={$i18n.t('Collection')} placement="top">
+							<div
+								class="w-full text-start text-base-1000 dark:text-base-100 flex items-center gap-1"
+							>
+								<Tooltip content={$i18n.t('Knowledge Base')} placement="top">
 									<Database className="size-3.5" />
 								</Tooltip>
 
@@ -241,7 +243,7 @@
 									placement="top-start"
 									className="flex flex-1 min-w-0"
 								>
-									<div class="line-clamp-1 flex-1 text-[13px]">
+									<div class="line-clamp-1 flex-1 text-[0.8125rem]">
 										{decodeString(item?.name)}
 									</div>
 								</Tooltip>
@@ -250,8 +252,9 @@
 
 						<Tooltip content={$i18n.t('Show Files')} placement="top">
 							<button
+								aria-label={$i18n.t('Show Files')}
 								type="button"
-								class=" ml-2 opacity-50 hover:opacity-100 transition"
+								class=" ms-2 opacity-50 hover:opacity-100 transition"
 								on:click={() => {
 									if (selectedItem && selectedItem.id === item.id) {
 										selectedItem = null;
@@ -270,19 +273,19 @@
 					</div>
 
 					{#if selectedItem && selectedItem.id === item.id}
-						<div class="pl-3 mb-1 flex flex-col gap-0.5">
+						<div class="ps-3 mb-1 flex flex-col gap-0.5">
 							{#if selectedFileItems === null && selectedFileItemsTotal === null}
 								<div class=" py-1 flex justify-center">
 									<Spinner className="size-3" />
 								</div>
 							{:else if selectedFileItemsTotal === 0}
-								<div class=" text-xs text-gray-500 dark:text-gray-400 italic py-0.5 px-2">
+								<div class=" text-xs text-base-500 dark:text-base-400 italic py-0.5 px-2">
 									{$i18n.t('No files in this knowledge base.')}
 								</div>
 							{:else}
 								{#each selectedFileItems as file (file.id)}
 									<button
-										class=" h-[1.6875rem] px-2 rounded-xl w-full text-left flex justify-between items-center text-[13px] font-normal hover:bg-gray-50/40 hover:text-gray-900 dark:hover:bg-gray-800/40 dark:hover:text-gray-100"
+										class=" h-[1.6875rem] px-2 rounded-xl w-full text-start flex justify-between items-center text-[0.8125rem] font-normal hover:bg-base-50/40 hover:text-base-900 dark:hover:bg-base-800/40 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											console.log(file);
@@ -294,7 +297,7 @@
 										}}
 									>
 										<div class=" flex items-center gap-1.5">
-											<Tooltip content={$i18n.t('Collection')} placement="top">
+											<Tooltip content={$i18n.t('File')} placement="top">
 												<DocumentPage className="size-3.5" />
 											</Tooltip>
 
@@ -302,7 +305,7 @@
 												content={decodeString(file?.meta?.name ?? file.filename)}
 												placement="top-start"
 											>
-												<div class="line-clamp-1 flex-1 text-[13px]">
+												<div class="line-clamp-1 flex-1 text-[0.8125rem]">
 													{decodeString(file?.meta?.name ?? file.filename)}
 												</div>
 											</Tooltip>

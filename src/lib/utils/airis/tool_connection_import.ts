@@ -46,10 +46,12 @@ export const parseToolConnectionImport = (text: string): ToolServerConnection =>
 		throw new Error('Please select a valid JSON file');
 	if (
 		data.auth_type &&
-		!['none', 'bearer', 'session', 'system_oauth', 'oauth_2.1', 'oauth_2.1_static'].includes(
+		!['none', 'bearer', 'session', 'system_oauth', 'oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd'].includes(
 			String(data.auth_type)
 		)
 	)
+		throw new Error('Please select a valid JSON file');
+	if (data.forward_cookies !== undefined && typeof data.forward_cookies !== 'boolean')
 		throw new Error('Please select a valid JSON file');
 	if (data.headers !== undefined) parseConnectionHeaders(JSON.stringify(data.headers));
 	if (data.spec_type === 'json') parseToolSpec(String(data.spec ?? ''));

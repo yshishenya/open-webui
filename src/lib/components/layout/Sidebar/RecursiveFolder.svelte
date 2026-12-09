@@ -1,31 +1,82 @@
+<script context="module">
+	/** @type {(() => void) | null} */
+	let closeActiveHoverPreview = null;
+
+	/** @param {() => void} closePreview */
+	const activateHoverPreview = (closePreview) => {
+		if (closeActiveHoverPreview !== closePreview) {
+			closeActiveHoverPreview?.();
+			closeActiveHoverPreview = closePreview;
+		}
+	};
+	// Drag data can't be read until the drop
+	/** @type {string | null} */
+	let draggedFolderId = null;
+	/** A section of the folder list being dragged; it lands beside top-level folders. */
+	/** @type {string | null} */
+	let draggedSectionId = null;
+	export const getDraggedSectionId = () => draggedSectionId;
+	/** @param {string | null} id */
+	export const setDraggedSectionId = (id) => (draggedSectionId = id);
+</script>
+
 <script>
+	import FolderTaskCount from '$lib/components/tasks/FolderTaskCount.svelte';
 	import { getContext, createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
 
 	const i18n = getContext('i18n');
+	const appLayout = getContext('appLayout');
 	const dispatch = createEventDispatcher();
-
+	import { LinkPreview } from 'bits-ui';
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
 	import { goto } from '$app/navigation';
+	import { navigating, page } from '$app/stores';
 	import { toast } from 'svelte-sonner';
 
-	import { mobile, selectedFolder, showSidebar, user } from '$lib/stores';
+	import {
+		activeChatTabId,
+		chatId,
+		chatTabRequest,
+		config,
+		machines,
+		mobile,
+		selectedFolder,
+		settings,
+		showSidebar,
+		user
+	} from '$lib/stores';
+	import {
+		folderStates,
+		folderChatPageKey,
+		loadFolderChatPage,
+		loadFolderDetails,
+		setFolderSidebarPage,
+		updateFolderChatLists,
+		markFolderRead,
+		updateFolderDetails,
+		removeFolderState,
+		isCancelledFolderRequest
+	} from '$lib/stores/folderStates';
+	import { pendingChatRequest } from '$lib/stores/chatCache';
+	import { refreshFolderChatLists } from '$lib/stores/chatList';
+	import { hasDirectory, sortFolders } from '$lib/utils/folders';
+	import { updateNoteFolderIdById } from '$lib/apis/notes';
+	import { createNoteHandler } from '$lib/components/notes/utils';
+	import dayjs from '$lib/dayjs';
 
 	import {
 		deleteFolderById,
 		updateFolderIsExpandedById,
 		updateFolderById,
 		updateFolderParentIdById,
-		getFolderById,
 		createNewFolder,
-		getSharedFolderChats,
 		markFolderChatsReadById
 	} from '$lib/apis/folders';
 	import {
 		getChatById,
 		getChatsByFolderId,
-		getChatListByFolderId,
 		updateChatFolderIdById,
 		importChats
 	} from '$lib/apis/chats';
@@ -35,14 +86,17 @@
 	import Collapsible from '../../common/Collapsible.svelte';
 	import DragGhost from '$lib/components/common/DragGhost.svelte';
 
-	import FolderIcon from './icons/Folder.svelte';
+	import FolderIcon from '$lib/components/icons/Folder.svelte';
+	import Shared from './icons/Shared.svelte';
+	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import MoreHorizontal from './icons/MoreHorizontal.svelte';
 
 	import ChatItem from './ChatItem.svelte';
+	import FolderHoverPreview from './FolderHoverPreview.svelte';
 	import FolderMenu from './Folders/FolderMenu.svelte';
-	import FolderShareModal from './Folders/FolderShareModal.svelte';
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import FolderModal from './Folders/FolderModal.svelte';
+	import FolderShareModal from './Folders/FolderShareModal.svelte';
 	import Emoji from '$lib/components/common/Emoji.svelte';
 
 	/** @type {import('$lib/utils/airis/frontend-contracts').FolderRegistry} */
@@ -64,12 +118,20 @@
 	export let onDelete = () => {};
 	/** @type {(event: import('$lib/utils/airis/frontend-contracts').FolderMoveEvent) => void} */
 	export let onItemMove = () => {};
+	/** @type {(id: string, targetId: string, position: 'before' | 'after') => void} */
+	export let onReorder = () => {};
+	/** Whether the list lets one folder be placed beside another, e.g. within the same group.
+	 * @type {(id: string, targetId: string) => boolean} */
+	export let canReorder = () => true;
 	/** @type {(counts: Record<string, number>) => void} */
 	export let onFolderUnreadCounts = () => {};
 
-	let folderElement;
 	const lifetime = { active: true };
+	let folderElement;
+	/** @type {HTMLElement} */
+	let rowElement;
 
+	let openPreview = false;
 	let showFolderModal = false;
 	let showShareModal = false;
 	let edit = false;
@@ -78,9 +140,20 @@
 	let createSubFolderParentId = null;
 
 	let draggedOver = false;
+	let dropPosition = 'inside';
 	let dragged = false;
 
-	let clickTimer = null;
+	$: if ($mobile || edit || dragged || parentDragged || draggedOver || showFolderModal) {
+		openPreview = false;
+	}
+
+	const closeHoverPreview = () => {
+		if (openPreview) {
+			openPreview = false;
+		}
+	};
+
+	$: if (openPreview) activateHoverPreview(closeHoverPreview);
 
 	let name = '';
 
@@ -131,7 +204,8 @@
 		}
 
 		if (typeof data?.last_read_at === 'number') {
-			folderRegistry[folderId]?.setChatReadAt?.(data.chat_id, data.last_read_at);
+			updateFolderChatLists({ id: data.chat_id, last_read_at: data.last_read_at });
+			void refreshFolderChatLists();
 		}
 	};
 
@@ -152,30 +226,73 @@
 			}
 		}
 
-		if (chats) {
-			chats = sortFolderChats(
-				chats.map((chat) =>
-					!chat.user_id || chat.user_id === $user?.id
-						? { ...chat, last_read_at: chat.updated_at }
-						: chat
-				)
-			);
+		for (const id of res.folder_ids ?? [folderId]) markFolderRead(id, $user?.id);
+		void refreshFolderChatLists();
+	};
+
+	$: isWritable = !folders[folderId]?.shared || folders[folderId]?.permission === 'write';
+
+	/** A shared folder shown at the top level, the only kind of shared folder that moves
+	 * @param {string | null} id */
+	const isSharedRoot = (id) => {
+		const folder = id ? folders[id] : null;
+		return !!folder?.shared && !(folder.parent_id && folders[folder.parent_id]);
+	};
+
+	const isDraggingShared = () => !!draggedFolderId && !!folders[draggedFolderId]?.shared;
+
+	/** @param {any} e */
+	const getDropPosition = (e) => {
+		// A section only goes beside a folder, never inside one
+		if (draggedSectionId) {
+			if (!rowElement.contains(e.target) || !canReorder(draggedSectionId, folderId))
+				return 'inside';
+			const rect = rowElement.getBoundingClientRect();
+			return e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
 		}
+		// Only folders reorder, only in manual sort; shared ones only beside other top-level folders
+		const isRoot = folders[folderId]?.parent_id === null || isSharedRoot(folderId);
+		const reorderable =
+			($settings?.folderSort ?? 'manual') === 'manual' &&
+			(isDraggingShared() ? isRoot : !folders[folderId]?.shared || isSharedRoot(folderId)) &&
+			!!draggedFolderId &&
+			canReorder(draggedFolderId, folderId);
+		if (draggedFolderId && reorderable && rowElement.contains(e.target)) {
+			const rect = rowElement.getBoundingClientRect();
+			const offset = (e.clientY - rect.top) / rect.height;
+			if (offset < 0.25) return 'before';
+			if (offset > 0.75) return 'after';
+		}
+		return 'inside';
+	};
+
+	/** Where a drop would land, or null when it's not allowed here
+	 * @param {any} e */
+	const getAllowedDrop = (e) => {
+		if (dragged || parentDragged) return null;
+		const position = getDropPosition(e);
+		// Order is personal; moving inside needs write access and never takes a shared folder
+		if (position === 'inside' && (!isWritable || isDraggingShared() || draggedSectionId))
+			return null;
+		return position;
 	};
 
 	const onDragOver = (e) => {
-		e.preventDefault();
 		e.stopPropagation();
-		if (dragged || parentDragged || folders[folderId]?.shared) {
+		const position = getAllowedDrop(e);
+		if (!position) {
+			draggedOver = false;
 			return;
 		}
+		e.preventDefault();
 		draggedOver = true;
+		dropPosition = position;
 	};
 
 	const onDrop = async (e) => {
 		e.preventDefault();
 		e.stopPropagation();
-		if (dragged || parentDragged) {
+		if (!getAllowedDrop(e)) {
 			return;
 		}
 
@@ -230,7 +347,19 @@
 
 							const { type, id, item } = data;
 
-							if (type === 'folder') {
+							if (type === 'section') {
+								draggedOver = false;
+								const position = getDropPosition(e);
+								if (position !== 'inside') onReorder(id, folderId, position);
+								return;
+							} else if (type === 'folder') {
+								const position = getDropPosition(e);
+								if (position !== 'inside') {
+									draggedOver = false;
+									onReorder(id, folderId, position);
+									return;
+								}
+
 								open = true;
 								if (id === folderId) {
 									return;
@@ -244,7 +373,20 @@
 								);
 
 								if (res) {
+									updateFolderDetails(id, res);
 									dispatch('update');
+								}
+							} else if (type === 'note') {
+								const res = await updateNoteFolderIdById(localStorage.token, id, folderId).catch(
+									(error) => {
+										toast.error(`${error}`);
+										return null;
+									}
+								);
+
+								if (res) {
+									toast.success($i18n.t('Note moved successfully'));
+									void refreshFolderChatLists();
 								}
 							} else if (type === 'chat') {
 								open = true;
@@ -275,7 +417,7 @@
 										});
 								}
 
-								if (chat) {
+								if (chat && chat.folder_id !== folderId) {
 									// Move the chat
 									const res = await updateChatFolderIdById(
 										localStorage.token,
@@ -286,6 +428,7 @@
 										return null;
 									});
 
+									if (res) updateFolderChatLists(res, folderId);
 									onItemMove({
 										originFolderId: chat.folder_id,
 										targetFolderId: folderId,
@@ -294,6 +437,7 @@
 
 									if (res) {
 										dispatch('update');
+										void refreshFolderChatLists();
 									}
 								}
 							}
@@ -315,7 +459,7 @@
 
 	const onDragLeave = (e) => {
 		e.preventDefault();
-		if (dragged || parentDragged) {
+		if (dragged || parentDragged || !isWritable) {
 			return;
 		}
 
@@ -344,6 +488,7 @@
 		event.dataTransfer.setData('application/x-open-webui-drag', '');
 
 		dragged = true;
+		draggedFolderId = folderId;
 		folderElement.style.opacity = '0.5'; // Optional: Visual cue to show it's being dragged
 	};
 
@@ -359,65 +504,22 @@
 
 		folderElement.style.opacity = '1'; // Reset visual cue after drag
 		dragged = false;
+		draggedFolderId = null;
 	};
 
 	onMount(async () => {
 		open = folders[folderId].is_expanded;
 		folderRegistry[folderId] = {
 			setFolderItems,
-			upsertChat: (chat) => {
-				if (chat.folder_id && chat.folder_id !== folderId) {
-					return;
-				}
-
-				pendingUpsertChats = mergeFolderChats(pendingUpsertChats, [chat]);
-				if (open || chats) {
-					chats = mergeFolderChats(chats ?? [], [chat]);
-				}
-			},
-			setChatActive: (chatId, active) => {
-				if (chats) {
-					let found = false;
-					chats = sortFolderChats(
-						chats.map((chat) => {
-							if (chat.id !== chatId) {
-								return chat;
-							}
-							found = true;
-							return { ...chat, active };
-						})
-					);
+			setChatActive: /** @param {string} id */ (id) => {
+				const found = chats?.some((chat) => chat.id === id) ?? false;
 					return found;
-				}
-				return false;
 			},
-			setChatReadAt: (chatId, lastReadAt) => {
-				if (chats) {
-					let found = false;
-					chats = sortFolderChats(
-						chats.map((chat) => {
-							if (chat.id !== chatId) {
-								return chat;
-							}
-							found = true;
-							return { ...chat, last_read_at: lastReadAt };
-						})
-					);
+			setChatReadAt: /** @param {string} id */ (id) => {
+				const found = chats?.some((chat) => chat.id === id) ?? false;
 					return found;
-				}
-				return false;
 			},
-			setAllChatsRead: () => {
-				if (chats) {
-					chats = sortFolderChats(
-						chats.map((chat) =>
-							!chat.user_id || chat.user_id === $user?.id
-								? { ...chat, last_read_at: chat.updated_at }
-								: chat
-						)
-					);
-				}
-			}
+			setAllChatsRead: () => markFolderRead(folderId, $user?.id)
 		};
 		if (folderElement) {
 			folderElement.addEventListener('dragover', onDragOver);
@@ -441,6 +543,12 @@
 
 	onDestroy(() => {
 		lifetime.active = false;
+		delete folderRegistry[folderId];
+
+		if (closeActiveHoverPreview === closeHoverPreview) {
+			closeActiveHoverPreview = null;
+		}
+
 		if (folderElement) {
 			folderElement.removeEventListener('dragover', onDragOver);
 			folderElement.removeEventListener('drop', onDrop);
@@ -463,6 +571,7 @@
 		);
 
 		if (res) {
+			removeFolderState(folderId);
 			toast.success($i18n.t('Folder deleted successfully'));
 			onDelete(folderId);
 		}
@@ -470,14 +579,14 @@
 
 	/** @param {import('$lib/apis/folders').FolderForm} form @returns {Promise<boolean>} */
 	const updateHandler = async ({ name, meta, data }) => {
-		if (!name?.trim()) {
+		name = name?.trim();
+		if (!name) {
 			toast.error($i18n.t('Folder name cannot be empty.'));
 			return false;
 		}
 
 		const currentName = folders[folderId].name;
 
-		name = name.trim();
 		folders[folderId].name = name;
 
 		const res = await updateFolderById(localStorage.token, folderId, {
@@ -492,6 +601,7 @@
 		});
 
 		if (res) {
+			updateFolderDetails(folderId, res);
 			folders[folderId].name = name;
 			if (data) {
 				folders[folderId].data = data;
@@ -501,16 +611,19 @@
 			toast.success($i18n.t('Folder updated successfully'));
 
 			if ($selectedFolder?.id === folderId) {
-				const folder = await getFolderById(localStorage.token, folderId).catch((error) => {
+				const folder = await loadFolderDetails(localStorage.token, folderId, true).catch(
+					(error) => {
 					toast.error(`${error}`);
 					return null;
-				});
+					}
+				);
 
 				if (folder) {
 					await selectedFolder.set(folder);
 				}
 			}
 			dispatch('update');
+			return true;
 		}
 		return Boolean(res);
 	};
@@ -531,103 +644,92 @@
 		}, 500);
 	};
 
-	const SIDEBAR_CHATS_PAGE_SIZE = 10;
-	/** @type {any[] | null} */
+	/** @type {import('$lib/stores/folderStates').FolderChat[] | null} */
 	let chats = null;
 	let chatsPage = 1;
 	let hasMoreChats = false;
 	let chatsLoading = false;
 	let queuedReload = false;
-	let pendingUpsertChats = [];
+	let wasOpen = false;
 
-	/** @returns {Promise<void>} */
-	export const setFolderItems = async (append = false) => {
-		await tick();
-		if (open && chatsLoading) {
-			if (!append) {
-				queuedReload = true;
+	$: {
+		const folderState = $folderStates[folderId];
+		chatsPage = folderState?.sidebarPage ?? 1;
+		const pages = Array.from(
+			{ length: chatsPage },
+			(_, index) => folderState?.chatPages[folderChatPageKey({ page: index + 1 })]
+		);
+		chats = pages.some(Boolean)
+			? mergeFolderChats(
+					[],
+					pages.flatMap((page) => page?.chats ?? [])
+				)
+			: null;
+		hasMoreChats = pages.at(-1)?.has_more ?? false;
 			}
+
+	export const setFolderItems = async (append = false, refresh = true) => {
+		if (!open) return;
+		if (chatsLoading) {
+			if (refresh) queuedReload = true;
 			return;
 		}
-
-		if (open) {
-			// Always use getSharedFolderChats so owners also see chats
-			// created by users who have write access to this folder.
-			const nextPage = append ? chatsPage + 1 : 1;
 			chatsLoading = true;
 			try {
-				const res = await getSharedFolderChats(localStorage.token, folderId, {
-					page: nextPage
-				});
-				const nextChats = res?.chats ?? [];
-				const merged = append ? mergeFolderChats(chats ?? [], nextChats) : nextChats;
-				chats = mergeFolderChats(merged, pendingUpsertChats);
-				pendingUpsertChats = pendingUpsertChats.filter(
-					(pendingChat) => !nextChats.some((chat) => chat.id === pendingChat.id)
+			const nextPage = append ? chatsPage + 1 : chatsPage;
+			await Promise.all(
+				Array.from({ length: append ? 1 : nextPage }, (_, index) =>
+					loadFolderChatPage(
+						localStorage.token,
+						folderId,
+						{ page: append ? nextPage : index + 1 },
+						!append && refresh
+					)
+				)
 				);
-				chatsPage = nextPage;
-				hasMoreChats = res?.has_more ?? nextChats.length === SIDEBAR_CHATS_PAGE_SIZE;
-			} catch {
-				// Fallback to regular API
-				const fallback = await getChatListByFolderId(localStorage.token, folderId, nextPage).catch(
-					(error) => {
-						toast.error(`${error}`);
-						return null;
-					}
-				);
-				if (!fallback) return;
-				const fallbackChats = fallback ?? [];
-				const merged = append ? mergeFolderChats(chats ?? [], fallbackChats) : fallbackChats;
-				chats = mergeFolderChats(merged, pendingUpsertChats);
-				pendingUpsertChats = pendingUpsertChats.filter(
-					(pendingChat) => !fallbackChats.some((chat) => chat.id === pendingChat.id)
-				);
-				chatsPage = nextPage;
-				hasMoreChats = (fallback?.length ?? 0) === SIDEBAR_CHATS_PAGE_SIZE;
+			if (append) setFolderSidebarPage(folderId, nextPage);
+		} catch (error) {
+			if (!isCancelledFolderRequest(error)) toast.error(`${error}`);
 			} finally {
 				chatsLoading = false;
 				if (queuedReload) {
 					queuedReload = false;
-					setFolderItems();
+				void setFolderItems();
 				}
 			}
-		} else if (!open) {
-			chats = null;
-			chatsPage = 1;
-			hasMoreChats = false;
-			queuedReload = false;
-		}
 	};
 
-	$: if (open && chats === null) {
-		setFolderItems();
+	$: if (open !== wasOpen) {
+		wasOpen = open;
+		if (open) void setFolderItems(false, false);
 	}
 
-	const shouldIgnoreRowClick = (target) => {
-		return target instanceof Element && !!target.closest('button, a, input, [role="menu"]');
-	};
+	$: current = $navigating?.to
+		? $navigating.to.params?.folderId === folderId
+		: $selectedFolder?.id === folderId &&
+			!$activeChatTabId &&
+			!($pendingChatRequest && $pendingChatRequest.id === $page.params.id);
 
 	const openFolderHandler = async () => {
-		const folder = await getFolderById(localStorage.token, folderId).catch((error) => {
-			toast.error(`${error}`);
-			return null;
-		});
-
-		if (folder) {
-			await selectedFolder.set({ ...folders[folderId], ...folder });
-		}
-
-		await goto(`/folders/${folderId}`);
-
-		if ($mobile) {
-			showSidebar.set(!$showSidebar);
-		}
+		await goto(`/folders/${folderId}`, { keepFocus: true });
+		if ($mobile) showSidebar.set(false);
 	};
-	$: if (!open && chats !== null) {
-		chats = null;
-		chatsPage = 1;
-		hasMoreChats = false;
-	}
+
+	const newNoteHandler = async () => {
+		const note = await createNoteHandler(
+			dayjs().locale($i18n.language).format('YYYY-MM-DD'),
+			'',
+			'',
+			folderId
+		);
+		if (!note) return;
+
+		if (appLayout?.openPageTab)
+			appLayout.openPageTab({ href: `/notes/${note.id}`, label: note.title });
+		else await goto(`/notes/${note.id}`);
+		if ($mobile) showSidebar.set(false);
+		void refreshFolderChatLists(folderId);
+	};
 
 	const renameHandler = async () => {
 		console.log('Edit');
@@ -663,12 +765,11 @@
 
 	/** @param {import('$lib/apis/folders').FolderForm} form @returns {Promise<boolean>} */
 	const createSubFolderHandler = async ({ name, meta, data, parent_id }) => {
-		if (!name?.trim()) {
+		name = name?.trim();
+		if (!name) {
 			toast.error($i18n.t('Folder name cannot be empty.'));
 			return false;
 		}
-
-		name = name.trim();
 
 		const res = await createNewFolder(localStorage.token, {
 			name,
@@ -682,7 +783,10 @@
 
 		if (res) {
 			toast.success($i18n.t('Folder created successfully'));
+			open = true;
+			isExpandedUpdateDebounceHandler();
 			dispatch('update');
+			return true;
 		}
 		return Boolean(res);
 	};
@@ -695,7 +799,7 @@
 		deleteHandler();
 	}}
 >
-	<div class=" text-sm text-gray-700 dark:text-gray-300 flex-1 line-clamp-3 mb-2">
+	<div class=" text-sm text-base-700 dark:text-base-300 flex-1 line-clamp-3 mb-2">
 		<!-- {$i18n.t('This will delete <strong>{{NAME}}</strong> and <strong>all its contents</strong>.', {
 				NAME: folders[folderId].name
 			})} -->
@@ -705,14 +809,22 @@
 		})}
 	</div>
 
-	<div class="flex items-center gap-1.5">
-		<input type="checkbox" bind:checked={deleteFolderContents} />
+	{#if showDeleteConfirm}<FolderTaskCount {folderId} />{/if}
 
-		<div class="text-xs text-gray-500">
+	<div class="flex items-center gap-1.5">
+		<input
+			aria-label={$i18n.t('Delete all contents inside this folder')}
+			type="checkbox"
+			bind:checked={deleteFolderContents}
+		/>
+
+		<div class="text-xs text-base-500">
 			{$i18n.t('Delete all contents inside this folder')}
 		</div>
 	</div>
 </DeleteConfirmDialog>
+
+<FolderShareModal bind:show={showShareModal} folder={folders[folderId]} />
 
 <FolderModal bind:show={showFolderModal} edit={true} {folderId} onSubmit={updateHandler} />
 
@@ -722,14 +834,14 @@
 	onSubmit={createSubFolderHandler}
 />
 
-<FolderShareModal bind:show={showShareModal} folder={folders[folderId]} />
-
 {#if dragged && x && y}
 	<DragGhost {x} {y}>
-		<div class=" bg-black/80 backdrop-blur-2xl px-2 py-1 rounded-lg w-fit max-w-40">
-			<div class="flex items-center gap-1">
-				<FolderIcon className="size-3.5" strokeWidth="1.5" />
-				<div class=" text-xs text-white line-clamp-1">
+		<div
+			class="w-fit max-w-40 rounded-lg bg-base-0/95 px-2.5 py-1.5 text-xs text-base-600 shadow-sm ring-1 ring-base-1000/5 dark:bg-base-850/95 dark:text-base-300 dark:ring-base-0/10"
+		>
+			<div class="flex items-center gap-1.5">
+				<FolderIcon className="size-3.5 shrink-0" strokeWidth="2" />
+				<div class="min-w-0 truncate">
 					{folders[folderId].name}
 				</div>
 			</div>
@@ -737,10 +849,22 @@
 	</DragGhost>
 {/if}
 
-<div bind:this={folderElement} class="relative {className}" draggable={!folders[folderId]?.shared}>
-	{#if draggedOver}
+<div
+	bind:this={folderElement}
+	class="relative {className}"
+	role="listitem"
+	draggable={!folders[folderId]?.shared || isSharedRoot(folderId)}
+>
+	{#if draggedOver && dropPosition === 'inside'}
 		<div
-			class="absolute top-0 left-0 w-full h-full rounded-xs bg-gray-100/50 dark:bg-gray-700/20 bg-opacity-50 dark:bg-opacity-10 z-50 pointer-events-none touch-none"
+			class="pointer-events-none absolute inset-0 z-50 touch-none bg-base-1000/[0.02] ring-1 ring-inset ring-base-1000/10 dark:bg-base-0/[0.02] dark:ring-base-0/10"
+		></div>
+	{:else if draggedOver}
+		<div
+			class="pointer-events-none absolute inset-x-1 z-50 h-px rounded-[1px] bg-base-800/20 dark:bg-base-200/20 {dropPosition ===
+			'before'
+				? 'top-0'
+				: 'bottom-0'}"
 		></div>
 	{/if}
 
@@ -753,47 +877,27 @@
 		}}
 	>
 		<div class="w-full group">
+			<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 			<div
+				bind:this={rowElement}
 				id="folder-{folderId}-button"
-				class="relative w-full py-1 px-1.5 rounded-xl flex items-center gap-1.5 hover:bg-gray-50/40 dark:hover:bg-gray-800/40 transition {$selectedFolder?.id ===
-				folderId
-					? 'bg-gray-100/80 dark:bg-gray-850/50 selected'
-					: ''}"
-				on:dblclick={() => {
-					if (folders[folderId]?.shared && folders[folderId]?.permission !== 'write') return;
-					if (clickTimer) {
-						clearTimeout(clickTimer); // cancel the single-click action
-						clickTimer = null;
-					}
-					renameHandler();
-				}}
-				role="button"
-				tabindex="0"
-				on:click={async (e) => {
-					if (shouldIgnoreRowClick(e.target)) return;
-					if (clickTimer) {
-						clearTimeout(clickTimer);
-						clickTimer = null;
-					}
-
-					clickTimer = setTimeout(async () => {
-						await openFolderHandler();
-						clickTimer = null;
-					}, 100); // 100ms delay (typical double-click threshold)
-				}}
-				on:keydown={(e) => {
-					if (e.currentTarget !== e.target) return;
-					if (e.key === 'Enter' || e.key === ' ') {
-						e.preventDefault();
-						openFolderHandler();
-					}
-				}}
-				on:pointerup={(e) => {
-					e.stopPropagation();
-				}}
+				class="relative w-full py-1 px-1.5 rounded-xl flex items-center gap-1.5 transition {current
+					? ($settings?.highContrastMode ?? false)
+						? 'bg-base-1000/[0.035] dark:bg-base-0/[0.06]'
+						: 'bg-base-1000/[0.035] dark:bg-base-0/[0.045]'
+					: 'hover:bg-base-100 dark:hover:bg-base-900'}"
+				on:click|stopPropagation
 			>
 				<button
-					class="text-gray-600 dark:text-gray-400 transition-all p-1 hover:bg-gray-50/40 dark:hover:bg-gray-800/40 rounded-lg"
+					class="text-base-600 dark:text-base-400 transition-all {($settings?.highContrastMode ??
+					false)
+						? 'p-[0.3125rem]'
+						: 'p-1'} hover:bg-base-100 dark:hover:bg-base-900 rounded-lg"
+					aria-label={open
+						? $i18n.t('Collapse {{name}}', { name: folders[folderId]?.name })
+						: $i18n.t('Expand {{name}}', { name: folders[folderId]?.name })}
+					id="folder-{folderId}-expand-button"
+					aria-expanded={open}
 					on:click={(e) => {
 						e.stopPropagation();
 						e.stopImmediatePropagation();
@@ -806,7 +910,7 @@
 							<Emoji className="size-3.5" shortCode={folders[folderId].meta.icon} />
 						</div>
 
-						<div class="hidden group-hover:flex transition-all p-[1px]">
+						<div class="hidden group-hover:flex transition-all p-[0.0625rem]">
 							{#if open}
 								<ChevronDown className=" size-3" strokeWidth="1.5" />
 							{:else}
@@ -815,10 +919,10 @@
 						</div>
 					{:else}
 						<div class="flex group-hover:hidden transition-all">
-							<FolderIcon className="size-3.5" strokeWidth="1.5" />
+							<FolderIcon className="size-3.5" strokeWidth="2" />
 						</div>
 
-						<div class="hidden group-hover:flex transition-all p-[1px]">
+						<div class="hidden group-hover:flex transition-all p-[0.0625rem]">
 							{#if open}
 								<ChevronDown className=" size-3" strokeWidth="1.5" />
 							{:else}
@@ -828,14 +932,23 @@
 					{/if}
 				</button>
 
-				<div class="translate-y-[0.5px] flex min-w-0 flex-1 items-center gap-1.5 pr-6 text-start">
+				<div class="flex min-w-0 flex-1 self-stretch items-center gap-1.5 text-start">
 					{#if edit}
 						<input
+							aria-label={$i18n.t('Rename')}
 							id="folder-{folderId}-input"
 							type="text"
 							bind:value={name}
-							on:blur={() => {
-								console.log('Blur');
+							on:blur={(e) => {
+								// Opening the folder focuses its composer while a rename is in progress.
+								// A composer the user pressed is active; one focused by the page is not.
+								const input = e.currentTarget;
+								const composer = e.relatedTarget?.closest('[data-composer-id]');
+								if (composer && !composer.matches(':active')) {
+									setTimeout(() => input.focus());
+									return;
+								}
+
 								updateHandler({ name });
 								edit = false;
 							}}
@@ -848,41 +961,113 @@
 								e.stopPropagation();
 							}}
 							on:keydown={(e) => {
+								if (e.isComposing || e.keyCode === 229) return;
 								if (e.key === 'Enter') {
-									updateHandler({ name });
-									edit = false;
+									e.currentTarget.blur();
 								}
 							}}
-							class="w-full h-full bg-transparent outline-hidden"
+							class="w-full h-full pe-6 bg-transparent outline-hidden"
 						/>
 					{:else}
-						<div class="min-w-0 truncate">
-							{folders[folderId].name}
-						</div>
-
-						{#if !folders[folderId]?.shared && (folders[folderId]?.unread_count ?? 0) > 0}
-							<div
-								class="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-md bg-sky-500/10 px-1 text-[10px] font-semibold leading-4 text-sky-600 dark:bg-sky-400/10 dark:text-sky-300"
-								title={$i18n.t('Unread')}
+						<LinkPreview.Root
+							openDelay={300}
+							closeDelay={0}
+							disabled={$mobile || dragged || parentDragged || draggedOver}
+							bind:open={openPreview}
+						>
+							<LinkPreview.Trigger
+								href={`/folders/${folderId}`}
+								draggable="false"
+								class="flex min-w-0 flex-1 self-stretch -my-1 -ms-1.5 ps-1.5 items-center gap-1.5 pe-6"
+								ondblclick={(e) => {
+									if (!isWritable || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+									renameHandler();
+								}}
+								onclick={(e) => {
+									openPreview = false;
+									e.stopPropagation();
+									if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+									e.preventDefault();
+									// A double click's second click only renames.
+									if (e.detail < 2) openFolderHandler();
+								}}
+								onkeydown={(e) => {
+									if (e.currentTarget !== e.target) return;
+									if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+										e.preventDefault();
+										openFolderHandler();
+									}
+								}}
 							>
-								{formatUnreadCount(folders[folderId].unread_count)}
-							</div>
-						{/if}
+								<div class="min-w-0 truncate">
+									{folders[folderId].name}
+								</div>
+
+								{#if folders[folderId]?.machine_id}
+									<div
+										class="min-w-0 shrink-[2] translate-y-[0.03125rem] truncate text-xs text-base-400 dark:text-base-500"
+										title={folders[folderId].directory || undefined}
+									>
+										{($machines ?? []).find(({ id }) => id === folders[folderId].machine_id)
+											?.name || $i18n.t('Machine')}
+									</div>
+								{/if}
+
+								{#if isSharedRoot(folderId)}
+									<Tooltip
+										content={`${$i18n.t('Shared')}${folders[folderId].owner_name ? ` · ${folders[folderId].owner_name}` : ''}`}
+										className="flex shrink-0 text-base-400 dark:text-base-500"
+									>
+										<Shared className="size-3.5" strokeWidth="1.75" />
+									</Tooltip>
+								{/if}
+
+								{#if !folders[folderId]?.shared && (folders[folderId]?.unread_count ?? 0) > 0}
+									<div
+										class="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-md bg-sky-500/10 px-1 text-[0.625rem] font-semibold leading-4 text-sky-600 dark:bg-sky-400/10 dark:text-sky-300"
+										title={$i18n.t('Unread or waiting for approval')}
+									>
+										{formatUnreadCount(folders[folderId].unread_count)}
+									</div>
+								{/if}
+							</LinkPreview.Trigger>
+							{#if openPreview}
+								<FolderHoverPreview
+									folder={folders[folderId]}
+									{isWritable}
+									onEdit={() => {
+										openPreview = false;
+										showFolderModal = true;
+									}}
+								/>
+							{/if}
+						</LinkPreview.Root>
 					{/if}
 				</div>
 
-				{#if !folders[folderId]?.shared || folders[folderId]?.permission === 'write'}
-					<button
-						class="absolute z-10 right-2 invisible group-hover:visible self-center flex items-center dark:text-gray-300"
+				{#if isWritable}
+					<div
+						class="absolute z-10 end-2 hover-reveal pointer-coarse:opacity-100! pointer-coarse:pointer-events-auto! self-center flex items-center dark:text-base-300"
+						role="presentation"
+						on:pointerdown={() => (openPreview = false)}
 					>
 						<FolderMenu
+							onNewChat={async () => {
+								if ($selectedFolder?.id !== folderId) await openFolderHandler();
+								if ($page.params.folderId === folderId || $selectedFolder?.id === folderId)
+									chatTabRequest.set({ folderId });
+								if ($mobile) showSidebar.set(false);
+							}}
+							onNewNote={($config?.features?.enable_notes ?? false) &&
+							($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true))
+								? newNoteHandler
+								: null}
 							onEdit={() => {
 								showFolderModal = true;
 							}}
-							onShare={() => {
-								showShareModal = true;
-							}}
 							onDelete={() => {
+								// Closing a directory is not a reason to lose its chats.
+								deleteFolderContents = !hasDirectory(Object.values(folders), folderId);
 								showDeleteConfirm = true;
 							}}
 							onExport={() => {
@@ -893,90 +1078,132 @@
 								showCreateSubFolderModal = true;
 							}}
 							onMarkAllRead={markAllReadHandler}
+							onShare={$user?.role === 'admin' ||
+							(folders[folderId]?.user_id === $user?.id && $user?.permissions?.sharing?.folders)
+								? () => (showShareModal = true)
+								: null}
 						>
 							<div
-								class="flex size-5 items-center justify-center self-center dark:hover:text-white transition m-0 touch-auto"
+								class="flex {($settings?.highContrastMode ?? false)
+									? 'size-6'
+									: 'size-5'} items-center justify-center self-center dark:hover:text-base-0 transition m-0 touch-auto"
 							>
 								<MoreHorizontal className="size-3.5" strokeWidth="2" />
 							</div>
 						</FolderMenu>
-					</button>
+					</div>
 				{/if}
 			</div>
 		</div>
 
 		<div slot="content" class="w-full">
-			{#if (folders[folderId]?.childrenIds ?? []).length > 0 || (chats ?? []).length > 0 || hasMoreChats}
+			{#if (folders[folderId]?.childrenIds ?? []).length > 0 || chats !== null || hasMoreChats || chatsLoading}
 				<div
-					class="ml-3 pl-1 mt-[1px] flex flex-col overflow-y-auto scrollbar-hidden border-s border-gray-100 dark:border-gray-900"
+					class="ms-3 ps-1 mt-[0.0625rem] flex flex-col overflow-y-auto scrollbar-hidden border-s border-base-100 dark:border-base-900"
 				>
 					{#if folders[folderId]?.childrenIds}
-						{@const children = folders[folderId]?.childrenIds
-							.map((id) => folders[id])
-							.sort((a, b) =>
-								a.name.localeCompare(b.name, undefined, {
-									numeric: true,
-									sensitivity: 'base'
-								})
+						{@const children = sortFolders(
+							folders[folderId].childrenIds.map((id) => folders[id]),
+							$settings?.folderOrder?.[folderId],
+							$settings?.folderSort
 							)}
 
-						{#each children as childFolder (`${folderId}-${childFolder.id}`)}
-							<svelte:self
-								bind:folderRegistry
-								{folders}
-								folderId={childFolder.id}
-								{shiftKey}
-								parentDragged={dragged}
-								{onItemMove}
-								{onDelete}
-								{onFolderUnreadCounts}
-								on:import={(e) => {
-									dispatch('import', e.detail);
-								}}
-								on:update={(e) => {
-									dispatch('update', e.detail);
-								}}
-								on:change={(e) => {
-									dispatch('change', e.detail);
-								}}
-							/>
-						{/each}
+						{#if children.length > 0}
+							<div role="list">
+								{#each children as childFolder (`${folderId}-${childFolder.id}`)}
+									<svelte:self
+										bind:folderRegistry
+										{folders}
+										folderId={childFolder.id}
+										{shiftKey}
+										parentDragged={dragged || parentDragged}
+										{onItemMove}
+										{onReorder}
+										{canReorder}
+										{onDelete}
+										{onFolderUnreadCounts}
+										on:import={(e) => {
+											dispatch('import', e.detail);
+										}}
+										on:update={(e) => {
+											dispatch('update', e.detail);
+										}}
+										on:change={(e) => {
+											dispatch('change', e.detail);
+										}}
+									/>
+								{/each}
+							</div>
+						{/if}
 					{/if}
 
-					{#each chats ?? [] as chat (chat.id)}
-						<ChatItem
-							id={chat.id}
-							title={chat.title}
-							createdAt={chat.created_at}
-							updatedAt={chat.updated_at}
-							lastReadAt={chat.last_read_at}
-							active={chat.active ?? false}
-							ownerName={folders[folderId]?.shared ? (chat.owner_name ?? null) : null}
-							ownerUserId={folders[folderId]?.shared && chat.owner_name ? chat.user_id : null}
-							readonly={chat.user_id !== $user?.id}
-							{shiftKey}
-							onReadStateChange={applyReadState}
-							on:change={(e) => {
-								dispatch('change', e.detail);
-							}}
-						/>
-					{/each}
+					{#if chats === null && chatsLoading}
+						<div class="flex gap-1 px-2 py-1.5" aria-label={$i18n.t('Loading')}>
+							<span class="size-1 rounded-full bg-base-400 animate-pulse dark:bg-base-600"></span>
+							<span
+								class="size-1 rounded-full bg-base-400 animate-pulse [animation-delay:150ms] dark:bg-base-600"
+							></span>
+							<span
+								class="size-1 rounded-full bg-base-400 animate-pulse [animation-delay:300ms] dark:bg-base-600"
+							></span>
+						</div>
+					{/if}
+
+					{#if chats !== null && chats.length === 0 && !chatsLoading}
+						<div class="px-2 py-0.5 text-[0.6875rem] text-base-400 dark:text-base-600">
+							{$i18n.t('No chats')}
+						</div>
+					{/if}
+
+					{#if (chats ?? []).length > 0}
+						<div role="list">
+							{#each chats ?? [] as chat (chat.id)}
+								<div role="listitem">
+									<ChatItem
+										id={chat.id}
+										title={chat.title}
+										{folderId}
+										createdAt={chat.created_at}
+										updatedAt={chat.updated_at}
+										lastReadAt={chat.last_read_at}
+										active={chat.active ?? false}
+										pendingApproval={chat.pending_approval ?? false}
+										ownerName={chat.owner_name ?? null}
+										participants={chat.participants ?? []}
+										ownerUserId={folders[folderId]?.showOwnerInfo ||
+										folders[folderId]?.shared ||
+										chat.user_id !== $user?.id
+											? chat.user_id
+											: null}
+										readonly={chat.user_id !== $user?.id}
+										canMove={folders[folderId]?.user_id === $user?.id}
+										canRename={folders[folderId]?.user_id === $user?.id}
+										{shiftKey}
+										onReadStateChange={applyReadState}
+										on:change={(e) => {
+											dispatch('change', e.detail);
+										}}
+									/>
+								</div>
+							{/each}
+						</div>
+					{/if}
 
 					{#if hasMoreChats}
 						<button
-							class="w-full px-2 py-0.5 text-left text-[11px] text-gray-400 transition hover:text-gray-700 disabled:cursor-not-allowed dark:text-gray-600 dark:hover:text-gray-300"
+							class="w-full px-2 py-0.5 text-start text-[0.6875rem] text-base-400 transition hover:text-base-700 disabled:cursor-not-allowed dark:text-base-600 dark:hover:text-base-300"
 							disabled={chatsLoading}
 							on:click={() => setFolderItems(true)}
 						>
 							{#if chatsLoading}
-								<div class="flex gap-1 px-2 py-1.5" aria-label="Loading">
-									<span class="size-1 rounded-full bg-gray-400 animate-pulse dark:bg-gray-600"
+								<div class="flex gap-1 px-2 py-1.5" aria-label={$i18n.t('Loading')}>
+									<span class="size-1 rounded-full bg-base-400 animate-pulse dark:bg-base-600"
 									></span>
 									<span
-										class="size-1 rounded-full bg-gray-400 animate-pulse [animation-delay:150ms] dark:bg-gray-600"
+										class="size-1 rounded-full bg-base-400 animate-pulse [animation-delay:150ms] dark:bg-base-600"
 									></span>
 									<span
-										class="size-1 rounded-full bg-gray-400 animate-pulse [animation-delay:300ms] dark:bg-gray-600"
+										class="size-1 rounded-full bg-base-400 animate-pulse [animation-delay:300ms] dark:bg-base-600"
 									></span>
 								</div>
 							{:else}
@@ -984,18 +1211,6 @@
 							{/if}
 						</button>
 					{/if}
-				</div>
-			{/if}
-
-			{#if chats === null && chatsLoading}
-				<div class="flex gap-1 px-2 py-1.5" aria-label="Loading">
-					<span class="size-1 rounded-full bg-gray-400 animate-pulse dark:bg-gray-600"></span>
-					<span
-						class="size-1 rounded-full bg-gray-400 animate-pulse [animation-delay:150ms] dark:bg-gray-600"
-					></span>
-					<span
-						class="size-1 rounded-full bg-gray-400 animate-pulse [animation-delay:300ms] dark:bg-gray-600"
-					></span>
 				</div>
 			{/if}
 		</div>

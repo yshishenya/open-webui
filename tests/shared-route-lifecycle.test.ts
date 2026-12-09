@@ -77,7 +77,7 @@ const load = (token = '') => {
 		clone = vi.fn(async () => ({ id: 'copy' }));
 	const destroys: (() => void)[] = [];
 	const context = {
-		$page: { params: { id: 'old' } },
+		$page: { params: { id: 'old' }, url: new URL('https://fixture.test/s/old') },
 		$config: { features: { enable_direct_connections: false } },
 		$settings: {} as Settings,
 		getContext: () => ({}),
@@ -105,7 +105,7 @@ const load = (token = '') => {
 	});
 	const route = runInNewContext(
 		code(`(() => {
-	const convertMessagesToHistory=${helper('convertMessagesToHistory')}; const createMessagesList=${helper('createMessagesList')};
+	const sanitizeHistory=${helper('sanitizeHistory')}; const convertMessagesToHistory=${helper('convertMessagesToHistory')}; const createMessagesList=${helper('createMessagesList')};
 	const tick=async()=>{messages=createMessagesList(history,history.currentId)};
 	let canClone=true; ${script};
 	return {load:loadSharedChat,clone:cloneSharedChat,state:()=>({chat,user,title,history,selectedModels,loaded}),

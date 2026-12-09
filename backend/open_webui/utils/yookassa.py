@@ -123,9 +123,8 @@ class YooKassaClient:
         for attempt in range(1, max_attempts + 1):
             try:
                 log.debug(
-                    "YooKassa %s %s (attempt %s/%s)",
+                    "YooKassa %s (attempt %s/%s)",
                     method_upper,
-                    url,
                     attempt,
                     max_attempts,
                 )
@@ -138,7 +137,7 @@ class YooKassaClient:
                         timeout=DEFAULT_TIMEOUT,
                     ) as response:
                         response_text = await response.text()
-                        log.debug("YooKassa response: %s", response_text)
+                        log.debug("YooKassa response status: %s", response.status)
 
                         if response.status >= 400:
                             raise YooKassaRequestError(
@@ -179,7 +178,7 @@ class YooKassaClient:
             except YooKassaRequestError as e:
                 request_error = e
             except Exception as e:
-                log.exception("Unexpected error in YooKassa request")
+                log.error("Unexpected error in YooKassa request (%s)", type(e).__name__)
                 raise YooKassaRequestError(
                     "Unexpected YooKassa request error",
                     response_text=str(e),
@@ -189,12 +188,10 @@ class YooKassaClient:
             if request_error.retryable and attempt < max_attempts:
                 delay = self._retry_delay_seconds(attempt)
                 log.warning(
-                    "Retryable YooKassa error during %s %s (source=%s, status=%s, code=%s), retrying in %.2fs (%s/%s)",
+                    "Retryable YooKassa error during %s (source=%s, status=%s), retrying in %.2fs (%s/%s)",
                     method_upper,
-                    endpoint,
                     request_error.source,
                     request_error.status_code,
-                    request_error.error_code,
                     delay,
                     attempt,
                     max_attempts,
@@ -203,13 +200,10 @@ class YooKassaClient:
                 continue
 
             log.error(
-                "YooKassa request failed for %s %s (source=%s, status=%s, code=%s): %s",
+                "YooKassa request failed for %s (source=%s, status=%s)",
                 method_upper,
-                endpoint,
                 request_error.source,
                 request_error.status_code,
-                request_error.error_code,
-                request_error.response_text,
             )
             raise request_error
 
@@ -281,7 +275,7 @@ class YooKassaClient:
             idempotence_key=resolved_idempotence_key,
         )
 
-        log.info(f"Created payment {response.get('id')} for {amount} {currency}")
+        log.info("Created payment")
         return response
 
     async def get_payment(self, payment_id: str) -> Dict[str, Any]:
@@ -328,7 +322,7 @@ class YooKassaClient:
             idempotence_key=idempotence_key,
         )
 
-        log.info(f"Captured payment {payment_id}")
+        log.info("Captured payment")
         return response
 
     async def cancel_payment(self, payment_id: str) -> Dict[str, Any]:
@@ -349,7 +343,7 @@ class YooKassaClient:
             idempotence_key=idempotence_key,
         )
 
-        log.info(f"Canceled payment {payment_id}")
+        log.info("Canceled payment")
         return response
 
     async def create_refund(
@@ -391,7 +385,7 @@ class YooKassaClient:
             idempotence_key=idempotence_key,
         )
 
-        log.info(f"Created refund for payment {payment_id}: {amount} {currency}")
+        log.info("Created refund")
         return response
 
     async def get_refund(self, refund_id: str) -> Dict[str, Any]:

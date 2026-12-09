@@ -1,4 +1,16 @@
 <script lang="ts">
+	import { withListFocus } from '$lib/utils/listFocus';
+	import type { WorkspaceContext } from '$lib/types';
+	import { getPageContext } from '$lib/utils/page';
+	const { goto } = getPageContext();
+
+	import CommentsDropdown from '$lib/components/comments/CommentsDropdown.svelte';
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
+	let listElement: HTMLElement;
+	let searchInput: HTMLInputElement;
+	let comments: CommentsRequest | null = null;
+	import WorkspaceAccessModal from './common/WorkspaceAccessModal.svelte';
+	let accessModal: WorkspaceAccessModal;
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 	import { toast } from 'svelte-sonner';
@@ -7,18 +19,18 @@
 
 	dayjs.extend(relativeTime);
 
-	import { goto } from '$app/navigation';
-	import { onMount, getContext, tick, onDestroy } from 'svelte';
+	import { onMount, getContext, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
-	import { WEBUI_NAME, user, workspaceActions } from '$lib/stores';
+	import { WEBUI_NAME, config, user } from '$lib/stores';
 
 	import {
 		createNewPrompt,
 		deletePromptById,
 		togglePromptById,
 		getPromptItems,
-		getPromptTags
+		getPromptTags,
+		getPrompts
 	} from '$lib/apis/prompts';
 	import { capitalizeFirstLetter, slugify, copyToClipboard } from '$lib/utils';
 
@@ -29,13 +41,16 @@
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Modal from '../common/Modal.svelte';
 	import PromptEditor from './Prompts/PromptEditor.svelte';
-	import Search from '../icons/Search.svelte';
+	import Icon from '$lib/components/chat/FileNav/Icon.svelte';
 	import Spinner from '../common/Spinner.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
+	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
+	import SplitCreateButton from '$lib/components/common/SplitCreateButton.svelte';
+	import ProfilePreview from '$lib/components/channel/Messages/Message/ProfilePreview.svelte';
+	import ProfileImage from '$lib/components/chat/Messages/ProfileImage.svelte';
 	import XMark from '../icons/XMark.svelte';
 	import GarbageBin from '../icons/GarbageBin.svelte';
-	import ViewSelector from './common/ViewSelector.svelte';
-	import TagSelector from './common/TagSelector.svelte';
+	import CommunityDiscover from './common/CommunityDiscover.svelte';
 	import Badge from '$lib/components/common/Badge.svelte';
 	import Switch from '../common/Switch.svelte';
 	import Pagination from '../common/Pagination.svelte';
@@ -53,6 +68,7 @@
 	let shiftKey = false;
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
+	const { workspaceCounts } = getContext<WorkspaceContext>('workspace');
 	let promptsImportInputElement: HTMLInputElement;
 	let loaded = false;
 
@@ -83,18 +99,18 @@
 	let createPrompt: PromptDraft | null = null;
 	let deletePrompt: PromptRecord | null = null;
 
-	let tagsContainerElement: HTMLDivElement;
 	let viewOption = '';
 	let selectedTag = '';
 	let copiedId: string | null = null;
+	$: hasFilters = Boolean(query || viewOption || selectedTag);
+
 	let sortKey = 'updated_at';
 	let sortDirection = 'desc';
 	let openPromptMenuId: string | null = null;
 
 	let page = 1;
 
-	$: if (loaded) {
-		workspaceActions.set([
+	$: createActions = [
 			{
 				id: 'prompts-new',
 				label: $i18n.t('Create'),
@@ -113,15 +129,21 @@
 				id: 'prompts-export',
 				label: $i18n.t('Export JSON'),
 				onClick: async () => {
-					let blob = new Blob([JSON.stringify(prompts)], {
+					const _prompts = await getPrompts(localStorage.token).catch((error) => {
+						toast.error(`${error}`);
+						return null;
+					});
+					if (!_prompts) {
+						return;
+					}
+					let blob = new Blob([JSON.stringify(_prompts)], {
 						type: 'application/json'
 					});
 					saveAs(blob, `prompts-export-${Date.now()}.json`);
 				},
 				visible: $user?.role === 'admin' || $user?.permissions?.workspace?.prompts_export
 			}
-		]);
-	}
+	];
 
 	const handleSearchInput = (): void => {
 		invalidateList();
@@ -155,6 +177,7 @@
 			sortKey = key;
 			sortDirection = key === 'updated_at' ? 'desc' : 'asc';
 		}
+		page = 1;
 	};
 
 	const openPrompt = (prompt: PromptRecord): void => {
@@ -187,6 +210,7 @@
 			if (!alive || version !== listVersion) return;
 			prompts = res.items.map((item) => ({ ...item, is_active: item.is_active ?? true }));
 			total = res.total;
+			workspaceCounts.update((counts) => ({ ...counts, prompts: total }));
 			try {
 				const nextTags = await getPromptTags(localStorage.token, listController.signal);
 				if (alive && version === listVersion) tags = nextTags;
@@ -227,7 +251,7 @@
 		}
 	};
 
-	const createPromptHandler = async (prompt: PromptDraft): Promise<boolean> => {
+	const createPromptHandler = async (prompt: PromptDraft): Promise<PromptRecord | false> => {
 		if (!alive || creating || importing) return false;
 		creating = true;
 		try {
@@ -238,7 +262,7 @@
 			page = 1;
 			await getPromptList();
 			if (alive) await closeCreateModal();
-			return true;
+			return res;
 		} catch (error) {
 			if (alive) toast.error(`${error}`);
 			return false;
@@ -398,8 +422,16 @@
 			openCreateModal();
 		}
 
+		let keyboardFocusedElement: Element | null = null;
+		const onFocusIn = (event: FocusEvent) => {
+			const target = event.target as Element;
+			keyboardFocusedElement = target.matches(':focus-visible:not(input, textarea)')
+				? target
+				: null;
+		};
+
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Shift') {
+			if (event.key === 'Shift' && document.activeElement !== keyboardFocusedElement) {
 				shiftKey = true;
 			}
 		};
@@ -414,6 +446,7 @@
 			shiftKey = false;
 		};
 
+		window.addEventListener('focusin', onFocusIn);
 		window.addEventListener('keydown', onKeyDown);
 		window.addEventListener('keyup', onKeyUp);
 		window.addEventListener('blur', onBlur);
@@ -421,6 +454,7 @@
 		return () => {
 			clearTimeout(searchDebounceTimer);
 			window.removeEventListener('message', onMessage);
+			window.removeEventListener('focusin', onFocusIn);
 			window.removeEventListener('keydown', onKeyDown);
 			window.removeEventListener('keyup', onKeyUp);
 			window.removeEventListener('blur', onBlur);
@@ -434,32 +468,34 @@
 		clearTimeout(searchDebounceTimer);
 		clearTimeout(copyTimer);
 	});
+	import PageTitle from '$lib/components/common/PageTitle.svelte';
 </script>
 
-<svelte:head>
-	<title>
-		{$i18n.t('Prompts')} / {$WEBUI_NAME}
-	</title>
-</svelte:head>
+<WorkspaceAccessModal bind:this={accessModal} resourceType="prompts" onUpdated={getPromptList} />
 
-{#if loaded}
+<!-- LICENSE covers this Open WebUI browser-title identifier.
+	Do not alter, remove, obscure, or replace it except as LICENSE permits:
+	https://docs.openwebui.com/license. -->
+<PageTitle title={$i18n.t('Prompts') + ' / ' + $WEBUI_NAME} />
+
+<h1 class="sr-only">{$i18n.t('Prompts')}</h1>
+
+{#if loaded && prompts !== null}
 	<DeleteConfirmDialog
 		bind:show={showDeleteConfirm}
 		title={$i18n.t('Delete prompt?')}
-		on:confirm={() => {
-			deleteHandler(deletePrompt);
-		}}
+		on:confirm={() => deletePrompt?.id && withListFocus(listElement, deletePrompt.id, () => deleteHandler(deletePrompt))}
 	>
-		<div class=" text-sm text-gray-500 truncate">
-			{$i18n.t('This will delete')}
-			<span class="  font-normal">{deletePrompt?.command ?? ''}</span>.
+		<div class=" text-sm text-base-500 truncate">
+			{$i18n.t('This will delete')} <span class="  font-normal">{deletePrompt?.command}</span>.
 		</div>
 	</DeleteConfirmDialog>
 
 	<Modal
 		bind:show={showCreateModal}
 		size="full"
-		className="!w-[calc(100vw-2rem)] sm:!w-[calc(100vw-3rem)] lg:!w-[calc(100vw-4rem)] !max-w-[80rem] h-[min(54rem,calc(100dvh-4rem))] max-h-[calc(100dvh-4rem)] flex flex-col bg-white dark:bg-gray-900 rounded-4xl"
+		ariaLabel={createPrompt !== null ? $i18n.t('Clone Prompt') : $i18n.t('Create Prompt')}
+		className="!w-[calc(100vw-2rem)] sm:!w-[calc(100vw-3rem)] lg:!w-[calc(100vw-4rem)] !max-w-[80rem] h-[min(54rem,calc(100dvh-4rem))] max-h-[calc(100dvh-4rem)] flex flex-col bg-base-0 dark:bg-base-900 rounded-3xl"
 	>
 		{#key createPrompt}
 			<PromptEditor
@@ -484,67 +520,71 @@
 		on:change={importHandler}
 	/>
 
-	<div class="space-y-1">
-		<div class="flex h-8 w-full items-center gap-2">
-			<div class="flex min-w-0 flex-1">
-				<div class=" self-center ml-1 mr-3">
-					<Search className="size-3.5" />
-				</div>
+	<div bind:this={listElement} class="space-y-0">
+		<div class="flex h-8 w-full items-center gap-2 pb-1">
+			<!-- The same search as the Tasks and Chats lists. -->
+			<label
+				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
+			>
+				<Icon name="search" size={14} class="shrink-0" />
 				<input
-					class=" w-full text-sm pr-4 py-1 rounded-r-xl outline-hidden bg-transparent"
+					bind:this={searchInput}
+					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
+					data-focus-fallback
 					bind:value={query}
 					on:input={handleSearchInput}
 					aria-label={$i18n.t('Search Prompts')}
 					placeholder={$i18n.t('Search Prompts')}
 				/>
-
 				{#if query}
-					<div class="self-center pl-1.5 translate-y-[0.5px] rounded-l-xl bg-transparent">
 						<button
-							class="p-0.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900 transition"
+						type="button"
+						class="flex size-4 shrink-0 items-center justify-center rounded-full hover:text-base-700 dark:hover:text-base-200"
 							aria-label={$i18n.t('Clear search')}
+						on:mousedown|preventDefault
 							on:click={() => {
 								query = '';
 								handleSearchInput();
+							searchInput?.focus();
 							}}
 						>
 							<XMark className="size-3" strokeWidth="2" />
 						</button>
-					</div>
 				{/if}
-			</div>
+			</label>
 
-			<div
-				class="flex max-w-[55%] shrink-0 overflow-x-auto scrollbar-none"
-				bind:this={tagsContainerElement}
-				on:wheel={(e) => {
-					if (e.deltaY !== 0) {
-						e.preventDefault();
-						e.currentTarget.scrollLeft += e.deltaY;
-					}
-				}}
-			>
-				<div
-					class="flex w-fit gap-0.5 text-center text-sm rounded-full bg-transparent whitespace-nowrap"
-				>
-					<ViewSelector
-						bind:value={viewOption}
-						align="end"
-						onChange={async (value) => {
+			<div class="flex shrink-0 items-center gap-1">
+				<FilterMenu
+					sections={[
+						{
+							label: $i18n.t('Owner'),
+							value: viewOption,
+							items: [
+								{ value: 'created', label: $i18n.t('Created by you') },
+								{ value: 'shared', label: $i18n.t('Shared with you') }
+							],
+							onChange: (value) => {
+								viewOption = value;
 							localStorage.workspaceViewOption = value;
 							page = 1;
-							await tick();
-						}}
-					/>
-
-					{#if (tags ?? []).length > 0}
-						<TagSelector
-							bind:value={selectedTag}
-							align="end"
-							items={tags.map((tag) => ({ value: tag, label: tag }))}
+							}
+						},
+						...((tags ?? []).length > 0
+							? [
+									{
+										label: $i18n.t('Tags'),
+										value: selectedTag,
+										items: tags.map((tag) => ({ value: tag, label: tag })),
+										onChange: (value: string) => {
+											selectedTag = value;
+								page = 1;
+										}
+									}
+								]
+							: [])
+					]}
 						/>
-					{/if}
-				</div>
+				<SplitCreateButton actions={createActions} />
 			</div>
 		</div>
 
@@ -561,16 +601,16 @@
 				<Spinner className="size-5" />
 			</div>
 		{:else if (prompts ?? []).length !== 0}
-			<div class="my-1">
+			<div class="@container">
 				<div
-					class="flex w-full items-center gap-2 px-1.5 pb-0.5 text-xs text-gray-400 dark:text-gray-600"
+					class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 				>
 					<button
-						class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-left"
+						class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
 						type="button"
 						on:click={() => setSortKey('name')}
 					>
-						{$i18n.t('Title')}
+						{$i18n.t('Name')}
 						{#if sortKey === 'name'}
 							{#if sortDirection === 'asc'}
 								<ChevronUp className="size-2" />
@@ -580,10 +620,10 @@
 						{/if}
 					</button>
 
-					<div class="hidden w-44 shrink-0 md:block"></div>
+					<div class="@max-[48rem]:hidden">{$i18n.t('Owner')}</div>
 
 					<button
-						class="flex w-36 shrink-0 items-center justify-end gap-1 py-0.5 text-right"
+						class="@max-[36rem]:hidden flex min-w-0 items-center gap-1 py-0.5 text-start"
 						type="button"
 						on:click={() => setSortKey('updated_at')}
 					>
@@ -596,24 +636,18 @@
 							{/if}
 						{/if}
 					</button>
+					<span class="sr-only">{$i18n.t('Actions')}</span>
 				</div>
 
 				<div class="grid gap-y-0.5">
 					{#each prompts as prompt (prompt.id)}
+						{@const timestamp = prompt.updated_at ?? prompt.created_at}
 						<div
-							class="group flex min-h-8 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-xl px-2 py-1 text-left"
-							role="button"
-							tabindex="0"
+							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
+							role="presentation"
 							on:click={(e) => {
 								if (shouldIgnoreRowClick(e.target)) return;
 								openPrompt(prompt);
-							}}
-							on:keydown={(e) => {
-								if (e.currentTarget !== e.target) return;
-								if (e.key === 'Enter' || e.key === ' ') {
-									e.preventDefault();
-									openPrompt(prompt);
-								}
 							}}
 						>
 							<div class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
@@ -621,70 +655,73 @@
 									<div class="flex min-w-0 items-center gap-2 overflow-hidden">
 										<div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 											<Tooltip content={prompt.name} className="min-w-0" placement="top-start">
-												<div
-													class="truncate text-[13px] leading-5 text-gray-800 group-hover:underline dark:text-gray-200"
+												<a
+													href={`/workspace/prompts/${prompt.id}`}
+													class="focus-ring block truncate rounded text-[0.8125rem] leading-5 text-base-800 group-hover:underline focus-visible:underline dark:text-base-200"
+													>{prompt.name}</a
 												>
-													{prompt.name}
-												</div>
 											</Tooltip>
-
-											<div
-												class="min-w-0 max-w-[40%] shrink-0 truncate text-[11px] leading-5 text-gray-500"
-											>
-												/{prompt.command}
-											</div>
-
-											<Tooltip
-												content={dayjs((prompt.updated_at ?? prompt.created_at ?? 0) * 1000).format(
-													'LLLL'
-												)}
-											>
-												<div
-													class="shrink-0 truncate text-[11px] leading-5 text-gray-400 dark:text-gray-600"
-												>
-													{dayjs((prompt.updated_at ?? prompt.created_at ?? 0) * 1000).fromNow()}
-												</div>
-											</Tooltip>
-
 											{#if !prompt.write_access}
-												<Badge type="muted" content={$i18n.t('Read Only')} />
+												<Badge type="subtle" content={$i18n.t('Read Only')} />
 											{/if}
 										</div>
 									</div>
 
+									<div class="mt-0.5 min-w-0">
 									{#if prompt.content}
 										<Tooltip content={prompt.content} className="min-w-0" placement="top-start">
-											<div
-												class="mt-0.5 truncate text-[0.6875rem] leading-4 text-gray-400 dark:text-gray-600"
-											>
+												<div class="truncate text-xs leading-4 text-base-500 dark:text-base-400">
 												{prompt.content}
 											</div>
 										</Tooltip>
 									{/if}
 								</div>
 							</div>
-
-							<div
-								class="hidden max-w-44 shrink-0 self-center truncate text-right text-[11px] leading-5 text-gray-500 dark:text-gray-500 md:block"
-							>
-								<Tooltip
-									content={prompt?.user?.email ?? $i18n.t('Deleted User')}
-									className="min-w-0"
-									placement="top-start"
-								>
-									<div class="truncate">
-										{capitalizeFirstLetter(
-											prompt?.user?.name ?? prompt?.user?.email ?? $i18n.t('Deleted User')
-										)}
-									</div>
-								</Tooltip>
 							</div>
 
-							<div class="ml-2 flex shrink-0 flex-row items-center self-center">
+							<div class="@max-[48rem]:hidden min-w-0 text-xs text-base-600 dark:text-base-400">
+								<ProfilePreview
+									user={prompt?.user ?? null}
+									side="bottom"
+									className="w-full min-w-0"
+							>
+									<span class="flex w-full min-w-0 items-center gap-2">
+										<ProfileImage
+											src={prompt?.user?.id
+												? `/api/v1/users/${prompt.user.id}/profile/image`
+												: '/user.png'}
+											className="size-5 shrink-0 rounded-full!"
+										/>
+										<span class="min-w-0 truncate">
+											{capitalizeFirstLetter(
+												prompt?.user?.name ?? prompt?.user?.email ?? $i18n.t('Deleted User')
+											)}
+										</span>
+									</span>
+								</ProfilePreview>
+							</div>
+							{#if timestamp != null}
+							<Tooltip
+								content={dayjs(timestamp * 1000)
+									.locale($i18n.language)
+									.format('LLLL')}
+								className="@max-[36rem]:hidden min-w-0"
+							>
+								<div class="shrink-0 truncate text-xs leading-5 text-base-500 dark:text-base-400">
+									{dayjs(timestamp * 1000)
+										.locale($i18n.language)
+										.fromNow()}
+								</div>
+							</Tooltip>
+							{:else}
+								<span></span>
+							{/if}
+							<div class="flex min-w-0 items-center justify-end gap-1.5">
+								<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
 								{#if shiftKey}
 									<Tooltip content={$i18n.t('Delete')}>
 										<button
-											class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+												class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500 disabled:opacity-50 disabled:cursor-not-allowed"
 											type="button"
 											aria-label={$i18n.t('Delete')}
 											disabled={!prompt.write_access || !prompt.id || pendingIds.has(prompt.id)}
@@ -698,9 +735,10 @@
 										</button>
 									</Tooltip>
 								{:else}
+										<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
 									<Tooltip content={$i18n.t('Copy Prompt')}>
 										<button
-											class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 											type="button"
 											aria-label={$i18n.t('Copy Prompt')}
 											on:click={(e) => {
@@ -717,8 +755,22 @@
 										</button>
 									</Tooltip>
 
-									<div class="ml-0.5 flex shrink-0 flex-row items-center gap-1.5 self-center">
+											{#if prompt.id}
+											<CommentsDropdown
+												bind:view={comments}
+												showResource
+												className="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
+												resource={{ resource_type: 'prompt', resource_id: prompt.id }}
+											/>
+											{/if}
 										<PromptMenu
+												onComment={(request) => (comments = request)}
+												resourceId={prompt.id ?? undefined}
+												accessHandler={$user?.permissions?.sharing?.prompts ||
+												$user?.role === 'admin'
+													? () => { if (prompt.id) accessModal.open(prompt.id); }
+												: null}
+											writeAccess={prompt.write_access ?? false}
 											show={openPromptMenuId === prompt.id}
 											editHandler={() => {
 												goto(`/workspace/prompts/${prompt.id}`);
@@ -739,8 +791,9 @@
 											}}
 										>
 											<button
-												class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
+													data-focus-row={prompt.id}
 												aria-label={$i18n.t('Prompt Menu')}
 												on:click={(e) => {
 													e.preventDefault();
@@ -752,9 +805,10 @@
 											</button>
 										</PromptMenu>
 
-										<button
+											{#if prompt.write_access}
+										<div
 											class="flex h-6 items-center"
-											type="button"
+											role="presentation"
 											on:click={(e) => {
 												e.stopPropagation();
 												e.preventDefault();
@@ -772,10 +826,19 @@
 													on:change={() => toggleHandler(prompt)}
 												/>
 											</Tooltip>
-										</button>
+										</div>
+											{:else}
+												<Switch
+													state={prompt.is_active}
+													disabled
+													tooltip={$i18n.t('Read Only')}
+													ariaLabel={`${$i18n.t('Enabled')}: ${prompt.name}`}
+												/>
+											{/if}
 									</div>
 								{/if}
 							</div>
+						</div>
 						</div>
 					{/each}
 				</div>
@@ -788,15 +851,27 @@
 			{/if}
 		{:else if !loadError}
 			<div class="flex w-full flex-col items-center justify-center py-16 pb-24">
-				<div class="max-w-sm text-center text-gray-900 dark:text-gray-100">
-					<div class="mb-1.5 text-sm">{$i18n.t('No prompts found')}</div>
-					<div class="text-center text-xs leading-5 text-gray-500">
-						{$i18n.t('Try adjusting your search or filter to find what you are looking for.')}
+				<div class="max-w-sm text-center text-base-900 dark:text-base-100">
+					<div class="mb-1.5 text-sm">
+						{hasFilters ? $i18n.t('No prompts found') : $i18n.t('No prompts yet')}
+					</div>
+					<div class="text-center text-xs leading-5 text-base-500">
+						{hasFilters
+							? $i18n.t('Try adjusting your search or filter to find what you are looking for.')
+							: $i18n.t('Items you create or that are shared with you will appear here.')}
 					</div>
 				</div>
 			</div>
 		{/if}
 	</div>
+
+	{#if $config?.features.enable_community_sharing}
+		<CommunityDiscover
+			href="https://openwebui.com/search?type=prompt"
+			title={$i18n.t('Discover a prompt')}
+			description={$i18n.t('Discover, download, and explore custom prompts')}
+		/>
+	{/if}
 {:else}
 	<div class="w-full h-full flex justify-center items-center">
 		<Spinner className="size-5" />

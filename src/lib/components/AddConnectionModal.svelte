@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { compressImage } from '$lib/utils';
+	import { uploadFile } from '$lib/apis/files';
+	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -27,6 +30,7 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import Textarea from './common/Textarea.svelte';
+	import { normalizeTags } from '$lib/utils/tags';
 
 	export let onSubmit: ConnectionSave = () => {};
 	export let onDelete: ConnectionDelete = () => {};
@@ -36,6 +40,7 @@
 
 	export let ollama = false;
 	export let direct = false;
+	export let responses = false;
 
 	export let connection:
 		| (Pick<ModelConnection, 'url' | 'key'> & { config?: ModelConnection['config'] | null })
@@ -44,16 +49,10 @@
 	let url = '';
 	let key = '';
 	let auth_type = 'bearer';
+	let forwardCookies = false;
 
 	let connectionType = 'external';
 	let provider = '';
-	$: azure =
-		provider === 'azure' ||
-		((url.includes('azure.') || url.includes('cognitive.microsoft.com')) &&
-			!direct &&
-			provider === '' &&
-			!/\/openai\/v1(\/|$)/.test(url));
-
 	let prefixId = '';
 	let enable = true;
 	let apiVersion = '';
@@ -66,10 +65,40 @@
 
 	let modelId = '';
 	let modelIds: string[] = [];
+	let availableModelIds: string[] = [];
 
 	let loading = false;
 	let showDeleteConfirmDialog = false;
 	let showAdvanced = false;
+
+	let profileImageUrl = '';
+	let profileImageInput: HTMLInputElement;
+	const profileImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+	// Stored as a link to the uploaded file, like model profile images.
+	$: profileImageSrc = profileImageUrl
+		? profileImageUrl.startsWith('/')
+			? `${WEBUI_BASE_URL}${profileImageUrl}`
+			: profileImageUrl
+		: `${WEBUI_BASE_URL}/static/favicon.png`;
+
+	const profileImageHandler = async (event: Event): Promise<void> => {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || !profileImageTypes.includes(file.type)) return;
+
+		const currentSession = session;
+		const dataUrl = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(`${reader.result}`);
+			reader.onerror = reject;
+			reader.readAsDataURL(file);
+		});
+		// Resizing would drop GIF animation, so GIFs are kept as they are.
+		const preview =
+			file.type === 'image/gif' ? dataUrl : `${await compressImage(dataUrl, 250, 250)}`;
+		if (currentSession === session && show && !destroyed) profileImageUrl = preview;
+	};
 
 	const inputClass =
 		'bg-transparent outline-hidden placeholder:text-gray-300 dark:placeholder:text-gray-700';
@@ -100,15 +129,18 @@
 		try {
 			const parsedHeaders = parseConnectionHeaders(headers);
 			url = url.replace(/\/$/, '');
-			if (useOllama) await verifyOllamaConnection(localStorage.token, { url, key }, request.signal);
+			let result: unknown;
+			if (!useOllama) availableModelIds = [];
+			if (useOllama) result = await verifyOllamaConnection(localStorage.token, { url, key, config: { auth_type, ...(parsedHeaders ? { headers: parsedHeaders } : {}) } }, request.signal);
 			else
-				await verifyOpenAIConnection(
+				result = await verifyOpenAIConnection(
 					localStorage.token,
 					{
 						url,
 						key,
 						config: {
 							auth_type,
+							...(!direct && !ollama ? { forward_cookies: forwardCookies } : {}),
 							...(provider ? { provider } : {}),
 							...(azure ? { azure: true } : {}),
 							api_version: apiVersion,
@@ -119,6 +151,10 @@
 					direct,
 					request.signal
 				);
+			if (!destroyed && show && currentSession === session && !useOllama && !azure) {
+				const records = Array.isArray(result) ? result : result && typeof result === 'object' && 'data' in result ? result.data : undefined;
+				if (Array.isArray(records)) availableModelIds = [...new Set<string>(records.flatMap((record: unknown) => record && typeof record === 'object' && 'id' in record && typeof record.id === 'string' && record.id.trim() ? [record.id] : []))];
+			}
 			if (!destroyed && show && currentSession === session)
 				toast.success($i18n.t('Server connection verified'));
 		} catch (error) {
@@ -130,11 +166,20 @@
 	};
 	const verifyHandler = (): Promise<void> => verifyConnection(ollama);
 
-	const addModelHandler = (): void => {
-		if (modelId) {
-			modelIds = [...modelIds, modelId];
-			modelId = '';
+	const addModelHandler = () => {
+		const newModelId = modelId.trim();
+
+		if (!newModelId) {
+			return;
 		}
+
+		if (modelIds.includes(newModelId)) {
+			toast.error($i18n.t('Model ID is already added'));
+			return;
+		}
+
+		modelIds = [...modelIds, newModelId];
+		modelId = '';
 	};
 
 	const submitHandler = async (): Promise<void> => {
@@ -157,7 +202,7 @@
 					return;
 				}
 
-				if (!key && !['azure_ad', 'microsoft_entra_id'].includes(auth_type)) {
+				if (!key && auth_type === 'bearer') {
 					loading = false;
 
 					toast.error($i18n.t('Key is required'));
@@ -177,6 +222,25 @@
 			// remove trailing slash from url
 			url = url.replace(/\/$/, '');
 
+			if (profileImageUrl.startsWith('data:')) {
+				const blob = await (await fetch(profileImageUrl)).blob();
+				const uploaded = await uploadFile(
+					localStorage.token,
+					new File([blob], `profile.${blob.type.split('/')[1]}`, { type: blob.type }),
+					null,
+					false,
+					false
+				).catch((error) => {
+					toast.error(`${error}`);
+					return null;
+				});
+				if (!uploaded?.id || currentSession !== session || !show || destroyed) {
+					loading = false;
+					return;
+				}
+				profileImageUrl = `/api/v1/files/${uploaded.id}/content`;
+			}
+
 			const connection: ModelConnection = {
 				url,
 				key,
@@ -187,12 +251,14 @@
 					model_ids: modelIds,
 					connection_type: connectionType,
 					auth_type,
+					...(!direct && !ollama ? { forward_cookies: forwardCookies } : {}),
 					headers: parsedHeaders,
 					passthrough_params: parsePassthroughParams(passthroughParams),
 					...(provider ? { provider } : {}),
 					...(!ollama && azure ? { azure: true } : {}),
 					...(azure ? { api_version: apiVersion } : {}),
-					...(apiType ? { api_type: apiType } : {})
+					...(apiType ? { api_type: apiType } : {}),
+					...(profileImageUrl ? { profile_image_url: profileImageUrl } : {})
 				}
 			};
 
@@ -230,15 +296,19 @@
 		auth_type = 'bearer';
 		headers = '';
 		enable = true;
+		forwardCookies = false;
 		tags = [];
 		modelIds = [];
 		prefixId = '';
 		provider = '';
 		apiVersion = '';
-		apiType = '';
+		apiType = !connection && !ollama && responses ? 'responses' : '';
+		profileImageUrl = connection?.config?.profile_image_url ?? '';
 		passthroughParams = '';
 		connectionType = ollama ? 'local' : 'external';
 		showAdvanced = false;
+		availableModelIds = [];
+		forwardCookies = connection?.config?.forward_cookies ?? false;
 		if (connection) {
 			url = connection.url;
 			key = connection.key;
@@ -249,12 +319,12 @@
 				: '';
 
 			enable = connection.config?.enable ?? true;
-			tags = [...(connection.config?.tags ?? [])];
+			tags = normalizeTags(connection.config?.tags);
 			prefixId = connection.config?.prefix_id ?? '';
 			passthroughParams = Array.isArray(connection.config?.passthrough_params)
 				? connection.config.passthrough_params.join(', ')
 				: (connection.config?.passthrough_params ?? '');
-			modelIds = [...(connection.config?.model_ids ?? [])];
+			modelIds = [...new Set(connection.config?.model_ids ?? [])];
 
 			if (ollama) {
 				connectionType = connection.config?.connection_type ?? 'local';
@@ -283,9 +353,22 @@
 			loading = false;
 		}
 	};
+	const handleUrlInput = () => {
+		if (!ollama && url.includes('api.openai.com')) {
+			apiType = 'responses';
+		}
+	};
+
+	$: azure =
+		provider === 'azure' ||
+		((url.includes('azure.') || url.includes('cognitive.microsoft.com')) &&
+			!direct &&
+			provider === '' &&
+			!/\/openai\/v1(\/|$)/.test(url));
+
 </script>
 
-<Modal size="sm" bind:show>
+<Modal ariaLabel={edit ? $i18n.t('Edit Connection') : $i18n.t('Add Connection')} size="sm" bind:show>
 	<div>
 		<div class=" flex justify-between dark:text-gray-100 px-5 pt-4 pb-1.5">
 			<h1 class="text-lg font-medium self-center font-primary">
@@ -341,6 +424,35 @@
 						{/if}
 
 						<div class="flex gap-2 mt-1.5">
+							<div class="relative shrink-0">
+								<input
+									bind:this={profileImageInput}
+									type="file"
+									hidden
+									accept={profileImageTypes.join(',')}
+									on:change={profileImageHandler}
+								/>
+								<Tooltip content={$i18n.t('Upload')}>
+									<button
+										class="block size-7 overflow-hidden rounded-lg"
+										type="button"
+										aria-label={$i18n.t('Upload')}
+										on:click={() => profileImageInput.click()}
+									>
+										<img src={profileImageSrc} alt="" class="size-full object-cover" />
+									</button>
+								</Tooltip>
+								{#if profileImageUrl}
+									<button
+										class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
+										type="button"
+										aria-label={$i18n.t('Remove')}
+										on:click={() => (profileImageUrl = '')}
+									>
+										<XMark className="size-2.5" strokeWidth="2.5" />
+									</button>
+								{/if}
+							</div>
 							<div class="flex flex-col w-full">
 								<label
 									for="url-input"
@@ -354,6 +466,7 @@
 										class={`w-full text-sm ${inputClass}`}
 										type="text"
 										bind:value={url}
+										on:input={handleUrlInput}
 										placeholder={$i18n.t('API Base URL')}
 										autocomplete="off"
 										list={ollama ? undefined : 'suggestions'}
@@ -432,6 +545,7 @@
 												{#if !direct}
 													<option value="system_oauth">{$i18n.t('OAuth')}</option>
 													<option value="microsoft_entra_id">{$i18n.t('Entra ID')}</option>
+													<option value="aws_sigv4">{$i18n.t('AWS SigV4')}</option>
 												{/if}
 											{/if}
 										</select>
@@ -516,6 +630,24 @@
 						</div>
 
 						{#if showAdvanced}
+							{#if !direct && !ollama}
+								<div class="flex items-center justify-between gap-3 mt-2">
+									<div>
+										<label for="forward-cookies" class="text-xs text-gray-500">
+											{$i18n.t('Forward cookies')}
+										</label>
+										<p class="text-xs text-gray-500">
+											{$i18n.t('Forward cookies from your Open WebUI request to this server.')}
+										</p>
+									</div>
+									<Switch
+										id="forward-cookies"
+										ariaLabel={$i18n.t('Forward cookies')}
+										bind:state={forwardCookies}
+									/>
+								</div>
+							{/if}
+
 							{#if !direct}
 								<div class="flex gap-2 mt-2">
 									<div class="flex flex-col w-full">
@@ -612,11 +744,12 @@
 										<select
 											id="provider-select"
 											bind:value={provider}
-											class="text-xs text-gray-700 dark:text-gray-300 bg-transparent outline-hidden"
+											class="text-xs text-gray-700 dark:text-gray-300 bg-transparent pr-5 outline-hidden"
 										>
 											<option value="">{$i18n.t('Default')}</option>
 											<option value="azure">{$i18n.t('Azure OpenAI')}</option>
 											<option value="llama.cpp">{$i18n.t('llama.cpp')}</option>
+											<option value="lmstudio">{$i18n.t('LM Studio')}</option>
 											<option value="litellm">{$i18n.t('LiteLLM')}</option>
 										</select>
 									</div>
@@ -713,7 +846,18 @@
 									bind:value={modelId}
 									id="add-model-id-input"
 									placeholder={$i18n.t('Add a model ID')}
+									list={availableModelIds.length ? 'model-id-suggestions' : undefined}
+									on:keydown={(event) => {
+										if (event.key === 'Enter') event.preventDefault();
+									}}
 								/>
+								{#if availableModelIds.length}
+									<datalist id="model-id-suggestions">
+										{#each availableModelIds.filter((id) => !modelIds.includes(id)) as id}
+											<option value={id}></option>
+										{/each}
+									</datalist>
+								{/if}
 
 								<div>
 									<button
@@ -774,9 +918,7 @@
 						</div>
 
 						<button
-							class="px-3.5 py-1.5 text-sm font-medium bg-black hover:bg-gray-900 text-white dark:bg-white dark:text-black dark:hover:bg-gray-100 transition rounded-full flex items-center gap-2 whitespace-nowrap {loading
-								? ' cursor-not-allowed'
-								: ''}"
+							class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-gray-900 px-2.5 text-xs font-normal text-white transition hover:bg-black disabled:opacity-60 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white disabled:cursor-not-allowed"
 							type="submit"
 							disabled={loading}
 						>
@@ -784,7 +926,7 @@
 
 							{#if loading}
 								<span class="shrink-0">
-									<Spinner />
+									<Spinner className="size-3" />
 								</span>
 							{/if}
 						</button>

@@ -12,17 +12,18 @@ from open_webui.utils.airis import email_queue
 
 
 @pytest.mark.parametrize('frequency,seconds', [('SECONDLY', 5), ('MINUTELY', 300), ('HOURLY', 18000)])
-def test_subdaily_rule_alignment(frequency: str, seconds: int) -> None:
-    now = dt.datetime(2026, 10, 2, 1, 2, 3)
-    rule = automations._parse_rule(f'FREQ={frequency};INTERVAL=5', now)
-    first = rule.after(now)
-    assert first > now
-    assert int((first - dt.datetime(2000, 1, 1)).total_seconds()) % seconds == 0
-    assert (rule.after(first) - first).total_seconds() == seconds
-    assert automations.next_run_ns(f'FREQ={frequency};INTERVAL=5', 'UTC') is not None
-    runs = automations.next_n_runs_ns(f'FREQ={frequency};INTERVAL=5', 3, 'UTC')
+@pytest.mark.asyncio
+async def test_subdaily_rule_alignment(frequency: str, seconds: int) -> None:
+    now = dt.datetime.now(dt.UTC)
+    assert await automations.next_run_ns(f'FREQ={frequency};INTERVAL=5', 'UTC') is not None
+    runs = await automations.next_n_runs_ns(f'FREQ={frequency};INTERVAL=5', 3, 'UTC')
     assert len(runs) == 3 and runs == sorted(runs)
-    assert automations.rrule_interval_seconds(f'FREQ={frequency};INTERVAL=5') == seconds
+    epoch = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
+    dates = [dt.datetime.fromtimestamp(run / 1_000_000_000, dt.UTC) for run in runs]
+    assert dates[0] > now
+    assert all(int((date - epoch).total_seconds()) % seconds == 0 for date in dates)
+    assert all((later - earlier).total_seconds() == seconds for earlier, later in zip(dates, dates[1:]))
+    assert await automations.rrule_interval_seconds(f'FREQ={frequency};INTERVAL=5') == seconds
 
 
 @pytest.mark.asyncio
@@ -47,9 +48,18 @@ async def test_email_poll_runs_with_user_features_disabled(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_feature_poll_keeps_calendar_after_automation_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(automations.Config, 'get', AsyncMock(return_value=True))
+    monkeypatch.setattr(email_queue, 'process_email_queue_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(email_preferences, 'cleanup_product_email_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(task_success, 'reconcile_success_if_due', AsyncMock(return_value=300.0))
+    monkeypatch.setattr(timers, 'claim_due_timers', AsyncMock(return_value=[]))
+    monkeypatch.setattr(automations.asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
+    monkeypatch.setattr(
+        automations.Config, 'get', AsyncMock(side_effect=lambda key: key in {'automations.enable', 'calendar.enable'})
+    )
     monkeypatch.setattr(automations.Automations, 'claim_due', AsyncMock(side_effect=RuntimeError('test failure')))
     calendar = AsyncMock()
     monkeypatch.setattr(automations, '_check_calendar_alerts', calendar)
-    await automations._process_scheduled_features(FastAPI())
+    with pytest.raises(asyncio.CancelledError):
+        await automations.scheduler_worker_loop(FastAPI())
+    automations.Automations.claim_due.assert_awaited_once()
     calendar.assert_awaited_once()

@@ -32,7 +32,7 @@ const rig = () => {
 	);
 	const code = parsed.statements
 		.filter((s) => !ts.isImportDeclaration(s) && !ts.isLabeledStatement(s))
-		.map((s) => s.getText(parsed))
+		.map((s) => s.getText(parsed).replace(/^export /, ''))
 		.join('\n');
 	const mount: (() => unknown)[] = [],
 		destroy: (() => void)[] = [];

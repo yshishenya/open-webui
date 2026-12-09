@@ -5,6 +5,7 @@ import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import equal from 'fast-deep-equal';
 import { createMessagesList } from '../index';
+import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
 import { expect, it, vi } from 'vitest';
 vi.mock('$app/environment', () => ({ browser: false, dev: false }));
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '', WEBUI_BASE_URL: '' }));
@@ -53,6 +54,7 @@ const variants = [
 function editor(component: string, name: string, structured: boolean) {
 	const request = deferred<boolean>();
 	const context = {
+		canBranch: true,
 		edit: true,
 		saving: false,
 		chatId: 'chat1',
@@ -203,8 +205,9 @@ function parent(role: string = 'assistant') {
 		chatId: 'chat1',
 		history,
 		createMessagesList,
+		getOutputText,
 		selectedModels: ['model'],
-		$temporaryChatEnabled: false,
+		$temporary: false,
 		pendingCopyIds: new Map<string, string>(),
 		savingMessageIds: new Set<string>(),
 		messages: [history.messages.p1, message],
@@ -301,7 +304,7 @@ it('structured save preserves empty content and saved output; null API is reject
 			{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'new' }] }
 		];
 	expect(await s.edit('m1', { output }, false)).toBe(true);
-	expect(s.context.history.messages.m1.content).toBe('');
+	expect(s.context.history.messages.m1.content).toBe('new');
 	expect(s.context.history.messages.m1.output).toEqual(output);
 	const before = structuredClone(s.context.history);
 	s.context.updateChatById.mockResolvedValueOnce(
@@ -313,7 +316,7 @@ it('structured save preserves empty content and saved output; null API is reject
 it('temporary copy makes no API call and preserves the source', async () => {
 	const s = parent(),
 		before = structuredClone(s.context.history.messages.m1);
-	s.context.$temporaryChatEnabled = true;
+	s.context.$temporary = true;
 	expect(await s.edit('m1', { content: 'copy' }, true)).toBe(true);
 	expect(s.context.history.messages.m1).toEqual(before);
 	expect(s.context.history.messages.copy1.content).toBe('copy');

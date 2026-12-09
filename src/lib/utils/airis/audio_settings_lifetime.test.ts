@@ -51,6 +51,9 @@ const rig = (admin = false) => {
 	const mount: (() => unknown)[] = [];
 	const destroy: (() => void)[] = [];
 	const context = {
+		tick: async () => {},
+		settings: {},
+		structuredClone,
 		AbortController,
 		createEventDispatcher: () => vi.fn(),
 		getContext: () => ({}),
@@ -380,6 +383,7 @@ it('cancels the model editor voice request and discards its late result', async 
 	const fetchVoices = vi.fn(() => late.promise);
 	let destroy = (): void => {};
 	const context = {
+		clearBackgroundPreview: () => {},
 		AbortController,
 		voices: [] as { id: string; name: string }[],
 		localStorage: { token: 'fixture' },

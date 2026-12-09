@@ -7,6 +7,7 @@ import {
 	replayPendingBody,
 	removePendingDispatch,
 	validDispatchReceipt,
+	type NativeDispatchAcknowledgement,
 	type PendingDispatch
 } from './chat_dispatch';
 import { readComposerDraft, writeComposerDraft, consumeComposerDraft } from './chat_draft';
@@ -15,7 +16,10 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import equal from 'fast-deep-equal';
-import { createMessagesList, processDetails } from '../index';
+import { machineIdOf } from '../machines';
+import { getErrorMessage } from './error_message';
+import type { BridgeSubmission } from '../realtime';
+import { createMessagesList, processDetails, resolveDefaultModelIds, isRasterImageContentType } from '../index';
 import { expect, it, vi } from 'vitest';
 vi.stubGlobal('crypto', webcrypto);
 import type {
@@ -28,21 +32,21 @@ vi.mock('$app/environment', () => ({ browser: false, dev: false }));
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '', WEBUI_BASE_URL: '' }));
 
 // ponytail: component files are frozen during a run; start a new run after source changes.
+const componentScripts = new Map<string, ts.SourceFile>();
 const handlerCodeCache = new Map<string, string>();
 function handler<T>(component: string, name: string, context: object): T {
 	const path = `${process.env.AIRIS_COMPONENT_ROOT ?? 'src/lib/components/chat'}/${component}.svelte`;
 	const key = JSON.stringify([path, name]);
 	let code = handlerCodeCache.get(key);
 	if (code === undefined) {
-		const source = readFileSync(path, 'utf8'),
-			instance = parse(source).instance;
-		if (!instance) throw new Error('Missing script');
-		const script = ts.createSourceFile(
-			path,
-			source.slice(instance.content.start, instance.content.end),
-			ts.ScriptTarget.Latest,
-			true
-		);
+		let script = componentScripts.get(path);
+		if (!script) {
+			const source = readFileSync(path, 'utf8');
+			const instance = parse(source).instance;
+			if (!instance) throw new Error('Missing script');
+			script = ts.createSourceFile(path, source.slice(instance.content.start, instance.content.end), ts.ScriptTarget.Latest, true);
+			componentScripts.set(path, script);
+		}
 		const declaration = script.statements
 			.filter(ts.isVariableStatement)
 			.flatMap((s) => [...s.declarationList.declarations])
@@ -53,7 +57,9 @@ function handler<T>(component: string, name: string, context: object): T {
 		}).outputText;
 		handlerCodeCache.set(key, code);
 	}
-	return runInNewContext(code, context) as T;
+	const result = runInNewContext(code, context) as T;
+    if (name === 'processNextInQueue') Object.assign(context, { [name]: result });
+    return result;
 }
 
 function submitEvents(context: object): ((event: { detail: string }) => Promise<void>)[] {
@@ -134,7 +140,13 @@ function bindDispatch(c: object): void {
 		'availableDispatchServers',
 		'refreshPendingDispatch',
 		'dispatchPreparedRequest',
-		'recoverPendingDispatch'
+		'recoverPendingDispatch',
+        'onToolCallResolved',
+        'startChatLoad',
+        'normalizeSelectedModels',
+        'getChatInputControls',
+		'applyChatInputControls', 'getChatInputDraft', 'saveDraft',
+		'isMachineAvailable', 'applyFolderMachine', 'isTemporaryEnforced', 'getDraftChatId', 'getModel', 'submitPromptOnce', 'usesBackendQueue'
 	]) {
 		Object.assign(c, { [name]: handler('Chat', name, c) });
 	}
@@ -157,6 +169,29 @@ function setup() {
 	let counter = 0;
 	const c = {
 		history,
+        $_user: { id: 'fixture-user', name: 'Fixture' },
+        processing: '',
+        emitTyping: vi.fn(),
+        getChatId: vi.fn().mockResolvedValue('chat1'),
+        isRasterImageContentType,
+        resolveDefaultModelIds,
+        chatLoadController: new AbortController(),
+        AbortController,
+        cancelBrowserInteractions: vi.fn(),
+        bridge: null,
+        modelDefaults: null,
+        saveControls: vi.fn().mockResolvedValue(undefined),
+        saveControlsTimer: undefined,
+		mainChatHref: '/',
+		getErrorMessage, machineIdOf, canUseMachine: true, cacheOpenChat: vi.fn(), messageStreams: {}, initialPage: '', loading: false, machineContext: null, branchPointMessageId: null,
+		draftFolderId: null, backendQueue: [], forkHandler: null, $voiceCall: false,
+		$temporary: false, $machines: [], onBeforeNoteSubmit: null,
+		File,
+		selectedImageModelId: '',
+		videoGenerationEnabled: false,
+		selectedVideoModelId: '',
+        noteFiles: [],
+        syncChatRoom: vi.fn().mockResolvedValue(undefined),
 		$chatId: 'chat1',
 		chatId: 'chat1',
 		sourceHistory: history,
@@ -168,7 +203,7 @@ function setup() {
 		shouldAutoScrollResponse: () => false,
 		$settings: {},
 		params: {},
-		$temporaryChatEnabled: false,
+		$temporaryChat: false,
 		embedded: false,
 		embeddedDraftKey: '',
 		selectedText: '',
@@ -201,7 +236,7 @@ function setup() {
 		pendingCopyIds: new Map(),
 		prompt: 'draft',
 		files: [{ id: 'f', type: 'file' }] as ChatAttachment[],
-		messageInput: { setText: vi.fn().mockResolvedValue(true) },
+		messageInput: { setText: vi.fn().mockResolvedValue(true), setTextHandler: vi.fn().mockResolvedValue(true), focus: vi.fn() },
 		pendingOAuthTools: [],
 		selectedModelIds: ['model'],
 		chatVariables: {},
@@ -217,13 +252,13 @@ function setup() {
 		chatRequestQueues: { update: vi.fn() },
 		processingQueueChats: new Set<string>(),
 		failedQueueChats: new Set<string>(),
-		submitPrompt: vi.fn().mockResolvedValue(false),
+		submitPrompt: vi.fn().mockResolvedValue({ status: 'rejected' }),
 		eventTarget: { dispatchEvent: vi.fn() },
 		CustomEvent: class {},
 		selectedToolIds: [] as string[],
 		selectedSkillIds: [],
 		selectedFilterIds: [],
-		$selectedTerminalId: null,
+		$selectedMachineId: null,
 		$toolServers: [],
 		$terminalServers: [],
 		getFeatures: () => ({}),
@@ -232,6 +267,11 @@ function setup() {
 		$user: { id: 'fixture-user', name: 'Fixture' },
 		$socket: { id: 'socket' },
 		$selectedFolder: null,
+		selectedFolder: { set: vi.fn() },
+		tabs: null,
+		embeddedDraft: null,
+		$newChatPrompt: null,
+		$showTabs: false,
 		localStorage: new MemoryStorage(),
 		sessionStorage: new MemoryStorage(),
 		saveDraftTimeout: null,
@@ -253,7 +293,7 @@ function setup() {
 		removePendingDispatch,
 		validDispatchReceipt,
 		getChatDispatch: vi.fn().mockResolvedValue({ state: 'absent', receipt: null }),
-		getTaskIdsByChatId: vi.fn().mockResolvedValue({ task_ids: [] }),
+		getRunIdsByChatId: vi.fn().mockResolvedValue({ run_ids: [] }),
 		getChatById: vi.fn(),
 		sanitizeHistory: vi.fn(),
 		chat: null as object | null,
@@ -264,12 +304,18 @@ function setup() {
 		generateOpenAIChatCompletion: vi
 			.fn()
 			.mockResolvedValue({ status: true, task_ids: ['task'], chat_id: 'chat1' }),
-		parseBillingBlockedDetail: vi.fn().mockReturnValue(null),
+		parseWsBillingBlockedDetail: vi.fn().mockReturnValue(null),
 		billingBlockedDetail: null,
 		billingBlockedOpen: false,
 		handleOpenAIError: vi.fn().mockResolvedValue(undefined),
 		trackEvent: vi.fn(),
-		taskIds: null as string[] | null,
+		runIds: null as string[] | null,
+		canUseTemporaryChats: () => true,
+		selectedMachineId: { set: vi.fn() },
+		voiceCall: { set: vi.fn() },
+		setDefaults: vi.fn().mockResolvedValue(undefined),
+		processNextInQueue: vi.fn().mockResolvedValue(undefined),
+		refreshChat: vi.fn(),
 		refreshChatList: vi.fn().mockResolvedValue(undefined),
 		updateChatById: vi.fn().mockResolvedValue({}),
 		window: { history: { replaceState: vi.fn(), state: {} } }
@@ -279,6 +325,7 @@ function setup() {
 			c.$chatRequestQueues = fn(c.$chatRequestQueues);
 		})
 	});
+	c.getChatId.mockImplementation(async () => c.$chatId);
 	bindDispatch(c);
 
 	return c;
@@ -289,26 +336,26 @@ it.each([{ ids: [] }, { ids: ['missing'] }, { ids: ['model', 'missing'] }])(
 		const c = setup();
 		c.selectedModels = ids;
 		const before = structuredClone(c.history);
-		const send = handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+		const send = handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>(
 			'Chat',
 			'sendMessage',
 			c
 		);
-		expect(await send(c.history, 'u')).toBe(false);
+		expect(await send(c.history, 'u')).toMatchObject({status: 'rejected'});
 		expect(c.history).toEqual(before);
 		expect(c.sendMessageSocket).not.toHaveBeenCalled();
 	}
 );
 it.each([false, true])('send propagates accepted=%s and clears emitter', async (accepted) => {
 	const c = setup();
-	c.sendMessageSocket.mockResolvedValue(accepted);
+	c.sendMessageSocket.mockResolvedValue(accepted ? {status: true, run_ids: ['run']} : null);
 	expect(
-		await handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+		await handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>(
 			'Chat',
 			'sendMessage',
 			c
 		)(c.history, 'u')
-	).toBe(accepted);
+	).toMatchObject({status: accepted ? 'submitted' : 'rejected'});
 	expect(c.clearInterval).toHaveBeenCalledWith(123);
 	if (!accepted)
 		expect(
@@ -333,27 +380,27 @@ it('user edit propagates rejection and reuses local user branch on unchanged ret
 });
 it('submitPrompt reports rejection, reuses same draft and blocks concurrent submission', async () => {
 	const c = setup();
-	const pending = deferred<boolean>();
+	const pending = deferred<BridgeSubmission>();
 	c.sendMessage.mockReturnValueOnce(pending.promise);
-	const submit = handler<(text: string, files: ChatAttachment[]) => Promise<boolean>>(
+	const submit = handler<(text: string, files: ChatAttachment[]) => Promise<BridgeSubmission>>(
 		'Chat',
 		'submitPrompt',
 		c
 	);
 	const first = submit('draft', c.files);
 	await Promise.resolve();
-	expect(await submit('draft', c.files)).toBe(false);
-	expect(c.sendMessage).toHaveBeenCalledTimes(1);
-	pending.resolve(false);
-	expect(await first).toBe(false);
+	expect(await submit('draft', c.files)).toMatchObject({status: 'deferred'});
+	await vi.waitFor(() => expect(c.sendMessage).toHaveBeenCalledTimes(1));
+	pending.resolve({ status: 'rejected' });
+	expect(await first).toMatchObject({status: 'rejected'});
 	const id = c.sendMessage.mock.calls[0][1];
-	c.sendMessage.mockResolvedValue(true);
-	expect(await submit('draft', c.files)).toBe(true);
+	c.sendMessage.mockResolvedValue({status: 'submitted'});
+	expect(await submit('draft', c.files)).toMatchObject({status: 'submitted'});
 	expect(c.sendMessage.mock.calls[1][1]).toBe(id);
 });
 it.each([false, true])('composer clears only after accepted=%s', async (accepted) => {
 	const c = setup(),
-		pending = deferred<boolean>();
+		pending = deferred<BridgeSubmission>();
 	c.submitPrompt.mockReturnValueOnce(pending.promise);
 	const submit = handler<(text: string) => Promise<void>>('Chat', 'submitHandler', c);
 	const request = submit('draft');
@@ -361,7 +408,7 @@ it.each([false, true])('composer clears only after accepted=%s', async (accepted
 	expect(c.prompt).toBe('draft');
 	expect(c.files).toHaveLength(1);
 	expect(c.messageInput.setText).not.toHaveBeenCalled();
-	pending.resolve(accepted);
+	pending.resolve({ status: accepted ? 'submitted' : 'rejected' });
 	await request;
 	expect(c.prompt).toBe(accepted ? '' : 'draft');
 	expect(c.files).toHaveLength(accepted ? 0 : 1);
@@ -369,13 +416,13 @@ it.each([false, true])('composer clears only after accepted=%s', async (accepted
 
 it.each([false, true])('accepted composer remount preserves newer draft=%s', async (changed) => {
 	const c = setup(),
-		pending = deferred<boolean>();
+		pending = deferred<BridgeSubmission>();
 	c.submitPrompt.mockReturnValueOnce(pending.promise);
 	const sending = handler<(text: string) => Promise<void>>('Chat', 'submitHandler', c)('draft');
 	await Promise.resolve();
-	c.messageInput = { setText: vi.fn().mockResolvedValue(true) };
+	c.messageInput = { setText: vi.fn().mockResolvedValue(true), setTextHandler: vi.fn().mockResolvedValue(true), focus: vi.fn() };
 	if (changed) c.prompt = 'new draft';
-	pending.resolve(true);
+	pending.resolve({ status: 'submitted' });
 	await sending;
 	expect(c.prompt).toBe(changed ? 'new draft' : '');
 	expect(c.messageInput.setText).toHaveBeenCalledTimes(changed ? 0 : 1);
@@ -434,12 +481,12 @@ it.each([0, 1, 2])(
 			clearTimeout: vi.fn(),
 			submitHandler: handler('Chat', 'submitHandler', c)
 		});
-		c.submitPrompt.mockResolvedValue(false);
+		c.submitPrompt.mockResolvedValue({ status: 'rejected' });
 		const key = `airis-chat-draft:${JSON.stringify([c.$user.id, c.$chatId || 'home'])}`;
 		const snapshot = JSON.stringify(handler<() => object>('Chat', 'composerDraft', c)());
 		c.sessionStorage.setItem(key, snapshot);
 		await submitEvents(c)[entry]({ detail: 'draft' });
-		await Promise.resolve();
+        await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(c.submitPrompt).toHaveBeenCalled();
 		expect(c.sessionStorage.getItem(key)).toBe(snapshot);
 		expect(c.prompt).toBe('draft');
@@ -449,14 +496,14 @@ it.each(['draft', 'files', 'navigation'])(
 	'composer preserves newer %s after acceptance',
 	async (change) => {
 		const c = setup(),
-			pending = deferred<boolean>();
+			pending = deferred<BridgeSubmission>();
 		c.submitPrompt.mockReturnValueOnce(pending.promise);
 		const request = handler<(text: string) => Promise<void>>('Chat', 'submitHandler', c)('draft');
 		await Promise.resolve();
 		if (change === 'draft') c.prompt = 'new draft';
 		if (change === 'files') c.files = [{ id: 'new' }];
 		if (change === 'navigation') c.history = { messages: {}, currentId: null };
-		pending.resolve(true);
+		pending.resolve({ status: 'submitted' });
 		await request;
 		expect(c.messageInput.setText).not.toHaveBeenCalled();
 		expect(c.prompt).toBe(change === 'draft' ? 'new draft' : 'draft');
@@ -467,7 +514,7 @@ it.each([false, true])(
 	'queue retains pending items then removes only accepted=%s ids',
 	async (accepted) => {
 		const c = setup(),
-			pending = deferred<boolean>();
+			pending = deferred<BridgeSubmission>();
 		c.$chatRequestQueues = {
 			chat1: [{ id: 'q1', prompt: 'one', files: [] }],
 			chat2: [{ id: 'q2', prompt: 'other', files: [] }]
@@ -478,7 +525,7 @@ it.each([false, true])(
 		await Promise.resolve();
 		expect(c.$chatRequestQueues.chat1).toHaveLength(1);
 		c.$chatRequestQueues.chat1.push({ id: 'q3', prompt: 'new', files: [] });
-		pending.resolve(accepted);
+		pending.resolve({ status: accepted ? 'submitted' : 'rejected' });
 		await request;
 		expect(c.$chatRequestQueues.chat1.map((m) => m.id)).toEqual(accepted ? ['q3'] : ['q1', 'q3']);
 		expect(c.$chatRequestQueues.chat2).toHaveLength(1);
@@ -517,26 +564,27 @@ function socketSetup() {
 				id: string,
 				chatId: string,
 				options?: { composer?: import('./chat_draft').ComposerSnapshot }
-			) => Promise<boolean>
+			) => Promise<NativeDispatchAcknowledgement | null>
 		>('Chat', 'sendMessageSocket', context)
 	};
 }
 it.each([
 	null,
 	{},
-	{ status: false, task_ids: ['task'] },
-	{ status: true, task_ids: [] },
-	{ status: true, task_ids: [''] },
-	{ status: true, task_ids: [123] },
+	{ status: true, task_ids: ['task'] },
+	{ chat_id: 'chat1', status: false, task_ids: ['task'] },
+	{ chat_id: 'chat1', status: true, task_ids: [] },
+	{ chat_id: 'chat1', status: true, task_ids: [''] },
+	{ chat_id: 'chat1', status: true, task_ids: [123] },
 	{ error: { message: 'rejected' } }
 ])('invalid API acknowledgement %j rejects', async (res) => {
 	const { c, send } = socketSetup();
 	c.generateOpenAIChatCompletion.mockResolvedValue(res);
 	expect(
 		await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-	).toBe(false);
+	).toBeNull();
 	expect(c.trackEvent).not.toHaveBeenCalled();
-	expect(c.taskIds).toBe(null);
+	expect(c.runIds).toBe(null);
 });
 it('API accepted remains true when subsequent sidebar refresh fails', async () => {
 	const { c, send } = socketSetup();
@@ -547,10 +595,8 @@ it('API accepted remains true when subsequent sidebar refresh fails', async () =
 		chat_id: 'newchat'
 	});
 	c.refreshChatList.mockRejectedValue(new Error('sidebar unavailable'));
-	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', '')).toBe(
-		true
-	);
-	expect(c.taskIds).toEqual(['task']);
+	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', '')).toMatchObject({status: true});
+	expect(c.runIds).toEqual(['task']);
 	expect(c.$chatId).toBe('newchat');
 });
 it.each(['reject', 'billing', 'accept'])('late API %s leaves new chat untouched', async (mode) => {
@@ -558,17 +604,18 @@ it.each(['reject', 'billing', 'accept'])('late API %s leaves new chat untouched'
 		pending = deferred<object>();
 	c.generateOpenAIChatCompletion.mockReturnValueOnce(pending.promise);
 	if (mode === 'billing')
-		c.parseBillingBlockedDetail.mockReturnValue({ error: 'insufficient_funds' });
+		c.parseWsBillingBlockedDetail.mockReturnValue({ error: 'insufficient_funds' });
 	const request = send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1');
 	await vi.waitFor(() => expect(c.generateOpenAIChatCompletion).toHaveBeenCalledTimes(1));
 	c.history = { messages: {}, currentId: null };
 	c.$chatId = 'chat2';
-	c.taskIds = ['other-task'];
+	c.runIds = ['other-task'];
 	if (mode === 'accept') pending.resolve({ status: true, task_ids: ['task'], chat_id: 'chat1' });
 	else pending.reject(new Error('rejected'));
-	expect(await request).toBe(mode === 'accept');
+	if (mode === 'accept') expect(await request).toMatchObject({status: true});
+	else expect(await request).toBeNull();
 	expect(c.history).toEqual({ messages: {}, currentId: null });
-	expect(c.taskIds).toEqual(['other-task']);
+	expect(c.runIds).toEqual(['other-task']);
 	expect(c.billingBlockedOpen).toBe(false);
 	expect(c.$chatId).toBe('chat2');
 });
@@ -582,12 +629,13 @@ it.each([true, false])('send now preserves queue until accepted=%s', async (acce
 			{ id: 'q2', prompt: 'two', files: [] }
 		]
 	};
-	c.submitPrompt.mockResolvedValue(accepted);
-	await handler<(chatId: string, id?: string) => Promise<void>>(
+	c.submitPrompt.mockResolvedValueOnce({status: accepted ? 'submitted' : 'rejected'}).mockResolvedValue({status: 'rejected'});
+	Object.assign(c, {processNextInQueue: vi.fn()});
+	await handler<(id: string) => Promise<void>>(
 		'Chat',
-		'processNextInQueue',
+		'sendQueuedMessageNow',
 		c
-	)('chat1', 'q1');
+	)('q1');
 	expect(c.stopResponse).toHaveBeenCalledWith(false);
 	expect(c.submitPrompt.mock.calls[0][0]).toBe('one');
 	expect(c.$chatRequestQueues.chat1.map((m) => m.id)).toEqual(accepted ? ['q2'] : ['q1', 'q2']);
@@ -596,13 +644,13 @@ it('dispatch exception finishes all side-by-side placeholders', async () => {
 	const c = setup();
 	c.selectedModels = ['model', 'model'];
 	c.sendMessageSocket.mockRejectedValue(new Error('failure'));
-	expect(
-		await handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+	await expect(
+		handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>(
 			'Chat',
 			'sendMessage',
 			c
 		)(c.history, 'u')
-	).toBe(false);
+	).rejects.toThrow('failure');
 	expect(c.clearInterval).toHaveBeenCalledWith(123);
 	expect(
 		Object.values(c.history.messages)
@@ -619,13 +667,13 @@ it('embedded creation failure creates no pending assistant', async () => {
 		embedded: true,
 		onCreateEmbeddedChat: vi.fn().mockReturnValue(pending.promise)
 	};
-	const request = handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+	const request = handler<(h: ChatHistory) => Promise<string | null>>(
 		'Chat',
-		'sendMessage',
+		'getChatId',
 		context
-	)(context.history, 'u');
+	)(context.history);
 	pending.resolve(null);
-	expect(await request).toBe(false);
+	expect(await request).toBeNull();
 	expect(context.sendMessageSocket).not.toHaveBeenCalled();
 	expect(
 		Object.values(context.history.messages).filter((m) => m.role === 'assistant')
@@ -651,15 +699,15 @@ it('late embedded creation leaves the new chat store unchanged', async () => {
 		],
 		onSelectEmbeddedChat: vi.fn().mockResolvedValue(undefined)
 	};
-	const request = handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+	const request = handler<(h: ChatHistory) => Promise<string | null>>(
 		'Chat',
-		'sendMessage',
+		'getChatId',
 		context
-	)(context.history, 'u');
+	)(context.history);
 	context.history = { messages: {}, currentId: null };
 	context.$chatId = 'other';
 	pending.resolve({ id: 'created' });
-	expect(await request).toBe(false);
+	expect(await request).toBeNull();
 	expect(context.$chatId).toBe('other');
 	expect(context.history).toEqual({ messages: {}, currentId: null });
 });
@@ -673,7 +721,7 @@ it('API rejection preserves already received assistant content and annotation', 
 	c.history.messages.a.content = 'received';
 	c.history.messages.a.favorite = true;
 	pending.reject(new Error('lost response'));
-	expect(await request).toBe(false);
+	expect(await request).toBeNull();
 	expect(c.history.messages.a.content).toBe('received');
 	expect(c.history.messages.a.favorite).toBe(true);
 });
@@ -682,33 +730,86 @@ it('socket without session never starts legacy generation', async () => {
 	c.$socket.id = '';
 	expect(
 		await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-	).toBe(false);
+	).toBeNull();
 	expect(c.generateOpenAIChatCompletion).not.toHaveBeenCalled();
 });
 it.each([
-	{ status: true, task_ids: ['task'] },
-	{ status: true, task_id: 'task' }
+	{ status: true, chat_id: 'chat1', task_ids: ['task'] },
+	{ status: true, chat_id: 'chat1', run_ids: ['task'] }
 ])('valid task acknowledgement %j is accepted', async (ack) => {
 	const { c, send } = socketSetup();
 	c.generateOpenAIChatCompletion.mockResolvedValue(ack);
 	expect(
 		await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-	).toBe(true);
-	expect(c.taskIds).toEqual(['task']);
+	).toMatchObject({status: true});
+	expect(c.runIds).toEqual(['task']);
 	expect(c.trackEvent).toHaveBeenCalledTimes(1);
 });
-it.each(['missing', 'reject', 'throw'])(
-	'continue %s never leaves a fake running response',
+it('returns a queued POST receipt without run IDs or a running placeholder', async () => {
+	const { c, send } = socketSetup();
+	c.history.messages.u.meta = { status: 'pending' };
+	const receipt = { status: true, queued: true, chat_id: 'chat1' };
+	c.generateOpenAIChatCompletion.mockResolvedValue(receipt);
+	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1'))
+		.toStrictEqual(receipt);
+	expect(c.history.messages.a).toBeUndefined();
+	expect(c.pendingDispatch).toBeNull();
+});
+
+it.each([
+	{ queue: true, chatId: 'chat1', restored: true },
+	{ queue: false, chatId: 'chat1', restored: false },
+	{ queue: true, chatId: 'other', restored: false }
+])('recovers a queued receipt only for its queued request and chat: %j', async ({ queue, chatId, restored }) => {
+	const { c, send } = socketSetup();
+	if (queue) c.history.messages.u.meta = { status: 'pending' };
+	c.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost receipt'));
+	await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1');
+	const pending = c.pendingDispatch;
+	expect(pending).not.toBeNull();
+	const saved = { currentId: 'u', messages: { u: { ...c.history.messages.u, childrenIds: [] } } };
+	c.getChatDispatch.mockResolvedValue({
+		state: 'accepted', receipt: { status: true, queued: true, chat_id: chatId }
+	});
+	c.getChatById.mockResolvedValue({ id: 'chat1', chat: { title: 'Saved', history: saved } });
+	expect(await handler<() => Promise<boolean>>('Chat', 'recoverPendingDispatch', c)()).toBe(restored);
+	expect(c.getRunIdsByChatId).not.toHaveBeenCalled();
+	expect(c.generateOpenAIChatCompletion).toHaveBeenCalledOnce();
+	if (restored) {
+		expect(c.history).toEqual(saved);
+		expect(readPendingDispatch(c.localStorage, c.$user.id, 'chat1')).toBeNull();
+	} else {
+		expect(c.getChatById).not.toHaveBeenCalled();
+		expect(readPendingDispatch(c.localStorage, c.$user.id, 'chat1')).toEqual(pending);
+	}
+});
+
+it.each(['missing', 'reject', 'throw', 'accepted'])(
+	'continue reflects the dispatch result: %s',
 	async (mode) => {
 		const c = setup();
 		c.history.messages.a.model = 'model';
 		if (mode === 'missing') c.$models = [];
+		if (mode === 'reject') c.sendMessageSocket.mockResolvedValue(null);
+		if (mode === 'accepted') c.sendMessageSocket.mockResolvedValue({ status: true, run_ids: ['run'] });
 		if (mode === 'throw') c.sendMessageSocket.mockRejectedValue(new Error('failure'));
 		await handler<() => Promise<void>>('Chat', 'continueResponse', c)();
-		expect(c.history.messages.a.done).toBe(true);
+		expect(c.history.messages.a.done).toBe(mode !== 'accepted');
 		if (mode === 'missing') expect(c.sendMessageSocket).not.toHaveBeenCalled();
+		else expect(c.sendMessageSocket).toHaveBeenCalledWith(
+			c.$models[0], expect.any(Array), c.history, 'a', 'chat1', { continueResponse: true }
+		);
 	}
 );
+
+it('does not continue the previous chat after navigation during tick', async () => {
+	const c = setup();
+	c.history.messages.a.model = 'model';
+	c.tick.mockImplementationOnce(async () => { c.$chatId = 'other'; });
+	await handler<() => Promise<void>>('Chat', 'continueResponse', c)();
+	expect(c.sendMessageSocket).not.toHaveBeenCalled();
+	expect(c.history.messages.a.done).toBe(true);
+});
 
 it.each([123, '', 'otherchat'])(
 	'mismatched/malformed chat acknowledgement %j rejects',
@@ -721,8 +822,8 @@ it.each([123, '', 'otherchat'])(
 		});
 		expect(
 			await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-		).toBe(false);
-		expect(c.taskIds).toBe(null);
+		).toBeNull();
+		expect(c.runIds).toBe(null);
 		expect(c.$chatId).toBe('chat1');
 		expect(c.trackEvent).not.toHaveBeenCalled();
 	}
@@ -731,21 +832,21 @@ it('new chat acknowledgement requires durable chat identity', async () => {
 	const { c, send } = socketSetup();
 	c.$chatId = '';
 	c.generateOpenAIChatCompletion.mockResolvedValue({ status: true, task_ids: ['task'] });
-	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', '')).toBe(
-		false
-	);
-	expect(c.taskIds).toBe(null);
+	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', '')).toBeNull();
+	expect(c.runIds).toBe(null);
 });
 
 it('send-now stop rejection retains item without dispatch', async () => {
 	const c = setup();
-	c.taskIds = ['running'];
+	c.runIds = ['running'];
+	c.stopResponse.mockRejectedValueOnce(new Error('stop refused'));
+	Object.assign(c, {processNextInQueue: vi.fn()});
 	c.$chatRequestQueues = { chat1: [{ id: 'q1', prompt: 'one', files: [] }] };
 	await handler<(chatId: string, id?: string) => Promise<void>>(
 		'Chat',
-		'processNextInQueue',
+		'sendQueuedMessageNow',
 		c
-	)('chat1', 'q1');
+	)('q1');
 	expect(c.submitPrompt).not.toHaveBeenCalled();
 	expect(c.$chatRequestQueues.chat1).toHaveLength(1);
 });
@@ -753,9 +854,9 @@ it('send-now stop rejection retains item without dispatch', async () => {
 it('lost acknowledgement retries the same operation and complete payload after reconnect', async () => {
 	const c = setup();
 	c.sendMessageSocket = handler('Chat', 'sendMessageSocket', c);
-	const send = handler<(h: ChatHistory, id: string) => Promise<boolean>>('Chat', 'sendMessage', c);
+	const send = handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>('Chat', 'sendMessage', c);
 	c.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost HTTP response'));
-	expect(await send(c.history, 'u')).toBe(false);
+	expect(await send(c.history, 'u')).toMatchObject({status: 'rejected'});
 	const first = structuredClone(c.generateOpenAIChatCompletion.mock.calls[0][1]);
 	c.$socket.id = 'reconnected';
 	c.params = { temperature: 0.9 };
@@ -775,7 +876,8 @@ it('lost acknowledgement retries the same operation and complete payload after r
 			})
 		}
 	});
-	expect(await send(c.history, 'u')).toBe(true);
+	expect(await send(c.history, 'u')).toMatchObject({ status: 'deferred' });
+	expect(await handler<(retry: boolean) => Promise<boolean>>('Chat', 'recoverPendingDispatch', c)(true)).toBe(true);
 	const retry = structuredClone(c.generateOpenAIChatCompletion.mock.calls[1][1]);
 	delete first.session_id;
 	delete retry.session_id;
@@ -787,7 +889,7 @@ it('pending operation survives a new component and restores saved result without
 	const first = setup();
 	first.sendMessageSocket = handler('Chat', 'sendMessageSocket', first);
 	first.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost HTTP response'));
-	await handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+	await handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>(
 		'Chat',
 		'sendMessage',
 		first
@@ -822,7 +924,7 @@ it('pending operation survives a new component and restores saved result without
 	expect(next.generateOpenAIChatCompletion).not.toHaveBeenCalled();
 	expect(next.getChatDispatch).toHaveBeenCalledWith('fixture', operation.operationId);
 	expect(next.history).toEqual(saved);
-	expect(next.taskIds).toBe(null);
+	expect(next.runIds).toBe(null);
 	expect(next.localStorage.length).toBe(0);
 });
 
@@ -913,7 +1015,7 @@ it.each(['unknown', 'failure', 'accepted-dead'])(
 		expect(await recover(true)).toBe(false);
 		expect(c.generateOpenAIChatCompletion).toHaveBeenCalledTimes(1);
 		expect(c.localStorage.getItem(c.localStorage.key(0)!)).toBe(before);
-		expect(c.taskIds).toBe(null);
+		expect(c.runIds).toBe(null);
 	}
 );
 
@@ -924,7 +1026,7 @@ it('storage refusal prevents the provider request and preserves input', async ()
 	});
 	expect(
 		await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-	).toBe(false);
+	).toBeNull();
 	expect(c.generateOpenAIChatCompletion).not.toHaveBeenCalled();
 	expect(c.prompt).toBe('draft');
 });
@@ -971,7 +1073,7 @@ it('a pending operation holds the automatic and manual queue without consuming i
 
 it('temporary pending payload uses only tab storage', async () => {
 	const { c, send } = socketSetup();
-	c.$temporaryChatEnabled = true;
+	c.$temporaryChat = true;
 	c.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost HTTP response'));
 	await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1');
 	expect(c.localStorage.length).toBe(0);
@@ -1033,6 +1135,7 @@ it('recovered queued dispatch removes only its original queue items', async () =
 	c.sendMessage = handler('Chat', 'sendMessage', c);
 	c.submitPrompt.mockImplementation(handler('Chat', 'submitPrompt', c));
 	c.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost HTTP response'));
+	c.history.messages.a.done = true;
 	c.$chatRequestQueues = { chat1: [{ id: 'original', prompt: 'queued request', files: [] }] };
 	await handler<(id: string) => Promise<void>>('Chat', 'processNextInQueue', c)('chat1');
 	expect(c.pendingDispatch!.queueIds).toEqual(['original']);
@@ -1072,7 +1175,7 @@ it.each(['getItem', 'corrupt', 'no-locks'])(
 		if (failure === 'no-locks') Object.assign(c.navigator, { locks: undefined });
 		expect(
 			await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1')
-		).toBe(false);
+		).toBeNull();
 		expect(c.generateOpenAIChatCompletion).not.toHaveBeenCalled();
 	}
 );
@@ -1117,7 +1220,7 @@ it.each(['original', 'new-settings', 'remount'])(
 		});
 		if (change === 'remount') {
 			c.getChatById.mockImplementationOnce(async () => {
-				c.messageInput = { setText: vi.fn().mockResolvedValue(true) };
+				c.messageInput = { setText: vi.fn().mockResolvedValue(true), setTextHandler: vi.fn().mockResolvedValue(true), focus: vi.fn() };
 				return { id: 'chat1', chat: { title: 'Saved', history: structuredClone(c.history) } };
 			});
 		} else {
@@ -1150,6 +1253,10 @@ it('chat navigation restores before a newly mounted composer can autosave empty 
 		setDefaults: vi.fn(),
 		goto: vi.fn()
 	});
+	c.loadChat.mockImplementation(async () => {
+        handler<(scope: string) => boolean>('Chat', 'restoreDraft', c)('chat1');
+        return true;
+    });
 	Object.assign(c.window, { setTimeout: vi.fn() });
 	c.chat = { id: 'chat1', user_id: c.$user.id };
 	const draft = handler<() => import('./chat_draft').ComposerDraft>('Chat', 'composerDraft', c)();
@@ -1163,11 +1270,53 @@ it('chat navigation restores before a newly mounted composer can autosave empty 
 	expect(c.goto).not.toHaveBeenCalled();
 });
 
+it('chat navigation clears a failed load spinner and preserves the saved draft', async () => {
+	const c = Object.assign(setup(), {
+		loading: false,
+		embedded: true,
+		chatIdProp: 'chat1',
+		noteChatDebug: vi.fn(),
+		loadChat: vi.fn().mockRejectedValue(new Error('Malformed chat')),
+		updateLastReadAt: vi.fn(),
+		goto: vi.fn()
+	});
+	const draft = handler<() => import('./chat_draft').ComposerDraft>('Chat', 'composerDraft', c)();
+	writeComposerDraft(c.sessionStorage, { actor: c.$user.id, scope: 'chat1', draft });
+	await handler<() => Promise<void>>('Chat', 'navigateHandler', c)();
+	expect(c.loading).toBe(false);
+	expect(c.prompt).toBe('draft');
+	expect(readComposerDraft(c.sessionStorage, c.$user.id, 'chat1')).toEqual(draft);
+	expect(c.toast.error).toHaveBeenCalledWith('Failed to load chat');
+	expect(c.goto).not.toHaveBeenCalled();
+});
+
+it('an aborted chat navigation cannot clear the next navigation spinner or draft', async () => {
+	const pending = deferred<void>();
+	const c = Object.assign(setup(), {
+		loading: false,
+		chatIdProp: 'chat1',
+		noteChatDebug: vi.fn(),
+		loadChat: vi.fn().mockReturnValue(pending.promise),
+		updateLastReadAt: vi.fn(),
+		goto: vi.fn()
+	});
+	const navigating = handler<() => Promise<void>>('Chat', 'navigateHandler', c)();
+	await Promise.resolve();
+	c.chatLoadController.abort();
+	c.loading = true;
+	c.prompt = 'New chat draft';
+	pending.resolve();
+	await navigating;
+	expect(c.loading).toBe(true);
+	expect(c.prompt).toBe('New chat draft');
+	expect(c.goto).not.toHaveBeenCalled();
+});
+
 it('account switch while awaiting the emitter cannot dispatch an old draft', async () => {
 	const c = setup(),
 		ready = deferred<number>();
 	c.getChatEventEmitter.mockReturnValueOnce(ready.promise);
-	const sending = handler<(h: ChatHistory, id: string) => Promise<boolean>>(
+	const sending = handler<(h: ChatHistory, id: string) => Promise<BridgeSubmission>>(
 		'Chat',
 		'sendMessage',
 		c
@@ -1175,7 +1324,7 @@ it('account switch while awaiting the emitter cannot dispatch an old draft', asy
 	c.$user.id = 'new-account';
 	c.localStorage.token = 'new-token';
 	ready.resolve(123);
-	expect(await sending).toBe(false);
+	expect(await sending).toMatchObject({status: 'rejected'});
 	expect(c.sendMessageSocket).not.toHaveBeenCalled();
 });
 
@@ -1190,7 +1339,7 @@ it('an explicit free guide model takes precedence over a saved paid composer sel
 		resetWebSearchConfirmation: vi.fn(),
 		updateLastReadAt: vi.fn(),
 		resolveRequestedModels,
-		temporaryChatEnabled: { set: vi.fn().mockResolvedValue(undefined) },
+		temporaryChat: { set: vi.fn().mockResolvedValue(undefined) },
 		showControls: { set: vi.fn() },
 		showCallOverlay: { set: vi.fn() },
 		showArtifacts: { set: vi.fn() },
@@ -1251,7 +1400,7 @@ it('guide query fills the composer after its loading view has mounted', async ()
 		updateLastReadAt: vi.fn(),
 		resolveRequestedModels,
 		setTextWithRetries,
-		temporaryChatEnabled: { set: vi.fn().mockResolvedValue(undefined) },
+		temporaryChat: { set: vi.fn().mockResolvedValue(undefined) },
 		showControls: { set: vi.fn() },
 		showCallOverlay: { set: vi.fn() },
 		showArtifacts: { set: vi.fn() },
@@ -1271,7 +1420,9 @@ it('guide query fills the composer after its loading view has mounted', async ()
 	});
 	c.prompt = '';
 	const composer = {
-		setText: vi.fn(async (text: string) => {
+        setText: vi.fn(),
+        focus: vi.fn(),
+		setTextHandler: vi.fn(async (text: string) => {
 			c.prompt = text;
 			return true;
 		})
@@ -1281,13 +1432,13 @@ it('guide query fills the composer after its loading view has mounted', async ()
 	});
 	await handler<() => Promise<void>>('Chat', 'initNewChat', c)();
 	expect(c.prompt).toBe('guide');
-	expect(composer.setText).toHaveBeenCalledWith('guide');
+	expect(composer.setTextHandler).toHaveBeenCalledWith('guide');
 	expect(c.submitPrompt).not.toHaveBeenCalled();
 });
 
 it('cached handler code keeps independent test contexts', () => {
-	const first = { embedded: false, $temporaryChatEnabled: false, $chatId: 'first' };
-	const second = { embedded: false, $temporaryChatEnabled: false, $chatId: 'second' };
+	const first = { embedded: false, $temporaryChat: false, $chatId: 'first' };
+	const second = { embedded: false, $temporaryChat: false, $chatId: 'second' };
 	const a = handler<() => string>('Chat', 'draftScope', first);
 	const b = handler<() => string>('Chat', 'draftScope', second);
 	expect(a).not.toBe(b);

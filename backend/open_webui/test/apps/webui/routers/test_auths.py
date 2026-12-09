@@ -38,15 +38,25 @@ class TestAuths(AbstractPostgresTest):
         cls.users = Users
         cls.auths = Auths
 
-    def test_get_session_user(self):
-        with mock_webui_user() as token:
-            response = self.fast_api_client.get(
-                self.create_url(''),
-                headers={'Authorization': f'Bearer {token}'},
-            )
+    def test_get_session_user(self) -> None:
+        from open_webui.utils.auth import create_token
+
+        user = asyncio.run(
+            self.auths.insert_new_auth(email='john.doe@openwebui.com', password='unused', name='John Doe', role='user')
+        )
+        assert user is not None
+        auth = asyncio.run(self.auths.get_auth_by_id(user.id))
+        assert auth is not None and auth.session_stamp
+        token = create_token(
+            {'id': user.id, 'typ': 'session', 'auth_method': 'password', 'session_stamp': auth.session_stamp}
+        )
+        response = self.fast_api_client.get(
+            self.create_url(''),
+            headers={'Authorization': f'Bearer {token}'},
+        )
         assert response.status_code == 200
         payload = response.json()
-        assert payload['id'] == '1'
+        assert payload['id'] == user.id
         assert payload['name'] == 'John Doe'
         assert payload['email'] == 'john.doe@openwebui.com'
         assert payload['role'] == 'user'
@@ -238,12 +248,12 @@ class TestAuths(AbstractPostgresTest):
             )
         )
         _enable_api_keys()
-        asyncio.run(self.users.update_user_api_key_by_id(user.id, 'abc'))
+        asyncio.run(self.users.update_user_api_key_by_id(user.id, 'sk-test-only-fixture'))
         with mock_webui_user(id=user.id):
             response = self.fast_api_client.delete(self.create_url('/api_key'))
         assert response.status_code == 200
         assert response.json()
-        api_key = asyncio.run(self.users.get_user_api_key_by_id(user.id))
+        api_key = asyncio.run(self.users.get_user_api_key_hint_by_id(user.id))
         assert api_key is None
 
     def test_get_api_key(self):
@@ -257,11 +267,11 @@ class TestAuths(AbstractPostgresTest):
             )
         )
         _enable_api_keys()
-        asyncio.run(self.users.update_user_api_key_by_id(user.id, 'abc'))
+        asyncio.run(self.users.update_user_api_key_by_id(user.id, 'sk-test-only-fixture'))
         with mock_webui_user(id=user.id):
             response = self.fast_api_client.get(self.create_url('/api_key'))
         assert response.status_code == 200
-        assert response.json() == {'api_key': 'abc'}
+        assert response.json() == {'api_key': 'sk-…ture'}
 
     def test_telegram_signup_requires_legal_acceptance(self, monkeypatch: MonkeyPatch):
         bot_token = '123:TEST_BOT_TOKEN'

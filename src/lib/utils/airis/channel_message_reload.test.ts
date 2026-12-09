@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { compile, parse } from 'svelte/compiler';
+import 'svelte/internal/init-operations';
 import 'svelte/internal/flags/legacy';
 import * as runtime from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
@@ -56,7 +57,7 @@ function renderer(
 	const api = vi.fn<[string, string, string], Promise<ChannelMessageData | null>>(fetchData);
 	const loadingMarkup = source
 		.slice(
-			source.indexOf('<!-- loading indicator -->'),
+			source.indexOf('{#if message?.data === true}') + '{#if message?.data === true}'.length,
 			source.indexOf('{:else if (message?.data?.files')
 		)
 		.replaceAll('<Skeleton />', '<span>loading</span>');

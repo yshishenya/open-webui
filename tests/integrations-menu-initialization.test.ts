@@ -7,7 +7,7 @@ vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 afterEach(() => {
 	vi.unstubAllGlobals();
 });
-import { transpileModule, ScriptTarget } from 'typescript';
+import ts, { transpileModule, ScriptTarget } from 'typescript';
 
 type Item = {
 	id: string;
@@ -18,11 +18,11 @@ type Item = {
 	authenticated?: boolean;
 	has_user_valves?: boolean;
 };
-type Menu = Record<string, { name: string; enabled: boolean; authenticated?: boolean }>;
+type Menu = Record<string, { name: string; authenticated?: boolean }>;
 type State = {
 	toolList: Item[] | null;
 	skillList: Item[] | null;
-	servers: { url: string; info?: { title?: string; description?: string } }[];
+	machineList: Item[] | null;
 	selectedTools: string[];
 	selectedSkills: string[];
 	tools: Menu | null;
@@ -38,7 +38,14 @@ type InitFactory = (
 
 // Exercise the actual component initializer, with its stores and API outcomes.
 const source = readFileSync('src/lib/components/chat/MessageInput/IntegrationsMenu.svelte', 'utf8');
-const initializer = source.slice(source.indexOf('const init = async'), source.indexOf('</script>'));
+const script = ts.createSourceFile('integrations.ts', source.split('<script lang="ts">')[1].split('</script>')[0], ts.ScriptTarget.Latest);
+const methods = ['init', 'setTools', 'setSkills', 'loadTools', 'loadSkills', 'loadImageModels', 'loadVideoModels'];
+const initializer = script.statements
+	.filter(ts.isVariableStatement)
+	.flatMap((statement) => [...statement.declarationList.declarations])
+	.filter((declaration) => methods.includes(declaration.name.getText(script)))
+	.map((declaration) => `const ${declaration.getText(script)};`)
+	.join('\n');
 const compiled = transpileModule(initializer, { compilerOptions: { target: ScriptTarget.ES2022 } });
 const initializerFactory = new Function(
 	'state',
@@ -51,10 +58,14 @@ const initializerFactory = new Function(
 	 const localStorage = { token: 'fixture' }, $i18n = { t: value => value };
 	 let tools = state.tools, skills = state.skills, tab = '';
 	 let selectedToolIds = state.selectedTools, selectedSkillIds = state.selectedSkills;
-	 let $toolServers = state.servers;
+	 const showImageGenerationButton = false, showVideoGenerationButton = false;
+	 let toolQuery = '', skillQuery = '', searchedToolQuery = '', searchedSkillQuery = '';
+	 let toolRequestId = 0, skillRequestId = 0;
+	 const getMachineSkillItems = async () => state.machineList;
+	 const resolveLocalizedResource = (item, lang, key = 'name') => item[key] ?? '';
 	 ${compiled.outputText}
 	 return async () => {
-		$_tools = state.toolList; $_skills = state.skillList; $toolServers = state.servers;
+		$_tools = state.toolList; $_skills = state.skillList;
 		await init();
 		Object.assign(state, { toolList: $_tools, skillList: $_skills, tools, skills,
 			selectedTools: selectedToolIds, selectedSkills: selectedSkillIds });
@@ -66,8 +77,8 @@ const item = (id: string): Item => ({ id, name: id, meta: { description: null } 
 const state = (): State => ({
 	toolList: null,
 	skillList: [],
-	servers: [{ url: 'https://fixture.invalid', info: { title: 'Direct' } }],
-	selectedTools: ['saved', 'direct_server:0'],
+	machineList: [],
+	selectedTools: ['saved', 'server:mcp:one'],
 	selectedSkills: ['saved-skill'],
 	tools: null,
 	skills: null
@@ -83,7 +94,7 @@ const toolsResponse = (
 
 describe('integration menu list recovery', () => {
 	it.each(['reject', 'null'] as const)(
-		'preserves selection and direct server after %s',
+		'preserves workspace and connector selections after %s',
 		async (mode) => {
 			const value = state();
 			const errors: string[] = [];
@@ -95,12 +106,13 @@ describe('integration menu list recovery', () => {
 				error: (message) => errors.push(message)
 			});
 			await init();
-			expect(value.tools).toMatchObject({ 'direct_server:0': { name: 'Direct', enabled: true } });
-			expect(value.selectedTools).toEqual(['saved', 'direct_server:0']);
+			expect(value.tools).toEqual({});
+			expect(value.selectedTools).toEqual(['saved', 'server:mcp:one']);
 			expect(errors).toHaveLength(1);
-			value.toolList = [item('saved')];
+			value.toolList = [item('saved'), item('server:mcp:one')];
 			await init();
-			expect(value.tools?.saved.enabled).toBe(true);
+			expect(value.tools).toHaveProperty('server:mcp:one');
+			expect(value.selectedTools).toEqual(['saved', 'server:mcp:one']);
 		}
 	);
 
@@ -119,7 +131,20 @@ describe('integration menu list recovery', () => {
 		expect(value.selectedSkills).toEqual(['saved-skill']);
 		value.skillList = [{ ...item('saved-skill'), is_active: true }];
 		await init();
-		expect(value.skills?.['saved-skill'].enabled).toBe(true);
+		expect(value.selectedSkills).toContain('saved-skill');
+	});
+
+	it('preserves machine skill selection on failed discovery and removes it after authoritative recovery', async () => {
+		const value = state();
+		value.toolList = [];
+		value.machineList = null;
+		value.selectedSkills = ['machine:skill'];
+		const init = createInit(value, fetched, fetched, {error: () => {}});
+		await init();
+		expect(value.selectedSkills).toEqual(['machine:skill']);
+		value.machineList = [];
+		await init();
+		expect(value.selectedSkills).toEqual([]);
 	});
 
 	it('does not retain stale records when reopened after a failed list', async () => {
@@ -135,7 +160,6 @@ describe('integration menu list recovery', () => {
 		await init();
 		value.toolList = null;
 		value.skillList = null;
-		value.servers = [];
 		await init();
 		expect(value.tools).toEqual({});
 		expect(value.skills).toEqual({});
@@ -145,7 +169,6 @@ describe('integration menu list recovery', () => {
 		const value = state();
 		value.toolList = [];
 		value.skillList = [];
-		value.servers = [];
 		await createInit(value, fetched, fetched, { error: () => {} })();
 		expect(value.tools).toEqual({});
 		expect(value.skills).toEqual({});
@@ -153,22 +176,24 @@ describe('integration menu list recovery', () => {
 		expect(value.selectedSkills).toEqual([]);
 	});
 
-	it('preserves OAuth and valves flags, active skills and direct server indices', async () => {
+	it('preserves OAuth and valves flags, active skills and connector IDs', async () => {
 		const value = state();
-		value.toolList = [{ ...item('server:mcp:one'), authenticated: false, has_user_valves: true }];
+		value.toolList = [
+			{ ...item('server:mcp:one'), authenticated: false, has_user_valves: true },
+			{ ...item('server:tether:two'), name: 'Device' }
+		];
 		value.skillList = [
 			{ ...item('active'), is_active: true },
 			{ ...item('inactive'), is_active: false }
 		];
-		value.servers = [{ url: 'missing-info' }, { url: 'fallback', info: {} }];
-		value.selectedTools = ['server:mcp:one', 'direct_server:1', 'missing'];
+		value.selectedTools = ['server:mcp:one', 'server:tether:two', 'missing'];
 		value.selectedSkills = ['active', 'inactive'];
 		await createInit(value, fetched, fetched, { error: () => {} })();
 		expect(value.tools).toMatchObject({
-			'server:mcp:one': { authenticated: false, has_user_valves: true, enabled: true },
-			'direct_server:1': { name: 'fallback', enabled: true }
+			'server:mcp:one': { authenticated: false, has_user_valves: true },
+			'server:tether:two': { name: 'Device' }
 		});
-		expect(value.selectedTools).toEqual(['server:mcp:one', 'direct_server:1']);
+		expect(value.selectedTools).toEqual(['server:mcp:one', 'server:tether:two']);
 		expect(value.selectedSkills).toEqual(['active']);
 	});
 });

@@ -2,6 +2,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import { readable } from 'svelte/store';
+import { models } from '$lib/stores';
 import Dashboard from './Dashboard.svelte';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
@@ -11,12 +12,9 @@ vi.mock('$app/stores', async () => {
 	return { page: writable({ url: new URL('http://localhost/admin/analytics/models') }) };
 });
 vi.mock('$lib/stores', async () => {
-	const { readable } = await import('svelte/store');
+	const { readable, writable } = await import('svelte/store');
 	return {
-		models: readable([
-			{ id: 'a', name: 'Модель А' },
-			{ id: 'b', name: 'Модель Б' }
-		]),
+		models: writable(null),
 		config: readable({ features: { enable_admin_chat_access: false } })
 	};
 });
@@ -42,31 +40,45 @@ vi.mock('$lib/apis/analytics', () => ({
 	getModelChats: vi.fn()
 }));
 
-it('provides every model series and the daily total in the graph table', async () => {
-	const target = document.createElement('div');
-	document.body.append(target);
-	const mounted = mount(Dashboard, {
-		target,
-		context: new Map([['i18n', readable({ t: (key: string): string => key })]])
-	});
-	try {
-		await vi.waitFor(() =>
-			expect(target.querySelector('caption')?.textContent).toBe(
-				'Сохранённые ответы по датам и моделям'
-			)
+it.each([
+	{ catalog: 'loaded', first: 'Модель А', second: 'Модель Б' },
+	{ catalog: 'pending', first: 'a', second: 'b' }
+])(
+	'provides every model series and the daily total with the catalog $catalog',
+	async ({ catalog, first, second }) => {
+		models.set(
+			catalog === 'loaded'
+				? [
+						{ id: 'a', name: first },
+						{ id: 'b', name: second }
+					]
+				: null
 		);
-		const table = target.querySelector('caption')?.closest('table');
-		const rows = Array.from(table?.querySelectorAll('tbody tr') || []).map((row) =>
-			Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent?.trim())
-		);
-		expect(rows).toEqual([
-			['2026-10-03', 'Модель А', '2'],
-			['2026-10-03', 'Модель Б', '3'],
-			['2026-10-03', 'Все модели', '5']
-		]);
-		expect(table?.querySelectorAll('th[scope="col"]')).toHaveLength(3);
-	} finally {
-		await unmount(mounted);
-		target.remove();
+		const target = document.createElement('div');
+		document.body.append(target);
+		const mounted = mount(Dashboard, {
+			target,
+			context: new Map([['i18n', readable({ t: (key: string): string => key })]])
+		});
+		try {
+			await vi.waitFor(() =>
+				expect(target.querySelector('caption')?.textContent).toBe(
+					'Сохранённые ответы по датам и моделям'
+				)
+			);
+			const table = target.querySelector('caption')?.closest('table');
+			const rows = Array.from(table?.querySelectorAll('tbody tr') || []).map((row) =>
+				Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent?.trim())
+			);
+			expect(rows).toEqual([
+				['2026-10-03', first, '2'],
+				['2026-10-03', second, '3'],
+				['2026-10-03', 'Все модели', '5']
+			]);
+			expect(table?.querySelectorAll('th[scope="col"]')).toHaveLength(3);
+		} finally {
+			await unmount(mounted);
+			target.remove();
+		}
 	}
-});
+);

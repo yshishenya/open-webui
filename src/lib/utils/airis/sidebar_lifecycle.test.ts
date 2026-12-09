@@ -69,7 +69,8 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 		(s) =>
 			ts.isExpressionStatement(s) &&
 			ts.isCallExpression(s.expression) &&
-			s.expression.expression.getText(parsed) === 'onMount'
+			s.expression.expression.getText(parsed) === 'onMount' &&
+			s.expression.arguments[0].getText(parsed).includes('unsubscribeSidebarWidth')
 	);
 	if (!mount || !ts.isExpressionStatement(mount) || !ts.isCallExpression(mount.expression)) {
 		throw new Error('Missing actual sidebar mount');
@@ -87,6 +88,7 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 		const window = events();
 		const socket = { on: vi.fn(), off: vi.fn() };
 		const folderCleanup = vi.fn();
+		const chatActiveEventHandler = vi.fn();
 		const cleanup = (
 			evaluate(mount.expression.arguments[0].getText(parsed), {
 				localStorage: { getItem: () => '245', sidebar: 'true' },
@@ -107,16 +109,18 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 				onTouchEnd: vi.fn(),
 				onFocus: vi.fn(),
 				onBlur: vi.fn(),
-				chatActiveEventHandler: vi.fn(),
+				chatActiveEventHandler,
 				refreshChatRows: vi.fn(),
+				initSidebarData: vi.fn(),
+				chatListRequestGeneration: 0,
 				registerFolderRefreshHandler: vi.fn(() => folderCleanup)
 			}) as () => unknown
 		)();
 		// Svelte registers only a synchronous function as component teardown.
 		expect(typeof cleanup).toBe('function');
 		expect(unsubscribers).toHaveLength(4);
-		expect(window.addEventListener).toHaveBeenCalledTimes(6);
-		expect(socket.on).toHaveBeenCalledTimes(2);
+		expect(window.addEventListener).toHaveBeenCalledTimes(4);
+		expect(socket.on.mock.calls).toEqual([['events', chatActiveEventHandler]]);
 		(cleanup as () => void)();
 		unsubscribers.forEach((stop) => expect(stop).toHaveBeenCalledTimes(1));
 		expect(window.removeEventListener.mock.calls).toEqual(window.addEventListener.mock.calls);
@@ -125,8 +129,38 @@ it('repeated sidebar mounts synchronously release all component resources', () =
 	}
 });
 
+it('refreshes channels, teams and chats on reconnect and releases the subscription on unmount', () => {
+	const restoreMount = parsed.statements
+		.filter(ts.isExpressionStatement)
+		.map((statement) => statement.expression)
+		.filter(ts.isCallExpression)
+		.find(
+			(call) =>
+				call.expression.getText(parsed) === 'onMount' &&
+				call.arguments[0].getText(parsed).includes('onSocketRestored')
+		);
+	if (!restoreMount) throw new Error('Missing sidebar reconnect hook');
+	const unsubscribe = vi.fn();
+	const onSocketRestored = vi.fn<[() => void], () => void>().mockReturnValue(unsubscribe);
+	const context = {
+		onSocketRestored,
+		initChannels: vi.fn(),
+		initTeams: vi.fn(),
+		refreshChatRows: vi.fn()
+	};
+	const mount = evaluate(restoreMount.arguments[0].getText(parsed), context) as () => () => void;
+	const teardown = mount();
+	expect(context.refreshChatRows).not.toHaveBeenCalled();
+	onSocketRestored.mock.calls[0][0]();
+	for (const refresh of [context.initChannels, context.initTeams, context.refreshChatRows]) {
+		expect(refresh).toHaveBeenCalledOnce();
+	}
+	teardown();
+	expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
 it('replacement sidebar elements own and release their drop handlers', () => {
-	expect(source.match(/use:sidebarDropZone/g)).toHaveLength(2);
+	expect(source.match(/use:sidebarDropZone/g)).toHaveLength(1);
 	const context = { onDragOver: vi.fn(), onDrop: vi.fn(), onDragLeave: vi.fn(), draggedOver: true };
 	const bind = evaluate(actionSource('sidebarDropZone'), context) as (
 		node: ReturnType<typeof events>
@@ -219,20 +253,15 @@ it('reorders visible pins when a hidden item occupies the middle slot', async ()
 	action.destroy();
 });
 
-it('touch end without a recorded start does not navigate or throw', () => {
-	const declaration = parsed.statements.find(
-		(s) => ts.isFunctionDeclaration(s) && s.name?.text === 'checkDirection'
-	);
-	if (!declaration) throw new Error('Missing actual swipe handler');
+it('closing the mobile sidebar preserves the desktop sidebar', () => {
 	const set = vi.fn();
-	const check = evaluate(declaration.getText(parsed), {
-		touchstart: undefined,
-		touchend: { screenX: 100 },
-		window: { innerWidth: 400 },
-		showSidebar: { set }
-	}) as () => void;
-	expect(() => check()).not.toThrow();
+	const context = { $mobile: false, showSidebar: { set } };
+	const close = evaluate(actionSource('closeMobileSidebar'), context) as () => void;
+	close();
 	expect(set).not.toHaveBeenCalled();
+	context.$mobile = true;
+	close();
+	expect(set).toHaveBeenCalledWith(false);
 });
 
 it.each(['{}', '[null]', '[[]]', 'invalid'])(

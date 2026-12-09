@@ -3,6 +3,7 @@
 import logging
 import secrets
 import time
+import uuid
 
 from fastapi import HTTPException
 from open_webui.constants import ERROR_MESSAGES
@@ -14,7 +15,7 @@ from open_webui.models.email_verification import EmailVerificationToken, EmailVe
 from open_webui.models.users import User, UserModel, Users
 from open_webui.utils.auth import get_password_hash
 from pydantic import BaseModel, EmailStr, StrictStr, TypeAdapter, ValidationError, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
@@ -54,13 +55,17 @@ async def require_active_social_account(
 ) -> None:
     """Accept the exact current address supplied by the authenticated provider."""
     async with get_async_db_context(db) as session:
-        stored = await session.scalar(select(User).where(User.id == user.id).with_for_update())
+        stored = await session.get(User, user.id, with_for_update=True, populate_existing=True)
         if stored is None:
             raise HTTPException(403, detail='Account is unavailable')
         credential = await session.get(Auth, user.id, populate_existing=True)
         if credential is None and repair_legacy_vk:
             credential = Auth(
-                id=user.id, email=stored.email, password=await get_password_hash(secrets.token_urlsafe(32)), active=True
+                id=user.id,
+                email=stored.email,
+                password=await get_password_hash(secrets.token_urlsafe(32)),
+                active=True,
+                session_stamp=str(uuid.uuid4()),
             )
             session.add(credential)
         if credential is None or not credential.active:
@@ -85,7 +90,7 @@ async def ensure_verification_link(user: UserModel, db: AsyncSession | None) -> 
         return False
     try:
         async with get_async_db_context(db) as session:
-            stored = await session.scalar(select(User).where(User.id == user.id).with_for_update())
+            stored = await session.get(User, user.id, with_for_update=True, populate_existing=True)
             credential = await session.get(Auth, user.id, populate_existing=True)
             if (
                 stored is None

@@ -65,5 +65,6 @@ export type InvalidModels = Accepts<{
 	OPENAI_API_KEYS: [];
 	OPENAI_API_CONFIGS: { '0': { model_ids: [1] } };
 }>;
-// @ts-expect-error A true flag is not a connection configuration.
-export type InvalidEnabledState = Accepts<true>;
+export type BaseModelRequest = Accepts<true>;
+// @ts-expect-error Stored direct connections must contain the connection configuration.
+export type InvalidEnabledState = Stored<true>;

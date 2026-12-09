@@ -1,8 +1,10 @@
-import type { ComponentProps } from 'svelte';
-import type SubagentResultRow from '$lib/components/chat/Messages/SubagentResultRow.svelte';
 import type { OutputItem } from '$lib/components/chat/Messages/structuredOutput';
 
 export type ChatAttachment = Record<string, unknown> & {
+	machine_id?: string | null;
+	terminal_id?: string;
+	session_id?: string | null;
+	path?: string;
 	type?: string;
 	content_type?: string | null;
 	id?: string | null;
@@ -14,7 +16,7 @@ export type ChatAttachment = Record<string, unknown> & {
 	collection_name?: string | null;
 	context?: string;
 	content?: string;
-	file?: string | (Record<string, unknown> & { data?: Record<string, unknown> | null });
+	file?: File | string | (Record<string, unknown> & { data?: Record<string, unknown> | null });
 };
 
 export type ChatStatus = Record<string, unknown> & {
@@ -47,7 +49,17 @@ export type ChatAnnotation = Record<string, unknown> & {
 	reason?: string | null;
 	comment?: string;
 	tags?: string[];
-	details?: { rating?: number | null };
+	details?: { rating?: number | null } | null;
+};
+
+export type ChatVoiceMetadata = {
+	model?: string;
+	call_id?: string;
+	input_item_id?: string;
+	function_call_id?: string;
+	task_ids?: string[];
+	superseded?: boolean;
+	speech?: {item_id: string; transcript: string; response_id?: string; model?: string; interrupted?: boolean}[];
 };
 
 /** Client history after the existing graph repair boundary. */
@@ -56,8 +68,24 @@ export type ChatHistoryMessage = {
 	parentId: string | null;
 	childrenIds: string[];
 	role: string;
-	user?: string;
-	meta?: ComponentProps<typeof SubagentResultRow>['result'] & { internal?: boolean; type?: string };
+	user?: string | { id?: string; name?: string };
+	user_id?: string;
+	bridgeStopping?: boolean;
+	bridgeCancelled?: boolean;
+	meta?: {
+		internal?: boolean;
+		type?: string;
+		status?: string;
+		voice?: ChatVoiceMetadata;
+		task_id?: string;
+		run_id?: string;
+		response_started_at?: number;
+		response_ended_at?: number;
+		delegation_id?: string;
+		delegation_ids?: string[];
+		subagent_chat_id?: string;
+		subagent_chat_ids?: string[];
+	};
 	content?: string;
 	timestamp?: number;
 	model?: string;
@@ -67,10 +95,13 @@ export type ChatHistoryMessage = {
 	selectedModelId?: string;
 	operation_id?: string;
 	arena?: boolean;
+	strategy?: string;
 	done?: boolean;
 	merged?: { status?: boolean; content?: string; timestamp?: number };
 	files?: ChatAttachment[];
 	contextSummary?: string;
+	contextBreakdown?: { system: number; tools: number; summary: number };
+	contextSummaryReplyId?: string | null;
 	context_summary?: string;
 	usage?: {
 		input_tokens?: number;
@@ -106,6 +137,7 @@ export type ChatHistoryMessage = {
 	followUps?: string[];
 	favorite?: boolean | null;
 	lastSentence?: string;
+	ttsSentContentPartCount?: number;
 	annotation?: ChatAnnotation;
 	feedbackId?: string;
 };
@@ -139,7 +171,7 @@ export const finishResponseGroup = (history: ChatHistory, messageId: string | nu
 
 /** Select the last reachable unique node without rewriting stored links. */
 export const getLastMessageId = (
-	history: Pick<ChatHistory, 'messages'>,
+	history: { messages: Record<string, Pick<ChatHistoryMessage, 'parentId' | 'childrenIds'>> },
 	messageId: string | null | undefined
 ): string | null => {
 	let currentId =

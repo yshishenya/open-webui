@@ -20,7 +20,7 @@ const DELIMITER_LIST: MathDelimiter[] = [
 
 // Defines characters that are allowed to immediately precede or follow a math delimiter.
 const ALLOWED_SURROUNDING_CHARS =
-	'\\s。，、､;；„“‘’“”（）「」『』［］《》【】‹›«»…⋯:：？！～⇒?!-\\/:-@\\[-`{-~\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}';
+	'\\s。，、､;；„“‘’“”（）「」『』［］《》【】‹›«»…⋯‐‑–—:：？！～⇒?!-\\/:-@\\[-`{-~\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}';
 // Modified to fit more formats in different languages. Originally: '\\s?。，、；!-\\/:-@\\[-`{-~\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}';
 
 // Pre-compile the surrounding character regex once at module load time.
@@ -28,11 +28,6 @@ const ALLOWED_SURROUNDING_CHARS =
 // extremely expensive to compile - doing so on every call caused ~87% of
 // markdown rendering time to be spent in KaTeX regex compilation.
 const ALLOWED_SURROUNDING_CHARS_REGEX = new RegExp(`[${ALLOWED_SURROUNDING_CHARS}]`, 'u');
-
-// const DELIMITER_LIST = [
-//     { left: '$$', right: '$$', display: false },
-//     { left: '$', right: '$', display: false },
-// ];
 
 // const inlineRule = /^(\${1,2})(?!\$)((?:\\.|[^\\\n])*?(?:\\.|[^\\\n\$]))\1(?=[\s?!\.,:？！。，：]|$)/;
 // const blockRule = /^(\${1,2})\n((?:\\[^]|[^\\])+?)\n\1(?:\n|$)/;
@@ -122,10 +117,10 @@ export const tokenizeDisplayMath = (
 	return validators.every((v) => v()) ? { type, raw, text, displayMode: true } : undefined;
 };
 
-export default function (options: Record<string, unknown> = {}): MarkedExtension {
+export default function (options: Record<string, unknown> = {}) {
 	return {
 		extensions: [inlineKatex(options), blockKatex(options)]
-	};
+	} satisfies MarkedExtension;
 }
 
 function katexStart(src: string, displayMode: boolean): number | undefined {
@@ -189,7 +184,7 @@ function katexTokenizer(src: string, tokens: Token[], displayMode: boolean): Mat
 	}
 }
 
-function inlineKatex(options: Record<string, unknown>): TokenizerExtension & RendererExtension {
+function inlineKatex(options: Record<string, unknown>) {
 	void options;
 	return {
 		name: 'inlineKatex',
@@ -197,16 +192,16 @@ function inlineKatex(options: Record<string, unknown>): TokenizerExtension & Ren
 		start(src) {
 			return katexStart(src, false);
 		},
-		tokenizer(src, tokens) {
+		tokenizer(this: void, src, tokens) {
 			return katexTokenizer(src, tokens, false);
 		},
 		renderer(token) {
 			return `${token?.text ?? ''}`;
 		}
-	};
+	} satisfies TokenizerExtension & RendererExtension;
 }
 
-function blockKatex(options: Record<string, unknown>): TokenizerExtension & RendererExtension {
+function blockKatex(options: Record<string, unknown>) {
 	void options;
 	return {
 		name: 'blockKatex',
@@ -214,11 +209,11 @@ function blockKatex(options: Record<string, unknown>): TokenizerExtension & Rend
 		start(src) {
 			return katexStart(src, true);
 		},
-		tokenizer(src, tokens) {
+		tokenizer(this: void, src, tokens) {
 			return katexTokenizer(src, tokens, true);
 		},
 		renderer(token) {
 			return `${token?.text ?? ''}`;
 		}
-	};
+	} satisfies TokenizerExtension & RendererExtension;
 }

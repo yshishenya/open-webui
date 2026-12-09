@@ -1,19 +1,35 @@
 <script lang="ts">
+	import { getBackendConfig } from '$lib/apis';
+	import { getConnectionsConfig, setConnectionsConfig } from '$lib/apis/configs';
+	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
+	import AdminSettingRow from './AdminSettingRow.svelte';
+	import ArrowPath from '$lib/components/icons/ArrowPath.svelte';
+	import Comments from '$lib/components/comments/Comments.svelte';
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
+	let comments: CommentsRequest | null = null;
 	import { marked } from 'marked';
 	import Sortable from 'sortablejs';
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
 	import { onMount, onDestroy, getContext, tick, type ComponentProps } from 'svelte';
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
-	import { config, models as _models, settings, showSettings, user } from '$lib/stores';
+	import {
+		config,
+		models as _models,
+		pinnedModels,
+		settings,
+		showSettings,
+		user
+	} from '$lib/stores';
 	import {
 		createNewModel,
 		deleteAllModels,
-		getBaseModelTags,
-		getBaseModels,
+		deleteModelById,
+		getAllModels,
 		getModelById,
+		exportModels,
 		toggleModelById,
 		updateModelById,
 		updateModelAccessGrants,
@@ -28,6 +44,7 @@
 	import { getModelsConfig, setModelsConfig, type ModelsConfig } from '$lib/apis/configs';
 	import Search from '$lib/components/icons/Search.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
+	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
@@ -37,11 +54,11 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import ManageModelsModal from './Models/ManageModelsModal.svelte';
 	import ModelDefaultsPanel from './Models/ModelDefaultsPanel.svelte';
+	import RouterModelsPanel from './Models/RouterModelsPanel.svelte';
 	import ModelMenu from '$lib/components/admin/Settings/Models/ModelMenu.svelte';
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
 	import EyeSlash from '$lib/components/icons/EyeSlash.svelte';
 	import Eye from '$lib/components/icons/Eye.svelte';
-	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import Check from '$lib/components/icons/Check.svelte';
 	import CheckCircle from '$lib/components/icons/CheckCircle.svelte';
 	import GarbageBin from '$lib/components/icons/GarbageBin.svelte';
@@ -59,15 +76,16 @@
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
-	import AdminViewSelector from './Models/AdminViewSelector.svelte';
-	import TagSelector from '$lib/components/workspace/common/TagSelector.svelte';
+	import { isMachine } from '$lib/utils/machines';
 
 	type ModelAccessGrants = ComponentProps<AccessControlModal>['accessGrants'];
-	type ModelListItem = { id: string; name?: string };
+	type ModelListItem = { id: string; name?: string; owned_by?: string; updated_at?: number };
 	type ModelMutation = ModelListItem & {
 		base_model_id?: string | null;
+		preset?: boolean;
+		info?: Model['info'];
 		is_active?: boolean;
-		meta?: ModelMeta & Record<string, unknown>;
+		meta?: ModelMeta;
 		access_grants?: ModelAccessGrants | null;
 	};
 
@@ -79,7 +97,6 @@
 	let modelsImportInProgress = false;
 	let importFiles: FileList | null | undefined;
 	let modelsImportInputElement: HTMLInputElement;
-	let tagsContainerElement: HTMLDivElement;
 	let modelListElement: HTMLDivElement;
 	let sortable: Sortable | null = null;
 
@@ -91,21 +108,24 @@
 	let defaultModelIdSet = new Set<string>();
 	let defaultPinnedModelIdSet = new Set<string>();
 
-	let workspaceModels: ModelListItem[] = [];
-	let baseModels: Model[] = [];
+	let savedModels: ModelListItem[] = [];
+	let allModels: ModelListItem[] = [];
+	let availableModelIds = new Set<string>();
 
 	let filteredModels: AdminModel[] = [];
 	let selectedModelId: string | null = null;
 
 	let showManageModal = false;
 	let showResetModal = false;
+	let showDeleteModal = false;
+	let modelToDelete: ModelListItem | null = null;
 	let savingModelOrder = false;
 	let savingModelsSettings = false;
 	let modelOrderDirty = false;
 	let modelDefaultsPanel: ModelDefaultsPanel | null = null;
 	let modelDefaultsDirty = false;
 
-	let viewOption = ''; // '' = All, 'enabled', 'disabled', 'visible', 'hidden'
+	let viewOption = 'available';
 	let tags: string[] = [];
 	let selectedTag = '';
 
@@ -123,7 +143,16 @@
 	const isSharedModel = (model: Pick<ModelMutation, 'access_grants'>): boolean =>
 		(model?.access_grants ?? []).length > 0 && !isPublicModel(model);
 
-	const modelAccessLabel = (model: Pick<ModelMutation, 'access_grants'>): string => {
+	const isPresetModel = (model: ModelMutation) =>
+		!!(model?.preset || model?.base_model_id || model?.info?.base_model_id);
+	const canResetModel = (model: ModelListItem | null) =>
+		!!model && !isPresetModel(model) && availableModelIds.has(model.id);
+	const modelTags = (model: ModelMutation): string[] =>
+		(model?.meta?.tags ?? [])
+			.map((tag: string | { name: string }) => (typeof tag === 'string' ? tag : tag?.name))
+			.filter(Boolean);
+
+	const modelAccessLabel = (model: ModelMutation): string => {
 		if (isPublicModel(model)) {
 			return $i18n.t('Public');
 		}
@@ -140,7 +169,7 @@
 		if (isSharedModel(model)) {
 			return 'text-[#4f6f93] dark:text-[#8ba6c6]';
 		}
-		return 'text-gray-500 dark:text-gray-400';
+		return 'text-base-500 dark:text-base-400';
 	};
 
 	$: defaultModelIdSet = new Set(defaultModelIds);
@@ -150,8 +179,19 @@
 		const modelOrder = new Map(modelOrderList.map((id, idx) => [id, idx]));
 
 		filteredModels = models
-			.filter((m) => searchValue === '' || m.name.toLowerCase().includes(searchValue.toLowerCase()))
+			.filter((m) => !selectedTag || modelTags(m).includes(selectedTag))
+			.filter(
+				(m) =>
+					searchValue === '' ||
+					m.name.toLowerCase().includes(searchValue.toLowerCase()) ||
+					m.id.toLowerCase().includes(searchValue.toLowerCase())
+			)
 			.filter((m) => {
+				if (viewOption === 'available') return availableModelIds.has(m.id) || isPresetModel(m);
+				if (viewOption === 'unavailable') return !availableModelIds.has(m.id) && !isPresetModel(m);
+				if (viewOption === 'base') return availableModelIds.has(m.id) && !isPresetModel(m);
+				if (viewOption === 'workspace') return isPresetModel(m);
+				if (viewOption === 'router') return m?.owned_by === 'router';
 				if (viewOption === 'enabled') return m?.is_active ?? true;
 				if (viewOption === 'disabled') return !(m?.is_active ?? true);
 				if (viewOption === 'visible') return !(m?.meta?.hidden ?? false);
@@ -175,9 +215,7 @@
 	}
 
 	let searchValue = '';
-	let canReorderModels = false;
-
-	$: canReorderModels = searchValue === '' && viewOption === '' && selectedTag === '';
+	let searchInput: HTMLInputElement;
 
 	const enableAllHandler = async (): Promise<void> => {
 		const modelsToEnable = filteredModels.filter((m: ModelMutation) => !(m.is_active ?? true));
@@ -240,7 +278,14 @@
 	};
 
 	const downloadModels = async (models: ModelListItem[]): Promise<void> => {
-		models = await Promise.all(models.map(getFullModel));
+		try {
+			const exported = [];
+			for (const model of models) exported.push(await getPortableModel(model));
+			models = exported;
+		} catch (error: unknown) {
+			toast.error(error instanceof Error ? error.message : String(error));
+			return;
+		}
 		let blob = new Blob([JSON.stringify(models)], {
 			type: 'application/json'
 		});
@@ -250,58 +295,69 @@
 	const init = async (resetView = true): Promise<void> => {
 		if (resetView) models = null;
 
-		modelsConfig = await getModelsConfig(localStorage.token);
+		const [config, saved, catalog] = await Promise.all([
+			getModelsConfig(localStorage.token),
+			getAllModels(localStorage.token),
+			getModels(localStorage.token)
+		]);
+		modelsConfig = config;
+		savedModels = saved;
+		allModels = catalog;
+		_models.set(catalog);
+
 		modelOrderList = modelsConfig?.MODEL_ORDER_LIST ?? [];
 		defaultModelIds = (modelsConfig?.DEFAULT_MODELS ?? '').split(',').filter((id) => id);
 		defaultPinnedModelIds = (modelsConfig?.DEFAULT_PINNED_MODELS ?? '')
 			.split(',')
 			.filter((id) => id);
 
-		tags = await getBaseModelTags(localStorage.token);
+		savedModels = savedModels.filter((model: ModelListItem) => !model.id.startsWith('agent:'));
+		tags = [...new Set(savedModels.flatMap(modelTags))].sort();
 		if (selectedTag && !tags.includes(selectedTag)) {
 			selectedTag = '';
 		}
 
-		workspaceModels = await getBaseModels(localStorage.token, selectedTag);
-		baseModels = await getModels(localStorage.token, null, true);
-		const workspaceModelIds = new Set<string>(workspaceModels.map((wm: ModelListItem) => wm.id));
+		allModels = allModels.filter((model: ModelListItem) => !isMachine(model.owned_by));
 
-		models = baseModels
-			.filter((m: ModelListItem) => !selectedTag || workspaceModelIds.has(m.id))
-			.map((m: Model) => {
-				const workspaceModel = workspaceModels.find((wm: ModelListItem) => wm.id === m.id);
+		// run after /api/models to reuse its cached provider response
+		const providerModels = await getModels(localStorage.token, true);
+		const allModelIds = new Set<string>(allModels.map((model: ModelListItem) => model.id));
+		allModels = [
+			...allModels,
+			...providerModels.filter((model: ModelListItem) => !allModelIds.has(model.id))
+		];
+		availableModelIds = new Set(allModels.map((model) => model.id));
+		allModels.push(...savedModels.filter((model) => !availableModelIds.has(model.id)));
 
-				if (workspaceModel) {
-					return {
-						...m,
-						...workspaceModel
-					};
-				} else {
-					return {
-						...m,
-						id: m.id,
-						name: m.name,
+		const nextModels: AdminModel[] = allModels.map((m: ModelListItem) => {
+			const savedModel = savedModels.find((model: ModelListItem) => model.id === m.id);
 
-						is_active: true
-					};
-				}
-			});
+			if (savedModel) {
+				return {
+					...m,
+					...savedModel,
+					name: savedModel.name || m.name || m.id
+				};
+			} else {
+				return {
+					...m,
+					id: m.id,
+					name: m.name || m.id,
 
+					is_active: true
+				};
+			}
+		});
+
+		models = nextModels;
 		modelOrderList = [
-			...modelOrderList.filter((id) => models!.some((model) => model.id === id)),
-			...models
+			...modelOrderList.filter((id) => nextModels.some((model) => model.id === id)),
+			...nextModels
 				.map((model) => model.id)
 				.filter((id) => !modelOrderList.includes(id))
 				.sort((a, b) => a.localeCompare(b))
 		];
 		modelOrderDirty = false;
-
-		_models.set(
-			await getModels(
-				localStorage.token,
-				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
-			)
-		);
 	};
 
 	const saveModelOrder = async (orderedModelIds: (string | null)[]): Promise<void> => {
@@ -425,15 +481,16 @@
 		const target = parent.children[oldIndex < newIndex ? oldIndex : oldIndex + 1];
 		parent.insertBefore(item, target);
 
-		const updatedModels = [...filteredModels];
-		const [movedModel] = updatedModels.splice(oldIndex, 1);
-		updatedModels.splice(newIndex, 0, movedModel);
+		// Anchor on the visible neighbor so filtered-out models keep their place
+		const movedModelId = filteredModels[oldIndex].id;
+		const anchorModelId = filteredModels[newIndex].id;
+		const reorderedIds = [
+			...new Set([...modelOrderList, ...models.map((model) => model.id)])
+		].filter((id) => id !== movedModelId);
+		const anchorIndex = reorderedIds.indexOf(anchorModelId);
+		reorderedIds.splice(oldIndex < newIndex ? anchorIndex + 1 : anchorIndex, 0, movedModelId);
 
-		const orderedIds = updatedModels.map((model) => model.id);
-		const orderedSet = new Set(orderedIds);
-
-		models = [...updatedModels, ...models.filter((model) => !orderedSet.has(model.id))];
-		modelOrderList = models.map((model) => model.id);
+		modelOrderList = reorderedIds;
 		modelOrderDirty = true;
 	};
 
@@ -443,7 +500,7 @@
 			sortable = null;
 		}
 
-		if (modelListElement && filteredModels.length > 0 && canReorderModels) {
+		if (modelListElement && filteredModels.length > 0) {
 			sortable = new Sortable(modelListElement, {
 				animation: 150,
 				handle: '.model-item-handle',
@@ -463,25 +520,29 @@
 		overrides: Partial<ModelMutation> = {},
 		showToast = true
 	): Promise<void> => {
-		model = { ...model, base_model_id: null, ...overrides };
-		const res = workspaceModels.some((m) => m.id === model.id)
-			? await updateModelById(localStorage.token, model.id, model)
-			: await createNewModel(localStorage.token, {
-					meta: {},
-					params: {},
-					access_grants: [],
-					...model
-				});
+		model = { ...model, ...(isPresetModel(model) ? {} : { base_model_id: null }), ...overrides };
+		const res =
+			savedModels.some((m) => m.id === model.id) || isPresetModel(model)
+				? await updateModelById(localStorage.token, model.id, {
+						...savedModels.find((m) => m.id === model.id),
+						...model
+					})
+				: await createNewModel(localStorage.token, {
+						meta: {},
+						params: {},
+						access_grants: [],
+						...model
+					});
 		if (!res) throw new Error($i18n.t('Something went wrong :/'));
-		if (!workspaceModels.some((m) => m.id === model.id)) {
-			workspaceModels = [...workspaceModels, res];
+		if (!savedModels.some((m) => m.id === model.id)) {
+			savedModels = [...savedModels, res];
 		}
 		if (showToast) toast.success($i18n.t('Model updated successfully'));
 	};
 
 	const toggleModelHandler = async (model: ModelMutation): Promise<void> => {
 		try {
-			if (!workspaceModels.some((m) => m.id === model.id)) {
+			if (!savedModels.some((m) => m.id === model.id) && !isPresetModel(model)) {
 				await upsertModelHandler(
 					{ id: model.id, name: model.name, is_active: model.is_active },
 					{},
@@ -504,6 +565,29 @@
 				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
 			)
 		);
+	};
+
+	const deleteModelHandler = async (model: ModelListItem) => {
+		try {
+			// Read fresh records: visibility and access changes can create saved settings.
+			const savedModels = await getAllModels(localStorage.token);
+			if (savedModels.some((savedModel: ModelListItem) => savedModel.id === model.id)) {
+				const res = await deleteModelById(localStorage.token, model.id);
+				if (!res) {
+					toast.error($i18n.t('Failed to delete model'));
+					return;
+				}
+			}
+
+			toast.success(
+				canResetModel(model)
+					? $i18n.t('Model reset successfully')
+					: $i18n.t('Deleted {{name}}', { name: model.name })
+			);
+			await init();
+		} catch (error) {
+			toast.error(String(error));
+		}
 	};
 
 	const hideModelHandler = async (model: AdminModel): Promise<void> => {
@@ -560,6 +644,9 @@
 		).catch(() => null);
 
 		if (res) {
+			if (!savedModels.find((m: ModelListItem) => m.id === model.id)) {
+				savedModels = [...savedModels, res];
+			}
 			models =
 				models?.map((m) =>
 					m.id === model.id ? { ...m, access_grants: res.access_grants ?? nextAccessGrants } : m
@@ -589,25 +676,52 @@
 		}
 	};
 
-	const getFullModel = async (model: ModelListItem): Promise<ModelListItem> =>
-		workspaceModels.some((workspaceModel) => workspaceModel.id === model.id)
+	const getFullModel = async (model: ModelMutation) =>
+		savedModels.some((savedModel) => savedModel.id === model.id) || isPresetModel(model)
 			? ((await getModelById(localStorage.token, model.id).catch(() => null)) ?? model)
 			: model;
 
-	const cloneHandler = async (model: ModelListItem): Promise<void> => {
+	const getPortableModel = async (model: ModelMutation) =>
+		isPresetModel(model)
+			? (await exportModels(localStorage.token, [model.id]))[0]
+			: getFullModel(model);
+
+	let routerModelsPanel: RouterModelsPanel;
+
+	const openModelHandler = async (model: any) => {
+		if (model?.owned_by === 'router') {
+			await routerModelsPanel?.openModel(model.id);
+			return;
+		}
+
+		if (isPresetModel(model)) {
+			await goto(`/workspace/models/edit?id=${encodeURIComponent(model.id)}`);
+			showSettings.set(false);
+			return;
+		}
+
+		selectedModelId = model.id;
+	};
+
+	const cloneHandler = async (model: ModelMutation): Promise<void> => {
 		model = await getFullModel(model);
 		sessionStorage.model = JSON.stringify({
 			...model,
-			base_model_id: model.id,
+			...(isPresetModel(model) ? {} : { base_model_id: model.id }),
 			id: `${model.id}-clone`,
 			name: `${model.name} (Clone)`
 		});
-		showSettings.set(false);
 		await goto('/workspace/models/create');
+		showSettings.set(false);
 	};
 
 	const exportModelHandler = async (model: ModelListItem): Promise<void> => {
-		model = await getFullModel(model);
+		try {
+			model = await getPortableModel(model);
+		} catch (error: unknown) {
+			toast.error(error instanceof Error ? error.message : String(error));
+			return;
+		}
 		let blob = new Blob([JSON.stringify([model])], {
 			type: 'application/json'
 		});
@@ -615,19 +729,46 @@
 	};
 
 	const pinModelHandler = async (modelId: string): Promise<void> => {
-		let pinnedModels = $settings?.pinnedModels ?? [];
-
-		if (pinnedModels.includes(modelId)) {
-			pinnedModels = pinnedModels.filter((id) => id !== modelId);
-		} else {
-			pinnedModels = [...new Set([...pinnedModels, modelId])];
-		}
-
-		settings.set({ ...$settings, pinnedModels: pinnedModels });
-		await updateUserSettings(localStorage.token, { ui: $settings });
+		settings.set({
+			...$settings,
+			pinnedModels: $pinnedModels.includes(modelId)
+				? $pinnedModels.filter((id) => id !== modelId)
+				: [...$pinnedModels, modelId]
+		});
+		await updateUserSettings(localStorage.token, { ui: { pinnedModels: $settings.pinnedModels } });
 	};
 
-	onMount((): (() => void) => {
+	// Cached base model list, saved on its own like it was on the Connections page.
+	let connectionsConfig: any = null;
+	let modelListRefreshing = false;
+	let showAdvanced = false;
+
+	const updateConnectionsHandler = async () => {
+		const res = await setConnectionsConfig(localStorage.token, connectionsConfig).catch((error) => {
+			toast.error(`${error}`);
+		});
+
+		if (res) {
+			toast.success($i18n.t('Connections settings updated'));
+			_models.set(await getModels(localStorage.token, false, true));
+			await config.set(await getBackendConfig());
+		}
+	};
+
+	const refreshModelListHandler = async () => {
+		modelListRefreshing = true;
+
+		try {
+			_models.set(await getModels(localStorage.token, false, true));
+			toast.success($i18n.t('Model list refreshed'));
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			modelListRefreshing = false;
+		}
+	};
+
+	onMount(() => {
 		let disposed = false;
 
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -667,12 +808,38 @@
 		};
 	});
 
+	onMount(() => {
+		let active = true;
+		if ($user?.role === 'admin') {
+			getConnectionsConfig(localStorage.token)
+				.then((res) => { if (active) connectionsConfig = res; })
+				.catch((error) => { if (active) toast.error(`${error}`); });
+		}
+		return () => { active = false; };
+	});
+
 	onDestroy(() => {
 		if (sortable) {
 			sortable.destroy();
 		}
 	});
 </script>
+
+<ConfirmDialog
+	title={canResetModel(modelToDelete) ? $i18n.t('Reset') : $i18n.t('Delete')}
+	message={canResetModel(modelToDelete)
+		? $i18n.t(
+				'This will reset the saved settings for this base model to their defaults. The model will remain available.'
+			)
+		: $i18n.t('Are you sure you want to delete **{{modelName}}**?', {
+				modelName: modelToDelete?.name
+			})}
+	confirmLabel={canResetModel(modelToDelete) ? $i18n.t('Reset') : $i18n.t('Delete')}
+	bind:show={showDeleteModal}
+	onConfirm={async () => {
+		if (modelToDelete) await deleteModelHandler(modelToDelete);
+	}}
+/>
 
 <ConfirmDialog
 	title={$i18n.t('Reset All Models')}
@@ -692,15 +859,6 @@
 {#if models !== null}
 	{#if selectedModelId === null}
 		<div class="flex h-full min-h-0 flex-col text-sm">
-			<div class="mb-2 flex items-center justify-between">
-				<h2 class="text-sm font-medium text-gray-900 dark:text-white">
-					{$i18n.t('Models')}
-					<span class="ml-2 font-normal text-gray-500 dark:text-gray-500">
-						{filteredModels.length}
-					</span>
-				</h2>
-			</div>
-
 			{#if $user?.role === 'admin'}
 				<input
 					id="models-import-input"
@@ -749,30 +907,25 @@
 			{/if}
 
 			<div class="flex min-h-0 flex-1 flex-col space-y-1">
-				<ModelDefaultsPanel
-					bind:this={modelDefaultsPanel}
-					bind:dirty={modelDefaultsDirty}
-					initHandler={() => init(false)}
-				/>
-
-				<div class="flex h-8 shrink-0 items-center w-full gap-2">
-					<div class="flex min-w-0 flex-1 items-center">
-						<div class=" self-center ml-1 mr-3">
-							<Search className="size-3.5" />
-						</div>
+				<div class="flex shrink-0 items-center w-full gap-2">
+					<div class="flex min-w-0 flex-1 items-center gap-1.5">
+						<Search className="size-3.5 shrink-0 text-base-400 dark:text-base-600" />
 						<input
+							bind:this={searchInput}
 							data-settings-search
-							class=" w-full text-sm py-1 rounded-r-xl outline-hidden bg-transparent"
+							class="min-w-0 flex-1 bg-transparent py-0.5 text-xs text-base-700 outline-hidden placeholder:text-base-300 dark:text-base-300 dark:placeholder:text-base-700"
 							bind:value={searchValue}
 							placeholder={$i18n.t('Search Models')}
+							aria-label={$i18n.t('Search Models')}
 						/>
 						{#if searchValue}
-							<div class="self-center pl-1.5 translate-y-[0.5px] rounded-l-xl bg-transparent">
+							<div class="self-center ps-1.5 translate-y-[0.5px] rounded-s-xl bg-transparent">
 								<button
-									class="p-0.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900 transition"
+									class="py-0.5 rounded-full transition hover:text-base-900 dark:hover:text-base-100 text-base-500 dark:text-base-400 px-0"
 									aria-label={$i18n.t('Clear search')}
 									on:click={() => {
 										searchValue = '';
+										searchInput?.focus();
 									}}
 								>
 									<XMark className="size-3" strokeWidth="2" />
@@ -781,51 +934,58 @@
 						{/if}
 					</div>
 
-					<div
-						class="flex max-w-[60%] shrink-0 items-center gap-1 overflow-x-auto scrollbar-none"
-						bind:this={tagsContainerElement}
-						on:wheel={(e) => {
-							if (e.deltaY !== 0) {
-								e.preventDefault();
-								e.currentTarget.scrollLeft += e.deltaY;
+					<div class="flex shrink-0 items-center gap-1">
+						<FilterMenu
+							sections={[
+								{
+									label: $i18n.t('View'),
+									value: viewOption,
+									items: [
+										{ value: 'available', label: $i18n.t('Available') },
+										{ value: 'unavailable', label: $i18n.t('Unavailable') },
+										{ value: 'base', label: $i18n.t('Base Models') },
+										{ value: 'workspace', label: $i18n.t('Workspace Models') },
+										{ value: 'router', label: $i18n.t('settings.admin.models.routerModels.label') },
+										{ value: 'enabled', label: $i18n.t('Enabled') },
+										{ value: 'disabled', label: $i18n.t('Disabled') },
+										{ value: 'visible', label: $i18n.t('Visible') },
+										{ value: 'hidden', label: $i18n.t('Hidden') },
+										{ value: 'public', label: $i18n.t('Public') },
+										{ value: 'private', label: $i18n.t('Private') },
+										{ value: 'selected', label: $i18n.t('Selected') },
+										{ value: 'pinned', label: $i18n.t('Pinned') }
+									],
+									onChange: (value) => (viewOption = value)
+								},
+								...((tags ?? []).length > 0
+									? [
+											{
+												label: $i18n.t('Tags'),
+												value: selectedTag,
+												items: tags.map((tag) => ({ value: tag, label: tag })),
+												onChange: (value: string) => {
+													selectedTag = value;
 							}
-						}}
-					>
-						<div
-							class="flex w-fit gap-0.5 text-center text-sm rounded-full bg-transparent whitespace-nowrap"
-						>
-							<AdminViewSelector bind:value={viewOption} align="end" />
-
-							{#if (tags ?? []).length > 0}
-								<TagSelector
-									bind:value={selectedTag}
-									align="end"
-									items={tags.map((tag) => {
-										return { value: tag, label: tag };
-									})}
-									onChange={async () => {
-										await init();
-									}}
+											}
+										]
+									: [])
+							]}
 								/>
-							{/if}
-						</div>
-
-						<Dropdown align="end">
-							<Tooltip content={$i18n.t('Actions')}>
+						<Dropdown closeOnSelect align="end">
 								<button
-									class="flex h-8 items-center gap-1.5 rounded-xl bg-transparent px-1.5 text-[13px] font-normal text-gray-700 transition hover:text-gray-900 dark:text-gray-200 dark:hover:text-gray-100"
 									type="button"
+								class="relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0"
+								aria-label={$i18n.t('Actions')}
+								title={$i18n.t('Actions')}
 								>
-									<span>{$i18n.t('Actions')}</span>
-									<ChevronDown className="size-3" strokeWidth="2.5" />
+								<EllipsisHorizontal className="size-3.5" />
 								</button>
-							</Tooltip>
 
 							<div slot="content">
-								<DropdownMenu className="w-[170px] shadow-sm">
+								<DropdownMenu className="min-w-[10.625rem] shadow-sm">
 									{#if $user?.role === 'admin'}
 										<button
-											class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] disabled:pointer-events-none disabled:opacity-40 hover:text-gray-900 dark:hover:text-gray-100"
+											class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] disabled:pointer-events-none disabled:opacity-40 hover:text-base-900 dark:hover:text-base-100"
 											type="button"
 											disabled={modelsImportInProgress}
 											on:click={() => {
@@ -833,89 +993,109 @@
 											}}
 										>
 											<DocumentArrowUp className="size-3.5" />
-											<div class="flex items-center">{$i18n.t('Import')}</div>
+											<div class="flex items-center">
+												{$i18n.t('settings.admin.models.importModels.label')}
+											</div>
 										</button>
 
 										<button
-											class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+											class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 											type="button"
 											on:click={() => {
-												downloadModels(models ?? []);
+												downloadModels(
+													(models ?? []).filter(
+														(model) => !selectedTag || modelTags(model).includes(selectedTag)
+													)
+												);
 											}}
 										>
 											<Download className="size-3.5" />
-											<div class="flex items-center">{$i18n.t('Export')}</div>
+											<div class="flex items-center">
+												{$i18n.t('settings.admin.models.exportModels.label')}
+											</div>
 										</button>
 									{/if}
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											showManageModal = true;
 										}}
 									>
 										<Wrench className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Manage')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.manageModels.label')}
+										</div>
 									</button>
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											showResetModal = true;
 										}}
 									>
 										<GarbageBin className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Reset')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.resetModels.label')}
+										</div>
 									</button>
 
-									<hr class="mx-1 my-0.5 border-gray-100 dark:border-gray-800" />
+									<hr class="mx-1 my-0.5 border-base-100 dark:border-base-800" />
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											enableAllHandler();
 										}}
 									>
 										<CheckCircle className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Enable All')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.enableAllModels.label')}
+										</div>
 									</button>
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											disableAllHandler();
 										}}
 									>
 										<Minus className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Disable All')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.disableAllModels.label')}
+										</div>
 									</button>
 
-									<hr class="mx-1 my-0.5 border-gray-100 dark:border-gray-800" />
+									<hr class="mx-1 my-0.5 border-base-100 dark:border-base-800" />
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											showAllHandler();
 										}}
 									>
 										<Eye className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Show All')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.showAllModels.label')}
+										</div>
 									</button>
 
 									<button
-										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+										class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 										type="button"
 										on:click={() => {
 											hideAllHandler();
 										}}
 									>
 										<EyeSlash className="size-3.5" />
-										<div class="flex items-center">{$i18n.t('Hide All')}</div>
+										<div class="flex items-center">
+											{$i18n.t('settings.admin.models.hideAllModels.label')}
+										</div>
 									</button>
 								</DropdownMenu>
 							</div>
@@ -925,7 +1105,7 @@
 
 				<div
 					class="my-0.5 min-h-0 flex-1 space-y-px {filteredModels.length > 0
-						? 'overflow-y-auto scrollbar-hover pr-1.5'
+						? 'overflow-y-auto scrollbar-hover pe-1.5'
 						: 'overflow-hidden'}"
 					id="model-list"
 					bind:this={modelListElement}
@@ -933,48 +1113,44 @@
 					{#if filteredModels.length > 0}
 						{#each filteredModels as model, modelIdx (`${model.id}-${modelIdx}`)}
 							<div
-								class="flex cursor-pointer transition w-full px-2 py-1 rounded-xl hover:bg-gray-50/70 dark:hover:bg-gray-850/50 {model
+								class="group/setting-row flex cursor-pointer transition w-full py-0.5 rounded-lg hover:bg-base-50/70 dark:hover:bg-base-850/50 {model
 									?.meta?.hidden
 									? 'opacity-50 dark:opacity-50'
 									: ''}"
 								id="model-item-{model.id}"
 							>
-								<div class="self-center pr-1 -ml-1 text-gray-400 dark:text-gray-600">
-									<Tooltip
-										content={canReorderModels
-											? $i18n.t('Drag to reorder')
-											: $i18n.t('Clear filters to reorder')}
-									>
-										<EllipsisVertical
-											className="size-4 {canReorderModels
-												? 'cursor-move model-item-handle'
-												: 'opacity-40'}"
-										/>
+								<div class="self-center pe-1 text-base-400 dark:text-base-600">
+									<Tooltip content={$i18n.t('Drag to reorder')}>
+										<EllipsisVertical className="size-3.5 cursor-move model-item-handle" />
 									</Tooltip>
 								</div>
 
 								<button
-									class="flex group/item gap-2.5 w-full min-w-0 flex-1 text-left cursor-pointer"
+									class="flex group/item gap-2.5 w-full min-w-0 flex-1 text-start cursor-pointer"
 									type="button"
 									on:click={() => {
-										selectedModelId = model.id;
+										openModelHandler(model);
 									}}
 								>
 									<div class="self-center">
-										<div class="flex bg-white rounded-xl">
+										<div class="flex rounded-xl">
 											<div
 												class="{(model?.is_active ?? true)
 													? ''
 													: 'opacity-50 dark:opacity-50'} bg-transparent rounded-xl"
 											>
 												<img
-													src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}`}
-													alt="modelfile profile"
-													class=" rounded-xl size-7 object-cover"
+													src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}&v=${model.updated_at}`}
+													alt={$i18n.t('modelfile profile')}
+													class=" rounded-md size-5 object-cover"
 													loading="lazy"
 													decoding="async"
 													on:error={(e) => {
-														(e.currentTarget as HTMLImageElement).src = '/favicon.png';
+														// LICENSE covers this Open WebUI fallback logo.
+														// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+														// https://docs.openwebui.com/license.
+														if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
+															e.currentTarget.src = '/favicon.png';
 													}}
 												/>
 											</div>
@@ -982,9 +1158,9 @@
 									</div>
 
 									<div
-										class="flex min-w-0 flex-1 pr-1 self-center {(model?.is_active ?? true)
+										class="flex min-w-0 flex-1 pe-1 self-center {(model?.is_active ?? true)
 											? ''
-											: 'text-gray-500'}"
+											: 'text-base-500'}"
 									>
 										<Tooltip
 											content={marked.parse(
@@ -994,16 +1170,18 @@
 														? `${model?.ollama?.digest} **(${model?.ollama?.modified_at})**`
 														: model.id
 											)}
+											allowHTML={true}
 											className="min-w-0 flex-1"
 											placement="top-start"
 										>
-											<div
-												class="flex min-w-0 items-center gap-1.5 text-[13px] font-normal leading-4"
-											>
-												<span class="min-w-0 truncate">{model.name}</span>
+											<div class="flex min-w-0 items-center gap-1.5 text-xs font-normal leading-4">
+												<span
+													class="min-w-0 truncate text-base-800 dark:text-base-200 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white"
+													>{model.name}</span
+												>
 
 												<span
-													class="shrink-0 text-[11px] font-normal leading-4 {modelAccessClass(
+													class="shrink-0 text-[0.6875rem] font-normal leading-4 {modelAccessClass(
 														model
 													)}"
 												>
@@ -1012,7 +1190,7 @@
 
 												{#if defaultModelIdSet.has(model.id)}
 													<span
-														class="shrink-0 text-[11px] font-normal leading-4 text-gray-500 dark:text-gray-400"
+														class="shrink-0 text-[0.6875rem] font-normal leading-4 text-base-500 dark:text-base-400"
 													>
 														{$i18n.t('Selected')}
 													</span>
@@ -1020,7 +1198,7 @@
 
 												{#if defaultPinnedModelIdSet.has(model.id)}
 													<span
-														class="shrink-0 text-[11px] font-normal leading-4 text-gray-500 dark:text-gray-400"
+														class="shrink-0 text-[0.6875rem] font-normal leading-4 text-base-500 dark:text-base-400"
 													>
 														{$i18n.t('Pinned')}
 													</span>
@@ -1033,7 +1211,8 @@
 									{#if shiftKey}
 										<Tooltip content={model?.meta?.hidden ? $i18n.t('Show') : $i18n.t('Hide')}>
 											<button
-												class="self-center w-fit text-sm p-1.5 dark:text-gray-300 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+												aria-label={model?.meta?.hidden ? $i18n.t('Show') : $i18n.t('Hide')}
+												class="self-center w-fit text-sm p-1.5 dark:text-base-300 dark:hover:text-base-0 hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-xl"
 												type="button"
 												on:click={() => {
 													hideModelHandler(model);
@@ -1053,11 +1232,11 @@
 												: $i18n.t('Set as Selected Model')}
 										>
 											<button
-												class="self-center w-fit text-sm p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 {defaultModelIdSet.has(
+												class="self-center w-fit text-sm p-1.5 rounded-xl hover:bg-base-1000/5 dark:hover:bg-base-0/5 {defaultModelIdSet.has(
 													model.id
 												)
-													? 'text-gray-900 dark:text-white'
-													: 'text-gray-500 dark:text-gray-400 dark:hover:text-white'}"
+													? 'text-base-900 dark:text-base-0'
+													: 'text-base-500 dark:text-base-400 dark:hover:text-base-0'}"
 												type="button"
 												aria-label={defaultModelIdSet.has(model.id)
 													? $i18n.t('Remove Selected Model')
@@ -1076,11 +1255,11 @@
 												: $i18n.t('Set as Pinned Model')}
 										>
 											<button
-												class="self-center w-fit text-sm p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 {defaultPinnedModelIdSet.has(
+												class="self-center w-fit text-sm p-1.5 rounded-xl hover:bg-base-1000/5 dark:hover:bg-base-0/5 {defaultPinnedModelIdSet.has(
 													model.id
 												)
-													? 'text-gray-900 dark:text-white'
-													: 'text-gray-500 dark:text-gray-400 dark:hover:text-white'}"
+													? 'text-base-900 dark:text-base-0'
+													: 'text-base-500 dark:text-base-400 dark:hover:text-base-0'}"
 												type="button"
 												aria-label={defaultPinnedModelIdSet.has(model.id)
 													? $i18n.t('Remove Pinned Model')
@@ -1103,7 +1282,7 @@
 												: $i18n.t('Make Public')}
 										>
 											<button
-												class="self-center w-fit text-sm p-1.5 rounded-xl text-gray-500 hover:bg-black/5 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
+												class="self-center w-fit text-sm p-1.5 rounded-xl text-base-500 hover:bg-base-1000/5 dark:text-base-400 dark:hover:bg-base-0/5 dark:hover:text-base-0"
 												type="button"
 												aria-label={isPublicModel(model)
 													? $i18n.t('Make Private')
@@ -1122,11 +1301,11 @@
 									{/if}
 
 									<button
-										class="hidden sm:flex self-center w-fit text-sm p-1.5 dark:text-gray-300 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+										class="hidden sm:flex self-center w-fit text-sm p-1.5 dark:text-base-300 dark:hover:text-base-0 hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-xl"
 										type="button"
 										aria-label={$i18n.t('Edit')}
 										on:click={() => {
-											selectedModelId = model.id;
+											openModelHandler(model);
 										}}
 									>
 										<svg
@@ -1146,7 +1325,13 @@
 									</button>
 
 									<ModelMenu
+										onComment={(request) => (comments = request)}
 										{model}
+										deleteLabel={canResetModel(model) ? $i18n.t('Reset') : $i18n.t('Delete')}
+										deleteHandler={() => {
+											modelToDelete = model;
+											showDeleteModal = true;
+										}}
 										exportHandler={() => {
 											exportModelHandler(model);
 										}}
@@ -1176,14 +1361,15 @@
 										onClose={() => {}}
 									>
 										<button
-											class="self-center w-fit text-sm p-1.5 dark:text-gray-300 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+											class="self-center w-fit text-sm p-1.5 dark:text-base-300 dark:hover:text-base-0 hover:bg-base-1000/5 dark:hover:bg-base-0/5 rounded-xl"
 											type="button"
+											aria-label={$i18n.t('More Options')}
 										>
 											<EllipsisHorizontal className="size-3.5" />
 										</button>
 									</ModelMenu>
 
-									<div class="ml-1">
+									<div class="ms-1">
 										<Tooltip
 											content={(model?.is_active ?? true)
 												? $i18n.t('Enabled')
@@ -1191,6 +1377,7 @@
 										>
 											<Switch
 												bind:state={model.is_active}
+												ariaLabel={$i18n.t('Enabled')}
 												on:change={async () => {
 													toggleModelHandler(model);
 												}}
@@ -1204,10 +1391,10 @@
 						<div class="flex h-full w-full items-center justify-center py-10">
 							<div class="max-w-md text-center">
 								<div class="mb-2 text-xl">😕</div>
-								<div class="mb-1 text-sm text-gray-700 dark:text-gray-300">
+								<div class="mb-1 text-sm text-base-700 dark:text-base-300">
 									{$i18n.t('No models found')}
 								</div>
-								<div class=" text-gray-500 text-center text-xs">
+								<div class=" text-base-500 text-center text-xs">
 									{$i18n.t('Try adjusting your search or filter to find what you are looking for.')}
 								</div>
 							</div>
@@ -1215,9 +1402,77 @@
 					{/if}
 				</div>
 
-				<div class="flex justify-end pt-6 text-sm font-normal">
+				<div class="shrink-0 space-y-1 pt-2">
+					<RouterModelsPanel bind:this={routerModelsPanel} initHandler={init} />
+
+					<ModelDefaultsPanel
+						bind:this={modelDefaultsPanel}
+						bind:dirty={modelDefaultsDirty}
+						initHandler={init}
+					/>
+
+					{#if connectionsConfig}
+						<div class="shrink-0 -mx-1">
 					<button
-						class="flex items-center gap-2 px-3.5 py-1.5 text-sm font-normal bg-black hover:bg-gray-900 text-white dark:bg-white dark:text-black dark:hover:bg-gray-100 transition rounded-full disabled:cursor-not-allowed disabled:opacity-40"
+								class="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1.5 text-start text-xs font-normal text-base-600 focus-visible:outline focus-visible:outline-2 dark:text-base-400"
+								type="button"
+								aria-expanded={showAdvanced}
+								on:click={() => (showAdvanced = !showAdvanced)}
+							>
+								<span>{$i18n.t('Advanced')}</span>
+								<ChevronRight
+									className={`size-3 text-base-400 transition-transform ${showAdvanced ? 'rotate-90' : ''}`}
+								/>
+							</button>
+
+							{#if showAdvanced}
+								<div class="flex flex-col gap-2 pb-2 ps-4 pe-1 pt-1">
+									<AdminSettingRow
+										label={$i18n.t('settings.admin.connections.cacheBaseModelList.label')}
+										description={$i18n.t(
+											'settings.admin.connections.cacheBaseModelList.description'
+										)}
+										let:labelId
+									>
+										<div class="flex items-center gap-1.5">
+											{#if connectionsConfig.ENABLE_BASE_MODELS_CACHE}
+												<Tooltip
+													content={$i18n.t('settings.admin.connections.refreshModels.label')}
+												>
+													<button
+														class="flex size-6 items-center justify-center rounded-lg text-base-400 transition-colors hover:bg-base-1000/5 hover:text-base-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-base-600 dark:hover:bg-base-0/5 dark:hover:text-base-300"
+														type="button"
+														disabled={modelListRefreshing}
+														on:click={refreshModelListHandler}
+														aria-label={$i18n.t('settings.admin.connections.refreshModels.label')}
+													>
+														{#if modelListRefreshing}
+															<Spinner className="size-3.5" />
+														{:else}
+															<ArrowPath className="size-4" />
+														{/if}
+													</button>
+												</Tooltip>
+											{/if}
+
+											<Switch
+												bind:state={connectionsConfig.ENABLE_BASE_MODELS_CACHE}
+												on:change={async () => {
+													updateConnectionsHandler();
+												}}
+												ariaLabelledbyId={labelId}
+											/>
+										</div>
+									</AdminSettingRow>
+								</div>
+							{/if}
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex justify-end pt-3 text-sm font-normal">
+					<button
+						class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0 disabled:cursor-not-allowed"
 						type="button"
 						disabled={(!modelOrderDirty && !modelDefaultsDirty) ||
 							savingModelOrder ||
@@ -1229,7 +1484,7 @@
 						{$i18n.t('Save')}
 						{#if savingModelOrder || savingModelsSettings}
 							<span class="shrink-0">
-								<Spinner />
+								<Spinner className="size-3" />
 							</span>
 						{/if}
 					</button>
@@ -1238,13 +1493,21 @@
 		</div>
 	{:else}
 		<ModelEditor
+			admin
 			edit
 			model={models.find((m) => m.id === selectedModelId)}
+			providerModel={allModels.find((m) => m.id === selectedModelId)}
 			preset={false}
-			onSubmit={async (model) => {
+			onAccessUpdate={(model: ModelMutation) => {
+				savedModels = [...savedModels.filter((m) => m.id !== model.id), model];
+			}}
+			onSubmit={async (
+				model: Parameters<NonNullable<ComponentProps<ModelEditor>['onSubmit']>>[0]
+			) => {
 				await upsertModelHandler(model);
 				selectedModelId = null;
-				await init();
+				await init().catch((error) => toast.error(`${error}`));
+				return true;
 			}}
 			onBack={async () => {
 				selectedModelId = null;
@@ -1257,3 +1520,5 @@
 		<Spinner className="size-5" />
 	</div>
 {/if}
+
+<Comments modal bind:view={comments} />

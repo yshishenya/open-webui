@@ -1,7 +1,12 @@
 <script lang="ts">
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
+	export let onComment: (request: CommentsRequest) => void;
+	import CommentButton from '$lib/components/comments/CommentButton.svelte';
+	export let resourceId = '';
+	import LockClosed from '$lib/components/icons/LockClosed.svelte';
 	import { getContext } from 'svelte';
-	import type { Writable } from 'svelte/store';
-	import type { i18n as i18nType } from 'i18next';
+
+
 	import { user } from '$lib/stores';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -11,12 +16,15 @@
 	import DocumentDuplicate from '$lib/components/icons/DocumentDuplicate.svelte';
 	import Download from '$lib/components/icons/Download.svelte';
 
-	const i18n = getContext<Writable<i18nType>>('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
+
+	export let writeAccess = true;
 
 	export let editHandler: () => void;
 	export let cloneHandler: () => void;
 	export let exportHandler: () => void;
 	export let deleteHandler: () => void;
+	export let accessHandler: (() => void) | null = null;
 	export let onClose: () => void;
 
 	export let show = false;
@@ -41,11 +49,11 @@
 	</Tooltip>
 
 	<div slot="content">
-		<DropdownMenu className="min-w-[170px]">
+		<DropdownMenu className="min-w-[10.625rem]">
 			<button
-				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] enabled:hover:text-base-900 dark:enabled:hover:text-base-100 disabled:opacity-50 disabled:cursor-not-allowed"
 				draggable="false"
-				{disabled}
+				disabled={disabled || !writeAccess}
 				on:click={() => {
 					if (!disabled) editHandler();
 					closeMenu();
@@ -68,9 +76,28 @@
 
 				<div class="flex items-center">{$i18n.t('Edit')}</div>
 			</button>
+			<CommentButton
+				{onComment}
+				menu
+				resource={{ resource_type: 'prompt', resource_id: resourceId }}
+				onOpen={() => (show = false)}
+			/>
+			{#if accessHandler && writeAccess}
+				<button
+					type="button"
+					class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
+					on:click={() => {
+						accessHandler?.();
+						closeMenu();
+					}}
+				>
+					<LockClosed className="size-3.5" />
+					<div class="flex items-center">{$i18n.t('Access')}</div>
+				</button>
+			{/if}
 
 			<button
-				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 				draggable="false"
 				on:click={() => {
 					cloneHandler();
@@ -83,7 +110,7 @@
 
 			{#if $user?.role === 'admin' || $user?.permissions?.workspace?.prompts_export}
 				<button
-					class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+					class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 					draggable="false"
 					on:click={() => {
 						exportHandler();
@@ -95,12 +122,12 @@
 				</button>
 			{/if}
 
-			<hr class="border-gray-50 dark:border-gray-850/30 mx-1 my-0.5" />
+			<hr class="border-base-50 dark:border-base-850/30 mx-1 my-0.5" />
 
 			<button
-				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+				class="select-none flex h-[1.6875rem] w-full cursor-pointer items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] enabled:hover:text-base-900 dark:enabled:hover:text-base-100 disabled:opacity-50 disabled:cursor-not-allowed"
 				draggable="false"
-				{disabled}
+				disabled={disabled || !writeAccess}
 				on:click={() => {
 					if (!disabled) deleteHandler();
 					closeMenu();

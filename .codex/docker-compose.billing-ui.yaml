@@ -7,7 +7,17 @@ services:
         # Analytics tests intercept every provider request; never use a real counter.
         PUBLIC_YANDEX_METRICA_ID: "99999999"
         PUBLIC_GA_MEASUREMENT_ID: ""
-    volumes: !reset []
+    command: [python, -m, uvicorn, 'onboarding_paths:app', --host, 0.0.0.0, --port, '8080']
+    volumes: !override
+      - ./.codex/fixtures:/fixtures:ro
+    environment:
+      PYTHONPATH: /app/backend:/fixtures
+      AIRIS_ONBOARDING_PATHS_TEST: '1'
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: '2525'
+      SMTP_USERNAME: local-fixture-only
+      SMTP_PASSWORD: local-fixture-only
+      SMTP_USE_TLS: 'false'
     tmpfs:
       - /app/backend/data
     healthcheck:
@@ -23,4 +33,5 @@ services:
         condition: service_healthy
     environment:
       PLAYWRIGHT_BASE_URL: http://localhost:8080
+      PLAYWRIGHT_FIXTURE_MAILBOX_URL: http://localhost:8080
       ANALYTICS_TEST_API_URL: http://localhost:8080

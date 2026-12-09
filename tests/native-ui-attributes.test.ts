@@ -61,7 +61,7 @@ it('connects Auth and OpenAPI Spec labels to different native selects', async ()
 	const component = mount(AddToolServerModal, {
 		target,
 		context: await context(),
-		props: { show: true }
+		props: { show: true, openapi: true }
 	});
 	try {
 		await tick();

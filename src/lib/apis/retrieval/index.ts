@@ -60,9 +60,13 @@ type RAGConfigForm = Partial<
 		| 'EXTERNAL_DOCUMENT_LOADER_HEADERS'
 		| 'DOCLING_PARAMS'
 		| 'MINERU_PARAMS'
+		| 'MISTRAL_OCR_PARAMS'
 		| 'MINERU_FILE_EXTENSIONS'
 		| 'FILE_MAX_SIZE'
 		| 'FILE_MAX_COUNT'
+		| 'KNOWLEDGE_MAX_UPLOAD_COUNT'
+		| 'KNOWLEDGE_MAX_FILE_COUNT'
+		| 'KNOWLEDGE_MAX_FILE_SIZE'
 		| 'FILE_IMAGE_COMPRESSION_WIDTH'
 		| 'FILE_IMAGE_COMPRESSION_HEIGHT'
 	>
@@ -71,8 +75,12 @@ type RAGConfigForm = Partial<
 	MINERU_FILE_EXTENSIONS?: string[];
 	DOCLING_PARAMS?: Record<string, unknown>;
 	MINERU_PARAMS?: Record<string, unknown>;
+	MISTRAL_OCR_PARAMS?: Record<string, unknown>;
 	FILE_MAX_SIZE?: number | '' | null;
 	FILE_MAX_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_UPLOAD_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_FILE_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_FILE_SIZE?: number | '' | null;
 	FILE_IMAGE_COMPRESSION_WIDTH?: number | '' | null;
 	FILE_IMAGE_COMPRESSION_HEIGHT?: number | '' | null;
 	PDF_EXTRACT_IMAGES?: boolean;
@@ -212,6 +220,8 @@ type OpenAIConfigForm = {
 	url: string;
 };
 
+type OllamaConfigForm = OpenAIConfigForm;
+
 type AzureOpenAIConfigForm = {
 	key: string;
 	url: string;
@@ -219,9 +229,11 @@ type AzureOpenAIConfigForm = {
 };
 
 type EmbeddingModelUpdateForm = {
+	RAG_EMBEDDING_QUERY_PREFIX?: string;
+	RAG_EMBEDDING_CONTENT_PREFIX?: string;
 	openai_config?: OpenAIConfigForm;
+	ollama_config?: OllamaConfigForm;
 	azure_openai_config?: AzureOpenAIConfigForm;
-	ollama_config?: OpenAIConfigForm;
 	RAG_EMBEDDING_ENGINE: string;
 	RAG_EMBEDDING_MODEL: string;
 	RAG_EMBEDDING_BATCH_SIZE?: number;
@@ -338,6 +350,48 @@ export const processYoutubeVideo = async (token: string, url: string) => {
 		},
 		body: JSON.stringify({
 			url: url
+		})
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			error = err.detail;
+			console.error(err);
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const processUrl = async (
+	token: string,
+	url: string,
+	collection_name: string | null = null,
+	process: boolean = true
+) => {
+	let error = null;
+
+	const searchParams = new URLSearchParams();
+	if (!process) {
+		searchParams.append('process', 'false');
+	}
+
+	const res = await fetch(`${RETRIEVAL_API_BASE_URL}/process/url?${searchParams.toString()}`, {
+		method: 'POST',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify({
+			url,
+			collection_name
 		})
 	})
 		.then(async (res) => {
@@ -546,3 +600,84 @@ export const resetVectorDB = (token: string): Promise<boolean> =>
 			return true;
 		}
 	);
+
+export const getReindexStatus = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${RETRIEVAL_API_BASE_URL}/reindex`, {
+		method: 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const startReindex = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${RETRIEVAL_API_BASE_URL}/reindex`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const stopReindex = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${RETRIEVAL_API_BASE_URL}/reindex/stop`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};

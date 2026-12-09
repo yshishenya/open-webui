@@ -1,69 +1,56 @@
-import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
-import { parse } from 'svelte/compiler';
-import ts from 'typescript';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { machineHeaders, resolveMachineTarget } from '$lib/apis/machines';
+import { resolveTerminalConnection } from '$lib/apis/terminal';
 
-type Server = { id?: string; url: string };
-type Direct = { url: string; key?: string };
-const direct = { url: 'https://direct.example.test', key: 'direct-fixture-key' };
-const system = { id: 'system-fixture', url: '/api/v1/terminals/system-fixture' };
+vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
+vi.mock('$lib/stores', async () => ({
+	config: (await import('svelte/store')).readable({ features: { enable_tool_servers: true } })
+}));
 
-const resolve = async (
-	stored: Server[],
-	configured: Direct[],
-	selected: string | null
-): Promise<{ url: string; key: string } | null> => {
-	const source = await readFile('src/lib/components/chat/FileNav.svelte', 'utf8');
-	const instance = parse(source).instance;
-	if (!instance) throw new Error('FileNav script missing');
-	const script = source.slice(instance.content.start, instance.content.end);
-	const parsed = ts.createSourceFile('FileNav.ts', script, ts.ScriptTarget.Latest, true);
-	const declaration = parsed.statements
-		.filter(ts.isVariableStatement)
-		.flatMap((statement) => [...statement.declarationList.declarations])
-		.find((node) => ts.isIdentifier(node.name) && node.name.text === 'getTerminal');
-	if (!declaration?.initializer) throw new Error('FileNav resolver missing');
-	const code = ts.transpileModule(`(${declaration.initializer.getText(parsed)})`, {
-		compilerOptions: { target: ts.ScriptTarget.ES2022 }
-	}).outputText;
-	const handler = runInNewContext(code, {
-		$terminalServers: stored,
-		$settings: { terminalServers: configured },
-		$selectedTerminalId: selected,
-		localStorage: { token: 'airis-fixture-session' }
-	}) as () => { url: string; key: string } | null;
-	return handler();
-};
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
-it.each([null, direct.url])(
-	'direct files use configured key with selection=%s',
-	async (selected) => {
-		expect(await resolve([direct, system], [direct], selected)).toEqual(direct);
-	}
-);
+const machine = { id: 'lab:1', url: 'https://external.invalid' };
+const direct = { url: 'https://direct.invalid', key: 'direct-key' };
 
-it('default direct without a key never falls back to the AIRIS session', async () => {
-	expect(await resolve([direct, system], [{ url: direct.url }], null)).toEqual({
-		url: direct.url,
-		key: ''
+it('resolves a system machine to the internal proxy with the current session credential', () => {
+	const storage = { getItem: vi.fn().mockReturnValueOnce('first').mockReturnValueOnce('rotated') };
+	vi.stubGlobal('localStorage', storage);
+	const target = resolveMachineTarget(machine.id, [machine], 'old', { chatId: 'chat' });
+	expect(target?.baseUrl).toBe('/api/v1/machines/lab%3A1');
+	expect(machineHeaders(target!)).toMatchObject({
+		Authorization: 'Bearer first',
+		'X-Session-Id': 'chat'
+	});
+	expect(machineHeaders(target!).Authorization).toBe('Bearer rotated');
+});
+
+it('never substitutes an external URL or stale selector for a registered machine', () => {
+	expect(resolveMachineTarget(direct.url, [machine], 'session')).toBeNull();
+	expect(resolveMachineTarget(null, [machine], 'session')).toBeNull();
+	expect(resolveMachineTarget('stale', [machine], 'session')).toBeNull();
+});
+
+it('requires a model context for a model-scoped machine', () => {
+	const machines = [{ ...machine, scope: 'model' }];
+	expect(resolveMachineTarget(machine.id, machines, 'session')).toBeNull();
+	expect(
+		resolveMachineTarget(machine.id, machines, 'session', { modelId: 'model' })?.context.modelId
+	).toBe('model');
+});
+
+it('keeps legacy direct connections on their own credentials', () => {
+	expect(resolveTerminalConnection(direct.url, [machine], [direct], 'session')).toMatchObject({
+		baseUrl: direct.url,
+		key: direct.key,
+		system: false
+	});
+	expect(resolveTerminalConnection(direct.url, [], [{ url: direct.url }], 'session')?.key).toBe('');
+	expect(resolveTerminalConnection(direct.url, [machine], [], 'session')).toBeNull();
+	expect(resolveTerminalConnection(machine.id, [machine], [], 'session')).toMatchObject({
+		baseUrl: '/api/v1/machines/lab%3A1',
+		key: 'session',
+		system: true
 	});
 });
-
-it('a stale default direct entry without matching settings yields no connection', async () => {
-	expect(await resolve([direct, system], [], null)).toBeNull();
-});
-
-it.each([null, system.id])('system files keep session key with selection=%s', async (selected) => {
-	expect(await resolve([system, direct], [direct], selected)).toEqual({
-		url: system.url,
-		key: 'airis-fixture-session'
-	});
-});
-
-it.each([null, 'missing-fixture'])(
-	'absent or stale selection=%s yields no connection',
-	async (selected) => {
-		expect(await resolve([], [], selected)).toBeNull();
-	}
-);

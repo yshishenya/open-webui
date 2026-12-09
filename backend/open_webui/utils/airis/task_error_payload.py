@@ -36,6 +36,12 @@ def is_billing_block_http_exception(exc: Exception) -> bool:
     return isinstance(error_code_value, str) and error_code_value in _BILLING_BLOCK_ERROR_CODES
 
 
+def raise_if_billing_blocked(exc: Exception) -> None:
+    """Propagate billing refusals before a tool or stream applies its normal error fallback."""
+    if is_billing_block_http_exception(exc):
+        raise exc
+
+
 def build_task_ws_error_payload(exc: Exception) -> dict[str, object] | None:
     """Convert exceptions raised inside async chat tasks to a websocket-safe payload.
 

@@ -1,17 +1,23 @@
 <script>
-	import { io } from 'socket.io-client';
 	import { spring } from 'svelte/motion';
+	const loadingProgress = spring(0, { stiffness: 0.05 });
+	import { setTheme } from '$lib/utils/theme';
+	import {
+		playNotificationSound,
+		setNotificationSoundEnabled,
+		unlockNotificationAudio
+	} from '$lib/utils/audio';
+	import CommentsHost from '$lib/components/comments/CommentsHost.svelte';
+	import { io } from 'socket.io-client';
 	import { createPyodideWorker } from '$lib/pyodide/createPyodideWorker';
-	import { Toaster, toast } from 'svelte-sonner';
-
-	let loadingProgress = spring(0, {
-		stiffness: 0.05
-	});
+	import { toast } from 'svelte-sonner';
+	import Toaster from '$lib/components/common/Toaster.svelte';
 
 	import { onMount, tick, setContext, onDestroy } from 'svelte';
 	import {
 		config,
 		user,
+		models,
 		settings,
 		theme,
 		WEBUI_NAME,
@@ -19,28 +25,26 @@
 		WEBUI_DEPLOYMENT_ID,
 		appData,
 		mobile,
-		models,
 		socket,
-		socketConnected,
+		socketLost,
 		chatId,
 		tags,
-		temporaryChatEnabled,
+		temporaryChat,
+		openEmbeddedChatIds,
 		isLastActiveTab,
 		isApp,
 		appInfo,
-		toolServers,
-		playingNotificationSound,
 		channels,
 		channelId,
-		terminalServers,
-		showControls,
-		showFileNavPath,
-		showFileNavDir,
+		channelRequestQueues,
+		toolServers, terminalServers, connectedUserTerminals, showTabs, showFileNavPath, showFileNavDir,
 		pyodideWorker,
 		desktopEvent
 	} from '$lib/stores';
-	import { refreshChatList } from '$lib/stores/chatList';
-	import { getFileContentById } from '$lib/apis/files';
+	import { refreshChatList, setChatTitle } from '$lib/stores/chatList';
+	import { cachedChats, pendingChatRequest } from '$lib/stores/chatCache';
+	import { clearFolderStates } from '$lib/stores/folderStates';
+	import { getFileBlobById, getFileContentById } from '$lib/apis/files';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { beforeNavigate, onNavigate } from '$app/navigation';
@@ -55,16 +59,15 @@
 	import { executeToolServer, getBackendConfig, getModels, getVersion } from '$lib/apis';
 	import { getSessionUser, updateUserTimezone, userSignOut } from '$lib/apis/auths';
 	import { getAllTags } from '$lib/apis/chats';
-	import { chatCompletion } from '$lib/apis/openai';
 	import { isTemporaryChatId } from '$lib/utils/chatId';
 	import {
 		addOpenAIConnection,
 		removeOpenAIConnection,
-		addTerminalConnection,
-		removeTerminalConnection
+		addMachineConnection,
+		removeMachineConnection
 	} from '$lib/utils/connections';
 
-	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
+	import { COMMUNITY_ORIGINS, WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 	import {
 		bestMatchingLanguage,
 		cleanText,
@@ -74,6 +77,8 @@
 		splitStream
 	} from '$lib/utils';
 	import { isPublicMarketingRoute } from '$lib/utils/airis/public_routes';
+	import { setTextScale } from '$lib/utils/text-scale';
+	import { initializeTether, renewTetherSession } from '$lib/utils/tether';
 
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
 	import AnalyticsBootstrap from '$lib/components/analytics/AnalyticsBootstrap.svelte';
@@ -81,9 +86,14 @@
 	import AppSidebar from '$lib/components/app/AppSidebar.svelte';
 	import SyncStatsModal from '$lib/components/chat/Settings/SyncStatsModal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import MfaManagement from '$lib/components/auth/MfaManagement.svelte';
 	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
-	import dayjs from 'dayjs';
-	import { getChannels } from '$lib/apis/channels';
+
+	import { chatCompletion } from '$lib/apis/openai';
+	import { resolveTerminalConnection, terminalRequest } from '$lib/apis/terminal';
+	import { getUserSettings } from '$lib/apis/users';
+	import { getChannelById, getChannels } from '$lib/apis/channels';
+	import { shouldNotifyChannelMessage } from '$lib/utils/channelNotifications';
 
 	const unregisterServiceWorkers = async () => {
 		if ('serviceWorker' in navigator) {
@@ -111,12 +121,11 @@
 			location.href = to.url.href;
 			return;
 		}
-
 	});
 
 	// Leaf forms must be able to cancel departure before update cleanup starts.
 	onNavigate(async ({ willUnload, to }) => {
-		if (updated.current && !willUnload && to?.url) {
+		if (updated.current && !mfaManagement && !willUnload && to?.url) {
 			await unregisterServiceWorkers();
 			return () => {
 				location.href = to.url.href;
@@ -125,10 +134,34 @@
 	});
 
 	setContext('i18n', i18n);
+	/** @type {import('$lib/components/auth/MfaManagement.svelte').MfaManagementFlow | null} */
+	let mfaManagement = null;
+	setContext(
+		'showMfaManagement',
+		/** @param {import('$lib/components/auth/MfaManagement.svelte').MfaManagementFlow} flow */
+		(flow) => {
+			mfaManagement = flow;
+		}
+	);
+
+	/** @type {{ token: string, request: Promise<any> } | null} */
+	let userSettingsRequest = null;
+	// Used once, so a later app load gets fresh settings
+	setContext(
+		'getUserSettings',
+		/** @param {string} token */
+		(token) => {
+			const request =
+				userSettingsRequest?.token === token ? userSettingsRequest.request : getUserSettings(token);
+			userSettingsRequest = null;
+			return request;
+		}
+	);
 
 	let bc = null;
 
 	let loaded = isPublicMarketingRoute($page.url.pathname);
+	let stopTether = () => {};
 	let tokenTimer = null;
 	let isAuthRedirectInProgress = false;
 
@@ -193,15 +226,23 @@
 			randomizationFactor: 0.5,
 			path: '/ws/socket.io',
 			transports: enableWebsocket ? ['websocket'] : ['polling', 'websocket'],
-			auth: { token: localStorage.token }
+			auth: (cb) => cb({ token: localStorage.token })
+		});
+		rootCleanups.push(() => {
+			_socket.removeAllListeners();
+			_socket.disconnect();
+			if (heartbeatInterval) {
+				clearInterval(heartbeatInterval);
+				heartbeatInterval = null;
+			}
 		});
 		await socket.set(_socket);
+		if (rootDestroyed) return;
 
 		_socket.on('connect_error', (err) => {
 			console.log('connect_error', err);
+			socketLost.set(true);
 		});
-
-		let hasConnectedOnce = false;
 
 		_socket.on('connect', async () => {
 			console.log('connected', _socket.id);
@@ -209,29 +250,28 @@
 			// Cancel any pending disconnect toast if we reconnected quickly
 			clearDisconnectToastTimer();
 
-			if (hasConnectedOnce) {
-				socketConnected.set(true);
-				// Only show "Reconnected" if the user actually saw the disconnect warning
-				if (disconnectWarningShown) {
-					toast.success($i18n.t('Reconnected'));
-				}
+			socketLost.set(false);
+			// Only show "Reconnected" if the user actually saw the disconnect warning
+			if (disconnectWarningShown) {
+				toast.success($i18n.t('Reconnected'));
 			}
 			disconnectWarningShown = false;
 			disconnectReason = null;
-			hasConnectedOnce = true;
 
 			const res = await getVersion(localStorage.token).catch((error) => {
 				console.warn('Failed to fetch server version:', error);
 				return null;
 			});
 
+			if (rootDestroyed) return;
 			const deploymentId = res?.deployment_id ?? null;
 			const version = res?.version ?? null;
 
 			if (version !== null || deploymentId !== null) {
 				if (
-					($WEBUI_VERSION !== null && version !== $WEBUI_VERSION) ||
-					($WEBUI_DEPLOYMENT_ID !== null && deploymentId !== $WEBUI_DEPLOYMENT_ID)
+					!mfaManagement &&
+					(($WEBUI_VERSION !== null && version !== $WEBUI_VERSION) ||
+						($WEBUI_DEPLOYMENT_ID !== null && deploymentId !== $WEBUI_DEPLOYMENT_ID))
 				) {
 					await unregisterServiceWorkers();
 					location.href = location.href;
@@ -239,13 +279,16 @@
 				}
 			}
 
-			// Send heartbeat every 30 seconds
-			heartbeatInterval = setInterval(() => {
-				if (_socket.connected) {
-					console.log('Sending heartbeat');
-					_socket.emit('heartbeat', {});
-				}
-			}, 30000);
+			clearInterval(heartbeatInterval);
+			heartbeatInterval = setInterval(
+				() => {
+					if (_socket.connected) {
+						console.log('Sending heartbeat');
+						_socket.emit('heartbeat', {});
+					}
+				},
+				($config?.features?.websocket_heartbeat_interval ?? 30) * 1000
+			);
 
 			if (deploymentId !== null) {
 				WEBUI_DEPLOYMENT_ID.set(deploymentId);
@@ -276,7 +319,7 @@
 
 		_socket.on('disconnect', (reason, details) => {
 			console.log(`Socket ${_socket.id} disconnected due to ${reason}`);
-			socketConnected.set(false);
+			socketLost.set(true);
 			disconnectReason = reason;
 			disconnectWarningShown = false;
 
@@ -290,6 +333,10 @@
 			if (heartbeatInterval) {
 				clearInterval(heartbeatInterval);
 				heartbeatInterval = null;
+			}
+
+			if (reason === 'io server disconnect') {
+				_socket.connect();
 			}
 
 			if (details) {
@@ -397,7 +444,11 @@
 			/\bimport\s+seaborn\b|\bfrom\s+seaborn\b/.test(code) ? 'seaborn' : null,
 			/\bimport\s+sympy\b|\bfrom\s+sympy\b/.test(code) ? 'sympy' : null,
 			/\bimport\s+tiktoken\b|\bfrom\s+tiktoken\b/.test(code) ? 'tiktoken' : null,
-			/\bimport\s+pytz\b|\bfrom\s+pytz\b/.test(code) ? 'pytz' : null
+			/\bimport\s+pytz\b|\bfrom\s+pytz\b/.test(code) ? 'pytz' : null,
+			/\bimport\s+openpyxl\b|\bfrom\s+openpyxl\b/.test(code) ? 'openpyxl' : null,
+			/\.(read|to)_excel\(|\.Excel(Writer|File)\(/.test(code) ? 'openpyxl' : null,
+			/\bimport\s+pptx\b|\bfrom\s+pptx\b/.test(code) ? 'python-pptx' : null,
+			/\bimport\s+docx\b|\bfrom\s+docx\b/.test(code) ? 'python-docx' : null
 		].filter(Boolean);
 		try {
 			worker = getOrCreateWorker();
@@ -428,7 +479,6 @@
 		}
 	};
 
-	/** @param {string | undefined} serverUrl */
 	const resolveToolServer = (serverUrl) => {
 		let toolServer = $settings?.toolServers?.find((server) => server.url === serverUrl);
 		if (!toolServer) {
@@ -459,32 +509,92 @@
 		return { toolServer, toolServerData, token };
 	};
 
+	const isDirectTerminalServer = (serverUrl) =>
+		!!serverUrl &&
+		(($settings?.terminalServers ?? []).some((server) => server.url === serverUrl) ||
+			($terminalServers ?? []).some((server) => !server.id && server.url === serverUrl));
+
+	const terminalFileResult = (result, params, serverUrl, chatId) => {
+		const path = result?.path ?? params?.path;
+		const name =
+			result?.name ??
+			String(path ?? '')
+				.split('/')
+				.filter(Boolean)
+				.at(-1) ??
+			'file';
+		const contentType = result?.content_type ?? result?.mime_type ?? 'application/octet-stream';
+
+		return {
+			...(result ?? {}),
+			type: 'file',
+			source: 'open_terminal',
+			displayed: true,
+			terminal_selector: serverUrl,
+			terminal_url: serverUrl,
+			session_id: chatId,
+			path,
+			full_path: result?.full_path ?? path,
+			name,
+			mime_type: contentType,
+			content_type: contentType,
+			page: result?.page ?? params?.page
+		};
+	};
+
 	/**
 	 * @param {{name: string, params: Record<string, unknown>, server?: {url?: string}}} data
 	 * @param {((result: unknown) => void) | undefined} cb
 	 * @param {string} chatId
 	 */
 	const executeTool = async (data, cb, chatId) => {
+		if (!$config?.features?.enable_tool_servers) {
+			cb?.({ error: 'Tool servers are disabled' });
+			return;
+		}
+		const { toolServer, toolServerData, token } = resolveToolServer(data.server?.url);
+		const defaultInline =
+			data?.name === 'display_file' &&
+			data?.params?.path &&
+			data?.params?.inline === undefined &&
+			$settings?.terminalFileDisplay === 'inline' &&
+			isDirectTerminalServer(data.server?.url);
+		const params = defaultInline ? { ...data.params, inline: true } : data?.params;
+		const serverParams = data?.name === 'display_file' && params ? { ...params } : params;
+		if (serverParams && data?.name === 'display_file') {
+			delete serverParams.page;
+		}
+
 		let result = [{ error: 'Tool execution failed.' }, null];
 		try {
-			const { toolServer, toolServerData, token } = resolveToolServer(data.server?.url);
 			if (toolServer) {
 				const res = await executeToolServer(
 					token,
 					toolServer.url,
 					data.name,
-					data.params,
+					serverParams,
 					toolServerData,
 					chatId,
 					toolServer.headers
 				);
-				result = res;
+				const fields = res[0] && typeof res[0] === 'object' && !Array.isArray(res[0]) ? res[0] : {};
+				const inlineDisplayFile =
+					data.name === 'display_file' && params?.path && params.inline === true;
+				result =
+					inlineDisplayFile && !fields.error && fields.exists !== false && res[1] !== null
+						? [terminalFileResult(fields, params, toolServer.url, chatId), res[1]]
+						: res;
 				try {
 					const value = res[0];
 					const fields = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 					if (!fields.error && res[1] !== null && typeof data.params?.path === 'string') {
-						if (data.name === 'display_file' && fields.exists !== false)
-							displayFileHandler(data.params.path, { showControls, showFileNavPath });
+						if (
+							data.name === 'display_file' &&
+							!inlineDisplayFile &&
+							!chatId &&
+							fields.exists !== false
+						)
+							displayFileHandler(data.params.path, { showTabs, showFileNavPath });
 						if (data.name === 'write_file')
 							showFileNavDir.set(typeof fields.path === 'string' ? fields.path : data.params.path);
 					}
@@ -499,7 +609,47 @@
 		cb?.(result);
 	};
 
+	const notify = (title, options, path) => {
+		const userId = $user?.id;
+		if (window.tether) return;
+		if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+		if (!userId) return;
+		let notification;
+		try {
+			notification = new Notification(title, options);
+		} catch {
+			// Chrome on Android throws here; it only allows notifications from a service worker.
+			return;
+		}
+		notification.onclick = async () => {
+			notification.close();
+			if ($user?.id !== userId) return;
+			try {
+				window.focus();
+				if ($user?.id === userId) await goto(path);
+			} catch (error) {
+				console.error('Could not open notification', error);
+			}
+		};
+	};
+
 	const chatEventHandler = async (event, cb) => {
+		if (event.shared) return;
+		// Answer this session's availability check even when another chat is active.
+		if (
+			event?.data?.type === 'request:terminal:state' &&
+			event.data.data?.session_id === $socket?.id
+		) {
+			cb?.({
+				connected:
+					$config?.features?.enable_tool_servers &&
+					[...$connectedUserTerminals.values()].some(
+						(shell) =>
+							shell.terminalId === event.data.data?.terminal_id && shell.chatId === event.chat_id
+					)
+			});
+			return;
+		}
 		const type = event?.data?.type ?? null;
 		const data = event?.data?.data ?? null;
 
@@ -512,6 +662,29 @@
 				return;
 			} else if (type === 'execute:tool') {
 				await executeTool(data, cb, event.chat_id);
+				return;
+			} else if (type === 'request:terminal') {
+				try {
+					if (!$config?.features?.enable_tool_servers) throw new Error('Tool servers are disabled');
+					const connection = resolveTerminalConnection(
+						data.terminal_id,
+						[],
+						$config?.features?.enable_direct_integrations ? ($settings?.terminalServers ?? []) : [],
+						localStorage.token
+					);
+					if (!connection) throw new Error('Terminal Not Found');
+					let options = {};
+					if (data.file) {
+						const blob = await getFileBlobById(localStorage.token, data.file.id);
+						const body = new FormData();
+						body.append('file', blob, data.file.name);
+						options = { method: 'POST', body };
+					}
+					const result = await terminalRequest(connection, event.chat_id, data.path, options);
+					cb?.({ data: result });
+				} catch {
+					cb?.({ error: 'Terminal request failed.' });
+				}
 				return;
 			} else if (type === 'request:chat:completion') {
 				const { channel, form_data, model } = data;
@@ -585,21 +758,10 @@
 		// This prevents notifications from being sent to other tabs/devices
 		// for privacy, since temporary chats are not meant to be persisted or visible elsewhere.
 		const isTemporaryChat = isTemporaryChatId(event.chat_id);
-		if (isTemporaryChat && event.chat_id !== $chatId) {
+		if (isTemporaryChat && event.chat_id !== $chatId && !$openEmbeddedChatIds.has(event.chat_id)) {
 			return;
 		}
 
-		let isInBackground = document.visibilityState !== 'visible';
-		if (window.electronAPI) {
-			const res = await window.electronAPI.send({
-				type: 'window:isFocused'
-			});
-			if (res) {
-				isInBackground = !res.isFocused;
-			}
-		}
-
-		await tick();
 
 		// Calendar alerts are not chat-scoped, handle before chat_id checks
 		if (type === 'calendar:alert' && data) {
@@ -624,44 +786,76 @@
 
 			if ($isLastActiveTab) {
 				if ($settings?.notificationEnabled ?? false) {
-					new Notification(`${data.title} / Airis`, {
-						body: timeStr,
-						icon: `${WEBUI_BASE_URL}/static/favicon.png`
-					});
+					notify(
+						`${data.title} / Airis`,
+						{
+							body: timeStr,
+							// LICENSE covers this Open WebUI notification identifier.
+							// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+							// https://docs.openwebui.com/license.
+							icon: `${WEBUI_BASE_URL}/static/favicon.svg`
+						},
+						'/calendar'
+					);
 				}
 			}
 			return;
 		}
 
+		// Only these events act below. Stream chunks return here, before the
+		// focus check and checkVisibility(), which forces a style recalculation.
 		if (
-			!event?.internal &&
-			((event.chat_id !== $chatId && !$temporaryChatEnabled) || isInBackground)
+			event?.internal ||
+			!((type === 'chat:completion' && data?.done) || type === 'chat:title' || type === 'chat:tags')
 		) {
+			return;
+		}
+
+		let isInBackground = document.visibilityState !== 'visible';
+		if (window.tether?.isFocused) {
+			isInBackground = !(await window.tether.isFocused().catch(() => false));
+		} else if (window.electronAPI) {
+			const res = await window.electronAPI.send({
+				type: 'window:isFocused'
+			});
+			if (typeof res?.isFocused === 'boolean') {
+				isInBackground = !res.isFocused;
+			}
+		}
+
+		await tick();
+		const isVisible = !!document
+			.querySelector(`[data-chat-id="${CSS.escape(event.chat_id)}"]`)
+			?.checkVisibility();
+		if ((!isVisible && !$temporaryChat) || isInBackground) {
 			if (type === 'chat:completion') {
-				const { done, content, output, title } = data;
+				const { done, content, output, title, has_upcoming_reply } = data;
 				const displayTitle = title || $i18n.t('New Chat');
 				const contentPreview = cleanText(removeAllDetails(getOutputText(output) || content || ''));
 
-				if (done) {
+				// Another reply follows, e.g. once a sub-agent reports back.
+				if (done && !has_upcoming_reply) {
 					if (
 						($settings?.notificationSound ?? true) &&
-						($settings?.notificationSoundAlways ?? false)
+						($settings?.notificationSoundAlways ?? false) &&
+						$isLastActiveTab
 					) {
-						playingNotificationSound.set(true);
-
-						const audio = new Audio(`/audio/notification.mp3`);
-						audio.play().finally(() => {
-							// Ensure the global state is reset after the sound finishes
-							playingNotificationSound.set(false);
-						});
+						void playNotificationSound($settings?.notificationSoundType);
 					}
 
 					if ($isLastActiveTab) {
 						if ($settings?.notificationEnabled ?? false) {
-							new Notification(`${displayTitle} / Airis`, {
-								body: contentPreview,
-								icon: `${WEBUI_BASE_URL}/static/favicon.png`
-							});
+							notify(
+								`${displayTitle} / Airis`,
+								{
+									body: contentPreview,
+									// LICENSE covers this Open WebUI notification identifier.
+									// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+									// https://docs.openwebui.com/license.
+									icon: `${WEBUI_BASE_URL}/static/favicon.svg`
+								},
+								`/c/${event.chat_id}`
+							);
 						}
 					}
 
@@ -671,13 +865,15 @@
 								goto(`/c/${event.chat_id}`);
 							},
 							content: contentPreview,
-							title: displayTitle
+							title: displayTitle,
+							playSound: !($settings?.notificationSoundAlways ?? false)
 						},
 						duration: 15000,
 						unstyled: true
 					});
 				}
 			} else if (type === 'chat:title') {
+				setChatTitle(event.chat_id, data);
 				await refreshChatList(localStorage.token);
 			} else if (type === 'chat:tags') {
 				tags.set(await getAllTags(localStorage.token));
@@ -687,7 +883,17 @@
 
 	const channelEventHandler = async (event) => {
 		console.log('channelEventHandler', event);
-		if (event.data?.type === 'typing') {
+		if (event.data?.type === 'channel:mute') {
+			channels.update((items) =>
+				items.map((item) =>
+					item.id === event.channel_id
+						? { ...item, is_channel_muted: event.data.data.is_channel_muted }
+						: item
+				)
+			);
+			return;
+		}
+		if (event.data?.type === 'typing' || event.data?.type === 'message:response:completion') {
 			return;
 		}
 
@@ -713,11 +919,13 @@
 		const channel = $page.url.pathname.includes(`/channels/${event.channel_id}`);
 
 		let isInBackground = document.visibilityState !== 'visible';
-		if (window.electronAPI) {
+		if (window.tether?.isFocused) {
+			isInBackground = !(await window.tether.isFocused().catch(() => false));
+		} else if (window.electronAPI) {
 			const res = await window.electronAPI.send({
 				type: 'window:isFocused'
 			});
-			if (res) {
+			if (typeof res?.isFocused === 'boolean') {
 				isInBackground = !res.isFocused;
 			}
 		}
@@ -761,23 +969,46 @@
 			}
 
 			if (type === 'message') {
+				const preference =
+					$channels?.find((item) => item.id === event.channel_id) ??
+					(await getChannelById(localStorage.token, event.channel_id).catch(() => null));
+				if (
+					!preference ||
+					!shouldNotifyChannelMessage(
+						preference.is_channel_muted ?? false,
+						data?.content ?? '',
+						$user?.id ?? ''
+					)
+				) {
+					return;
+				}
 				const title = `${data?.user?.name}${event?.channel?.type !== 'dm' ? ` (#${event?.channel?.name})` : ''}`;
+				const content = data?.content?.replace(
+					/<([@#])([^|>\s]+)(?:\|([^>]*))?>/g,
+					(_, trigger, id, label) => trigger + (label || id)
+				);
 
 				if ($isLastActiveTab) {
 					if ($settings?.notificationEnabled ?? false) {
-						new Notification(`${title} / Airis`, {
-							body: data?.content,
-							icon: `${WEBUI_API_BASE_URL}/users/${data?.user?.id}/profile/image`
-						});
+						notify(
+							`${title} / Airis`,
+							{
+								body: content,
+								icon: `${WEBUI_API_BASE_URL}/users/${data?.user?.id}/profile/image`
+							},
+							`/channels/${event.channel_id}${data?.parent_id ? `?thread=${data.parent_id}` : ''}`
+						);
 					}
 				}
 
 				toast.custom(NotificationToast, {
 					componentProps: {
 						onClick: () => {
-							goto(`/channels/${event.channel_id}`);
+							goto(
+								`/channels/${event.channel_id}${data?.parent_id ? `?thread=${data.parent_id}` : ''}`
+							);
 						},
-						content: data?.content,
+						content,
 						title: `${title}`
 					},
 					duration: 15000,
@@ -821,7 +1052,7 @@
 		}
 	};
 
-	const clearExpiredSession = () => {
+	const clearExpiredSession = async () => {
 		if (isAuthRedirectInProgress) {
 			return;
 		}
@@ -831,13 +1062,14 @@
 			clearInterval(tokenTimer);
 			tokenTimer = null;
 		}
+		// Await sign-out so it cannot clear the state of the new OAuth login
+		await userSignOut().catch((error) => {
+			console.error('Error signing out expired session:', error);
+		});
 		user.set(null);
 		localStorage.removeItem('token');
 		// Clear the OAuth token cookie so /auth doesn't auto-login and redirect-loop
 		document.cookie = 'token=; Max-Age=0; path=/';
-		userSignOut().catch((error) => {
-			console.error('Error signing out expired session:', error);
-		});
 		toast.error($i18n.t('Session expired. Please sign in again.'));
 		isAuthRedirectInProgress = false;
 	};
@@ -864,7 +1096,14 @@
 			return;
 		}
 
-		if (now >= exp - TOKEN_EXPIRY_BUFFER) {
+		if (now >= exp - Math.max(TOKEN_EXPIRY_BUFFER, window.tether ? 90 : 0)) {
+			if (window.tether) {
+				try {
+					if (await renewTetherSession()) return;
+				} catch {
+					return;
+				}
+			}
 			clearExpiredSession();
 		}
 	};
@@ -879,47 +1118,19 @@
 			await goto(event.data.path);
 			return;
 		}
-		if (event.type === 'query' && (event.data?.query || event.data?.files?.length)) {
-			desktopEvent.set(event);
-			await goto('/');
-			return;
-		}
 		if (event.type === 'call') {
-			desktopEvent.set(event);
+			desktopEvent.set({ type: 'call' });
 			await goto('/');
 			return;
 		}
 		if (event.type === 'theme:update' && event.data?.theme) {
-			const newTheme = event.data.theme;
-			localStorage.setItem('theme', newTheme);
-			theme.set(newTheme);
-
-			// Apply theme classes (mirrors logic from chat/Settings/General.svelte)
-			const themes = ['dark', 'light', 'oled-dark'];
-			let themeToApply =
-				newTheme === 'oled-dark' ? 'dark' : newTheme === 'her' ? 'light' : newTheme;
-			if (newTheme === 'system') {
-				themeToApply = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-			}
-			themes
-				.filter((e) => e !== themeToApply)
-				.forEach((e) => {
-					e.split(' ').forEach((cls) => document.documentElement.classList.remove(cls));
-				});
-			themeToApply.split(' ').forEach((cls) => document.documentElement.classList.add(cls));
+			setTheme(event.data.theme);
 			return;
 		}
 		if (event.type === 'models:refresh') {
 			const token = localStorage.token;
 			if (token) {
-				models.set(
-					await getModels(
-						token,
-						$config?.features?.enable_direct_connections
-							? ($settings?.directConnections ?? null)
-							: null
-					)
-				);
+				models.set(await getModels(token));
 			}
 			return;
 		}
@@ -933,13 +1144,13 @@
 		try {
 			if (event.type === 'connections:terminal') {
 				if (event.data.action === 'add') {
-					await addTerminalConnection(token, {
+					await addMachineConnection(token, {
 						url: event.data.url,
 						key: event.data.key,
 						name: 'Local Open Terminal'
 					});
 				} else if (event.data.action === 'remove') {
-					await removeTerminalConnection(token, event.data.url);
+					await removeMachineConnection(token, event.data.url);
 				}
 			} else if (event.type === 'connections:openai') {
 				if (event.data.action === 'add') {
@@ -962,7 +1173,7 @@
 		if (
 			event.source !== window.opener ||
 			!window.opener ||
-			![window.location.origin, 'http://localhost:9999'].includes(event.origin)
+			![window.location.origin, ...COMMUNITY_ORIGINS].includes(event.origin)
 		) {
 			return;
 		}
@@ -974,28 +1185,64 @@
 		}
 	};
 
+	let rootDestroyed = false;
+	const rootCleanups = [];
+
+	// Another tab signed out.
+	const storageEventHandler = (event) => {
+		if (event.key === 'token' && !event.newValue) {
+			location.href = '/auth?state=logout';
+		}
+	};
+
 	onMount(async () => {
+		const preloadError = async () => {
+			if (!mfaManagement && (await updated.check())) {
+				await unregisterServiceWorkers();
+				location.reload();
+			}
+		};
+		window.addEventListener('vite:preloadError', preloadError);
+		rootCleanups.push(() => window.removeEventListener('vite:preloadError', preloadError));
 		if (typeof BroadcastChannel !== 'undefined') {
 			bc = new BroadcastChannel('active-tab-channel');
 		}
 
-		const originalFetch = window.fetch.bind(window);
-		window.fetch = async (input, init) => {
+		const previousFetch = window.fetch;
+		const originalFetch = previousFetch.bind(window);
+		stopTether = await initializeTether(originalFetch);
+		if (rootDestroyed) { stopTether(); return; }
+		const sessionFetch = async (input, init) => {
 			const response = await originalFetch(input, init);
 
 			if (
+				!rootDestroyed &&
 				response.status === 401 &&
 				localStorage.token &&
 				isAuthenticatedBackendFetch(input, init) &&
 				(await isCurrentSessionUnauthorized(originalFetch))
 			) {
-				clearExpiredSession();
+				if (window.tether) {
+					try {
+						if (await renewTetherSession(true)) return response;
+					} catch {
+						return response;
+					}
+				}
+				if (!rootDestroyed) clearExpiredSession();
 			}
 
 			return response;
 		};
+		window.fetch = sessionFetch;
+		rootCleanups.push(() => {
+			if (window.fetch === sessionFetch) window.fetch = previousFetch;
+		});
 
 		window.addEventListener('message', windowMessageEventHandler);
+		rootCleanups.push(() => window.removeEventListener('message', windowMessageEventHandler));
+		window.addEventListener('storage', storageEventHandler);
+		rootCleanups.push(() => window.removeEventListener('storage', storageEventHandler));
 
 		let touchstartY = 0;
 
@@ -1028,8 +1275,11 @@
 		};
 
 		document.addEventListener('touchstart', touchstartHandler);
+		rootCleanups.push(() => document.removeEventListener('touchstart', touchstartHandler));
 		document.addEventListener('touchmove', touchmoveHandler);
+		rootCleanups.push(() => document.removeEventListener('touchmove', touchmoveHandler));
 		document.addEventListener('touchend', touchendHandler);
+		rootCleanups.push(() => document.removeEventListener('touchend', touchendHandler));
 
 		if (typeof window !== 'undefined') {
 			if (window.applyTheme) {
@@ -1041,6 +1291,7 @@
 			const info = await window.electronAPI.send({
 				type: 'app:info'
 			});
+			if (rootDestroyed) return;
 
 			if (info) {
 				isApp.set(true);
@@ -1049,6 +1300,7 @@
 				const data = await window.electronAPI.send({
 					type: 'app:data'
 				});
+				if (rootDestroyed) return;
 
 				if (data) {
 					appData.set(data);
@@ -1057,7 +1309,8 @@
 
 			// Listen for desktop service lifecycle events (scalable protocol)
 			if (window.electronAPI.onEvent) {
-				window.electronAPI.onEvent(desktopEventHandler);
+				const unsubscribeDesktop = window.electronAPI.onEvent(desktopEventHandler);
+				if (typeof unsubscribeDesktop === 'function') rootCleanups.push(unsubscribeDesktop);
 			}
 		}
 
@@ -1102,8 +1355,13 @@
 
 		// Add event listener for visibility state changes
 		document.addEventListener('visibilitychange', handleVisibilityChange);
+		rootCleanups.push(() =>
+			document.removeEventListener('visibilitychange', handleVisibilityChange)
+		);
 		window.addEventListener('pagehide', handlePageHidden);
+		rootCleanups.push(() => window.removeEventListener('pagehide', handlePageHidden));
 		window.addEventListener('pageshow', handlePageVisible);
+		rootCleanups.push(() => window.removeEventListener('pageshow', handlePageVisible));
 
 		// Call visibility change handler initially to set state on load
 		handleVisibilityChange();
@@ -1120,8 +1378,17 @@
 			}
 		};
 		window.addEventListener('resize', onResize);
+		rootCleanups.push(() => window.removeEventListener('resize', onResize));
 
-		user.subscribe(async (value) => {
+		let queueUserId = $user?.id;
+		const unsubscribeQueueUser = user.subscribe(async (value) => {
+			if (queueUserId !== value?.id) {
+				clearFolderStates();
+				cachedChats.clear();
+				pendingChatRequest.set(null);
+				channelRequestQueues.set({});
+				queueUserId = value?.id;
+			}
 			if (value) {
 				$socket?.off('events', chatEventHandler);
 				$socket?.off('events:channel', channelEventHandler);
@@ -1140,22 +1407,48 @@
 			}
 		});
 
-		initI18n(localStorage?.locale);
+		/** @param {BeforeUnloadEvent} event */
+		const beforeUnloadHandler = (event) => {
+			if (Object.values($channelRequestQueues).some((queue) => queue.length)) {
+				event.preventDefault();
+				event.returnValue = '';
+			}
+		};
+		window.addEventListener('beforeunload', beforeUnloadHandler);
+
+		rootCleanups.push(() => window.removeEventListener('beforeunload', beforeUnloadHandler));
+		rootCleanups.push(unsubscribeQueueUser);
+		await initI18n(localStorage?.locale);
 		const isPublicRoute = isPublicMarketingRoute($page.url.pathname);
 		if (isPublicRoute && localStorage.token) {
 			// Hydrate an existing session without delaying the public landing page.
 			void getSessionUser(localStorage.token)
 				.then((sessionUser) => {
-					if (sessionUser) user.set(sessionUser);
+					if (!rootDestroyed && sessionUser) user.set(sessionUser);
 				})
 				.catch((error) => console.warn('Unable to hydrate public session:', error));
 		}
 		if (!isPublicRoute) {
+			const token = localStorage.token;
+			const sessionUserRequest = token ? getSessionUser(token) : null;
+			// The app is drawn once settings are in, so they load beside the config and translations.
+			sessionUserRequest
+				?.then((sessionUser) => {
+					if ($page.route.id?.startsWith('/(app)') && ['user', 'admin'].includes(sessionUser?.role)) {
+						const request = getUserSettings(token);
+						request.catch(() => {});
+						userSettingsRequest = { token, request };
+					}
+				})
+				.catch(() => {});
+
 			let backendConfig = null;
 			try {
-				backendConfig = await getBackendConfig();
+				backendConfig = await getBackendConfig(localStorage.token);
+				if (rootDestroyed) return;
 				console.log('Backend config:', backendConfig);
 			} catch (error) {
+				if (rootDestroyed) return;
 				if (error?.authRedirect) {
 					// Forward-auth proxy is redirecting to an external login page.
 					// Full-page navigation lets the browser follow the redirect natively.
@@ -1165,37 +1458,46 @@
 				console.error('Error loading backend config:', error);
 			}
 
+			await initI18n(backendConfig?.default_locale, backendConfig?.i18n ?? {});
+			if (rootDestroyed) return;
 			if (!localStorage.locale) {
 				const languages = await getLanguages();
+				if (rootDestroyed) return;
 				const browserLanguages = navigator.languages
 					? navigator.languages
 					: [navigator.language || navigator.userLanguage];
 				const lang = backendConfig?.default_locale
 					? backendConfig.default_locale
 					: bestMatchingLanguage(languages, browserLanguages, 'en-US');
-				changeLanguage(lang);
-				dayjs.locale(lang);
+				await changeLanguage(lang);
+				if (rootDestroyed) return;
 			}
 
 			if (backendConfig) {
 				// Save Backend Status to Store
 				await config.set(backendConfig);
+				if (rootDestroyed) return;
 				await WEBUI_NAME.set(backendConfig.name);
+				if (rootDestroyed) return;
 
 				if ($config) {
 					await setupSocket($config.features?.enable_websocket ?? true);
+					if (rootDestroyed) return;
 
-					if (localStorage.token) {
+					if (sessionUserRequest) {
 						// Get Session User Info
-						const sessionUser = await getSessionUser(localStorage.token).catch((error) => {
+						const sessionUser = await sessionUserRequest.catch((error) => {
 							toast.error(`${error}`);
 							return null;
 						});
 
+						if (rootDestroyed) return;
 						if (sessionUser) {
 							await user.set(sessionUser);
+							if (rootDestroyed) return;
 							try {
-								await config.set(await getBackendConfig());
+								await config.set(await getBackendConfig(localStorage.token));
+								if (rootDestroyed) return;
 							} catch (error) {
 								console.error('Error refreshing backend config:', error);
 							}
@@ -1218,6 +1520,7 @@
 						} else {
 							localStorage.removeItem('token');
 							await user.set(null);
+							if (rootDestroyed) return;
 						}
 					}
 				}
@@ -1228,12 +1531,13 @@
 		}
 
 		await tick();
+		if (rootDestroyed) return;
 
 		if (
 			document.documentElement.classList.contains('her') &&
 			document.getElementById('progress-bar')
 		) {
-			loadingProgress.subscribe((value) => {
+			const unsubscribeProgress = loadingProgress.subscribe((value) => {
 				const progressBar = document.getElementById('progress-bar');
 
 				if (progressBar) {
@@ -1241,7 +1545,9 @@
 				}
 			});
 
+			rootCleanups.push(unsubscribeProgress);
 			await loadingProgress.set(100);
+			if (rootDestroyed) return;
 
 			document.getElementById('splash-screen')?.remove();
 			document.documentElement.classList.remove('splash');
@@ -1253,6 +1559,10 @@
 			};
 
 			document.addEventListener('click', playAudio);
+			rootCleanups.push(() => {
+				document.removeEventListener('click', playAudio);
+				audio.pause();
+			});
 
 			loaded = true;
 		} else {
@@ -1265,17 +1575,6 @@
 		if ((window.opener ?? false) && $page.url.searchParams.get('sync') === 'true') {
 			showSyncStatsModal = true;
 		}
-
-		return () => {
-			window.removeEventListener('resize', onResize);
-			window.removeEventListener('message', windowMessageEventHandler);
-			document.removeEventListener('touchstart', touchstartHandler);
-			document.removeEventListener('touchmove', touchmoveHandler);
-			document.removeEventListener('touchend', touchendHandler);
-			document.removeEventListener('visibilitychange', handleVisibilityChange);
-			window.removeEventListener('pagehide', handlePageHidden);
-			window.removeEventListener('pageshow', handlePageVisible);
-		};
 	});
 
 	$: if (typeof document !== 'undefined') {
@@ -1283,15 +1582,39 @@
 			'high-contrast',
 			$settings?.highContrastMode ?? false
 		);
+
+		const viewport = document.querySelector('meta[name="viewport"]');
+		if (viewport) {
+			viewport.content = viewport.content.replace(
+				/maximum-scale=[\d.]+/,
+				`maximum-scale=${$settings?.highContrastMode ? 5 : 1}`
+			);
+		}
 	}
 
+	$: if (typeof window !== 'undefined')
+		setNotificationSoundEnabled($settings?.notificationSound ?? true);
+
+	const unlockNotificationSound = () => {
+		if ($settings?.notificationSound ?? true) void unlockNotificationAudio();
+	};
+
 	onDestroy(() => {
-		if (typeof window !== 'undefined') {
-			window.removeEventListener('message', windowMessageEventHandler);
-		}
+		rootDestroyed = true;
+		rootCleanups
+			.splice(0)
+			.reverse()
+			.forEach((cleanup) => cleanup());
+		if (tokenTimer) clearInterval(tokenTimer);
+		clearDisconnectToastTimer();
+		$socket?.off('events', chatEventHandler);
+		$socket?.off('events:channel', channelEventHandler);
 		bc?.close();
+		stopTether();
 	});
 </script>
+
+<svelte:window on:click={unlockNotificationSound} on:keydown={unlockNotificationSound} />
 
 <svelte:head>
 	{#if isPublicMarketingRoute($page.url.pathname)}
@@ -1318,7 +1641,7 @@
 
 <a
 	href="#main-content"
-	class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[9999] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-gray-900 focus:shadow-lg dark:focus:bg-gray-800 dark:focus:text-gray-100"
+	class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[9999] focus:rounded-lg focus:bg-base-0 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-base-900 focus:shadow-lg dark:focus:bg-base-800 dark:focus:text-base-100"
 >
 	{$i18n.t('Skip to main content')}
 </a>
@@ -1334,18 +1657,20 @@
 	</div>
 {/if}
 
-{#if loaded}
-	{#if $isApp}
-		<div class="flex flex-row h-screen">
-			<AppSidebar />
-
-			<div class="w-full flex-1 max-w-[calc(100%-4.5rem)]">
+{#if loaded && isPublicMarketingRoute($page.url.pathname)}
+	<slot />
+{:else if loaded}
+	<div class="flex h-dvh w-full overflow-hidden">
+		{#if $isApp && !mfaManagement}<AppSidebar />{/if}
+		<div class="min-w-0 flex-1">
+			{#if mfaManagement}
+				<MfaManagement flow={mfaManagement} onClose={() => (mfaManagement = null)} />
+			{:else}
 				<slot />
-			</div>
+			{/if}
 		</div>
-	{:else}
-		<slot />
-	{/if}
+		<CommentsHost />
+	</div>
 {/if}
 
 {#if $config?.features.enable_community_sharing}
@@ -1356,21 +1681,8 @@
 	/>
 {/if}
 
-<Toaster
-	theme={$theme.includes('dark')
-		? 'dark'
-		: $theme === 'system'
-			? typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
-				? 'dark'
-				: 'light'
-			: 'light'}
-	richColors
-	position="top-right"
-	closeButton
-	toastOptions={{
-		classes: {
-			closeButton:
-				'!bg-white/80 !text-gray-500 !border-gray-200 hover:!bg-gray-50 hover:!text-gray-700 dark:!bg-gray-850 dark:!text-gray-400 dark:!border-gray-700 dark:hover:!bg-gray-800 dark:hover:!text-gray-200'
-		}
-	}}
-/>
+<div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+<div aria-live="polite">
+	<Toaster />
+</div>

@@ -1,22 +1,34 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { lockBodyScroll } from '$lib/utils/airis/body_scroll_lock';
 	import { fade } from 'svelte/transition';
 
 	import { flyAndScale } from '$lib/utils/transitions';
 	import * as FocusTrap from 'focus-trap';
+	import { settings } from '$lib/stores';
+	import { matchKeybinding, Shortcut } from '$lib/shortcuts';
 	export let show = true;
 	export let size = 'md';
 	export let containerClassName = 'p-3';
-	export let className = 'bg-white dark:bg-gray-900 rounded-4xl';
+	export let className = 'bg-base-0 dark:bg-base-900 rounded-3xl';
 	export let ariaLabel: string | undefined = undefined;
 	export let beforeClose: () => boolean = () => true;
+	export let onRequestClose: (() => void) | null = null;
+	const requestClose = (): void => {
+		if (beforeClose()) {
+			if (onRequestClose) onRequestClose();
+			else show = false;
+		}
+	};
 
 	let modalElement: HTMLElement | null = null;
 	let portalElement: HTMLElement | null = null;
+	let releaseBodyScroll: (() => void) | null = null;
 	// Create focus trap to trap user tabs inside modal
 	// https://www.w3.org/WAI/WCAG21/Understanding/focus-order.html
 	// https://www.w3.org/WAI/WCAG21/Understanding/keyboard.html
 	let focusTrap: FocusTrap.FocusTrap | null = null;
+	let returnFocusTarget: HTMLElement | null = null;
 
 	const sizeToWidth = (size: string) => {
 		if (size === 'full') {
@@ -42,10 +54,33 @@
 	};
 
 	const handleKeyDown = (event: KeyboardEvent) => {
-		if (event.key === 'Escape' && isTopModal() && beforeClose()) {
-			show = false;
+		if (event.isComposing || event.keyCode === 229) return;
+		if (
+			(event.key === 'Escape' ||
+				($settings?.keyboardShortcuts !== false &&
+					matchKeybinding(event) === Shortcut.CLOSE_MODAL)) &&
+			!(
+				event.target instanceof Element &&
+				event.target.closest('[role="menu"], [role="listbox"], [data-dropdown]')
+			) &&
+			isTopModal()
+		) {
+			requestClose();
 		}
 	};
+
+	const handleFocusOutside = (event: FocusEvent) => {
+		if (
+			event.target instanceof HTMLElement &&
+			!modalElement?.contains(event.target) &&
+			!event.target.closest('[role="menu"], [role="listbox"], [data-dropdown]')
+		) {
+			returnFocusTarget = event.target;
+		}
+	};
+
+	const getReturnFocus = (previous: HTMLElement | SVGElement) =>
+		previous.isConnected ? previous : (returnFocusTarget ?? previous);
 
 	const getEventTargetElement = (event: Event): Element | null => {
 		const target = event.target;
@@ -58,31 +93,37 @@
 		return modals.length && modals[modals.length - 1] === modalElement;
 	};
 
-	let handleOutsidePointerDown: ((event: PointerEvent) => void) | null = null;
+	let handleOutsidePointerDown: ((event: Event) => void) | null = null;
 	let handleModalFocusIn: (() => void) | null = null;
 	const cleanupModal = (): void => {
 		const element = portalElement;
 		if (!element) return;
 		focusTrap?.deactivate();
 		focusTrap = null;
-		if (handleOutsidePointerDown)
+		if (handleOutsidePointerDown) {
 			document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+			window.removeEventListener('focusin', handleOutsidePointerDown, true);
+		}
 		if (handleModalFocusIn) element.removeEventListener('focusin', handleModalFocusIn);
+		window.removeEventListener('focusin', handleFocusOutside, true);
 		window.removeEventListener('keydown', handleKeyDown);
 		handleOutsidePointerDown = null;
 		handleModalFocusIn = null;
 		if (element.parentNode === document.body) document.body.removeChild(element);
 		portalElement = null;
-		if (!document.getElementsByClassName('modal').length) document.body.style.overflow = 'unset';
+		releaseBodyScroll?.();
+		releaseBodyScroll = null;
 	};
 
 	$: if (show && modalElement) {
 		if (!portalElement) {
 			portalElement = modalElement;
 			document.body.appendChild(modalElement);
+			returnFocusTarget = null;
 			focusTrap = FocusTrap.createFocusTrap(modalElement, {
 				// Closing (or rejecting it) is handled by our Escape listener.
 				escapeDeactivates: false,
+				setReturnFocus: getReturnFocus,
 				allowOutsideClick: (event: MouseEvent | TouchEvent) => {
 					const target = getEventTargetElement(event);
 					return (
@@ -94,17 +135,39 @@
 			});
 			focusTrap.activate();
 			// Portaled dropdowns temporarily release the trap; returning focus restores it.
-			handleOutsidePointerDown = (event: PointerEvent): void => {
-				if (event.target instanceof Node && !portalElement?.contains(event.target))
-					focusTrap?.pause();
+			handleOutsidePointerDown = (e: Event): void => {
+				if (
+					focusTrap &&
+					portalElement &&
+					e.target instanceof Node &&
+					!portalElement.contains(e.target) &&
+					(e.type === 'pointerdown' ||
+						(e.target instanceof Element &&
+							e.target.closest(
+								'[role="menu"], [role="listbox"], [role="combobox"], [data-dropdown]'
+							)))
+				) {
+					focusTrap.pause();
+				} else if (
+					focusTrap &&
+					portalElement &&
+					e.target instanceof Element &&
+					portalElement.compareDocumentPosition(e.target) & Node.DOCUMENT_POSITION_PRECEDING &&
+					!e.target.closest('[data-sonner-toast]')
+				) {
+					focusTrap.unpause();
+				}
 			};
 			handleModalFocusIn = (): void => {
 				focusTrap?.unpause();
 			};
 			document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+			window.addEventListener('focusin', handleOutsidePointerDown, true);
 			modalElement.addEventListener('focusin', handleModalFocusIn);
+			window.addEventListener('focusin', handleFocusOutside, true);
+
 			window.addEventListener('keydown', handleKeyDown);
-			document.body.style.overflow = 'hidden';
+			releaseBodyScroll = lockBodyScroll(document.body);
 		}
 	} else {
 		cleanupModal();
@@ -120,17 +183,17 @@
 		aria-modal="true"
 		aria-label={ariaLabel}
 		role="dialog"
-		class="modal fixed top-0 right-0 left-0 bottom-0 bg-black/45 dark:bg-black/60 w-full h-screen max-h-[100dvh] {containerClassName}  flex justify-center z-9999 overflow-y-auto overscroll-contain"
+		class="modal fixed top-0 end-0 start-0 bottom-0 bg-base-1000/45 dark:bg-base-1000/60 w-full h-screen max-h-[100dvh] {containerClassName}  flex justify-center z-9999 overflow-y-auto overscroll-contain"
 		style="scrollbar-gutter: stable;"
 		in:fade={{ duration: 10 }}
 		on:mousedown={(event) => {
-			if (event.target === event.currentTarget && beforeClose()) show = false;
+			if (event.target === event.currentTarget) requestClose();
 		}}
 	>
 		<div
 			class="m-auto max-w-full {sizeToWidth(size)} {size !== 'full'
 				? 'mx-2'
-				: ''} shadow-3xl min-h-fit scrollbar-hidden {className} border border-white dark:border-gray-850"
+				: ''} shadow-3xl min-h-fit scrollbar-hidden {className} border border-base-0 dark:border-base-850"
 			in:flyAndScale
 		>
 			<slot />

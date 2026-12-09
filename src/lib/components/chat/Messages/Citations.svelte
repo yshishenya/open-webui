@@ -1,11 +1,54 @@
+<script module lang="ts">
+	import { groupCitations, type Citation } from '$lib/utils/airis/citations';
+
+	export type NumberedCitation = Citation & {
+		number: number;
+		title: string;
+		paragraphs: unknown[][];
+	};
+
+	export function getNumberedCitations(sources: unknown): NumberedCitation[] {
+		if (!Array.isArray(sources)) return [];
+		const rows = sources.flatMap((row) => {
+			if (!Array.isArray(row?.document)) return [];
+			return [{
+				...row,
+				metadata: row.document.map((_: unknown, i: number) => ({
+					...row.metadata?.[i],
+					citationNumber: row.citation_ids?.[i],
+					citationParagraphs: row.paragraphs?.[i]
+				}))
+			}];
+		});
+		return groupCitations(rows).map((citation, index) => {
+			const metadata = citation.metadata[0];
+			const number = metadata?.citationNumber;
+			return {
+				...citation,
+				number: typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? number : index + 1,
+				title: typeof metadata?.name === 'string' && metadata.name ? metadata.name : citation.source.name,
+				paragraphs: citation.metadata.map((entry) =>
+					Array.isArray(entry?.citationParagraphs) ? entry.citationParagraphs : [])
+			};
+		});
+	}
+</script>
+
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { groupCitations, type Citation } from '$lib/utils/airis/citations';
-	import { embed, showControls, showEmbeds } from '$lib/stores';
+	import { embed, showTabs, showEmbeds } from '$lib/stores';
+	import { isValidHttpUrl } from '$lib/utils';
+	import {
+		getCitedPassages,
+		getClaimSpans,
+		getParagraphIds,
+		getQuoteSelector,
+		type CitedSpan
+	} from '$lib/utils/citations';
 
 	import CitationModal from './Citations/CitationModal.svelte';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let id = '';
 	export let chatId = '';
@@ -13,29 +56,97 @@
 	export let sources: unknown[] | null | undefined = [];
 	export let readOnly = false;
 
-	let citations: Citation[] = [];
+	let citations: NumberedCitation[] = [];
 	let showPercentage = false;
 	let showRelevance = true;
+
 
 	let showCitations = false;
 	let showCitationModal = false;
 
-	let selectedCitation: Citation | null = null;
+	let selectedCitation: NumberedCitation | null = null;
 
-	export const showSourceModal = (sourceId: string | number): void => {
-		const index = (typeof sourceId === 'string' ? Number(sourceId.split('#')[0]) : sourceId) - 1;
-		const citation = Number.isInteger(index) ? citations[index] : undefined;
-		if (!citation) return;
+	// claim is the answer text the citation follows
+	export const showSourceModal = (sourceId: string | number, claim = ''): void => {
+		// "2#page", "2#3,2#4" and 2 all name citation number 2
+		const number = typeof sourceId === 'string' ? parseInt(sourceId.split('#')[0]) : sourceId;
+		const citation = citations.find((citation) => citation.number === number);
+		if (citation) openCitation(citation, sourceId, claim);
+	};
+
+	const openCitation = (citation: NumberedCitation, sourceId: string | number, claim = ''): void => {
+		// A cited file opens beside the chat, at the cited page when one is known. Web pages,
+		// and files that cannot be previewed, show their retrieved text in the popup.
+		// [1#3][1#4] points at those paragraphs; plain [1] at the whole source
+		const paragraphIds = typeof sourceId === 'string' ? getParagraphIds(sourceId.split(',')) : [];
+		const cited = getCitedPassages(citation, paragraphIds);
+		const spans: CitedSpan[] = cited.length
+			? cited
+			: (citation.document ?? []).map((document: string, i: number) => ({
+					document,
+					start: 0,
+					end: document.length,
+					metadata: citation.metadata?.[i],
+					distance: citation.distances?.[i]
+				}));
+		const fileSpans = spans.filter(
+			(span) => span.metadata?.file_id === spans[0]?.metadata?.file_id
+		);
+		// The sentences that match the claim are marked alone. Without any, the cited text is marked,
+		// except for plain [1] on a source with numbered paragraphs: that cites it as a whole.
+		const claimed = claim ? getClaimSpans(claim, fileSpans) : [];
+		const wholeSource =
+			typeof sourceId === 'string' &&
+			!cited.length &&
+			(citation.paragraphs ?? []).some((paragraphs) => paragraphs?.length);
+		const marked = claimed.length ? claimed : wholeSource ? [] : fileSpans;
+		const metadata = (marked[0] ?? spans[0])?.metadata ?? citation.metadata?.[0];
+		const fileName = String(metadata?.name ?? citation.source?.name ?? '');
+		if (
+			!readOnly &&
+			metadata?.file_id &&
+			!metadata.external &&
+			!['note', 'chat'].includes(String(citation.source?.type ?? '')) &&
+			!isValidHttpUrl(fileName) &&
+			!/\.(doc|ppt|odt|ods|odp|rtf|epub|msg)$/i.test(fileName)
+		) {
+			showTabs.set(true);
+			showEmbeds.set(true);
+			embed.set({
+				file: {
+					id: metadata.file_id,
+					page: marked.length && Number.isInteger(metadata.page) ? metadata.page + 1 : null,
+					// The marked passages of this file, each with its page and relevance
+					passages: marked.map((span) => ({
+						selector: getQuoteSelector(span),
+						page: Number.isInteger(span.metadata?.page) ? span.metadata.page + 1 : null,
+						distance: showRelevance ? span.distance : undefined
+					})),
+					showPercentage
+				},
+				title: fileName,
+				chatId: chatId
+			});
+			return;
+		}
 
 		const embedUrl = citation.source.embed_url;
-		if (embedUrl) {
+		if (typeof embedUrl === 'string' && (isValidHttpUrl(embedUrl) || embedUrl.startsWith('/'))) {
+			let url: URL;
+			try {
+				url = new URL(embedUrl, window.location.href);
+			} catch {
+				selectedCitation = citation;
+				showCitationModal = true;
+				return;
+			}
 			if (readOnly) {
-				window.open(embedUrl, '_blank', 'noopener,noreferrer');
+				window.open(url.href, '_blank', 'noopener,noreferrer');
 			} else {
-				showControls.set(true);
+				showTabs.set(true);
 				showEmbeds.set(true);
 				embed.set({
-					url: embedUrl,
+					url: url.href,
 					title: citation.source.name || 'Embedded Content',
 					source: citation,
 					chatId,
@@ -43,21 +154,30 @@
 					sourceId: String(sourceId)
 				});
 			}
-		} else {
-			selectedCitation = citation;
-			showCitationModal = true;
+			return;
 		}
+		selectedCitation = citation;
+		showCitationModal = true;
 	};
 
-	function calculateShowRelevance(sources: Citation[]): boolean {
-		const distances = sources
-			.flatMap((citation) => citation.distances)
-			.filter((d): d is number => d !== undefined);
-		const inRange = distances.filter((d) => d !== undefined && d >= -1 && d <= 1).length;
-		const outOfRange = distances.filter((d) => d !== undefined && (d < -1 || d > 1)).length;
+	// Passages read rather than searched for have no distance
+	const getDistances = (sources: NumberedCitation[]): number[] =>
+		sources
+			.flatMap((citation) => citation.distances ?? [])
+			.filter((distance) => typeof distance === 'number');
+
+	function calculateShowRelevance(sources: NumberedCitation[]) {
+		const distances = getDistances(sources);
+		const inRange = distances.filter((d) => d >= -1 && d <= 1).length;
+		const outOfRange = distances.length - inRange;
 
 		if (distances.length === 0) {
 			return false;
+		}
+
+		// A single distance cannot be an outlier
+		if (distances.length === 1) {
+			return true;
 		}
 
 		if (
@@ -70,24 +190,21 @@
 		return true;
 	}
 
-	function shouldShowPercentage(sources: Citation[]): boolean {
-		const distances = sources
-			.flatMap((citation) => citation.distances)
-			.filter((d): d is number => d !== undefined);
-		return distances.every((d) => d !== undefined && d >= -1 && d <= 1);
+	function shouldShowPercentage(sources: NumberedCitation[]) {
+		return getDistances(sources).every((d) => d >= -1 && d <= 1);
 	}
 
 	$: {
-		citations = groupCitations(sources);
+		citations = getNumberedCitations(sources);
 
 		showRelevance = calculateShowRelevance(citations);
 		showPercentage = shouldShowPercentage(citations);
 	}
 
-	const decodeString = (str: string): string => {
+	const decodeString = (str: string) => {
 		try {
 			return decodeURIComponent(str);
-		} catch {
+		} catch (e) {
 			return str;
 		}
 	};
@@ -104,7 +221,7 @@
 	{@const urlCitations = citations.filter((c) => c?.source?.name?.startsWith('http'))}
 	<div class=" py-1 -mx-0.5 w-full flex gap-1 items-center flex-wrap">
 		<button
-			class="text-xs font-normal text-gray-600 dark:text-gray-300 px-3.5 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition flex items-center gap-1 border border-gray-50 dark:border-gray-850/30"
+			class="text-xs font-normal text-base-600 dark:text-base-300 px-3.5 h-8 rounded-full hover:bg-base-100 dark:hover:bg-base-800 transition flex items-center gap-1 border border-base-100/30 dark:border-base-850/30"
 			aria-label={citations.length === 1
 				? $i18n.t('Toggle 1 source')
 				: $i18n.t('Toggle {{COUNT}} sources', { COUNT: citations.length })}
@@ -119,16 +236,19 @@
 						<img
 							src="https://www.google.com/s2/favicons?sz=32&domain={citation.source.name}"
 							alt="favicon"
-							class="size-4 rounded-full shrink-0 border border-white dark:border-gray-850 bg-white dark:bg-gray-900"
+							class="size-4 rounded-full shrink-0 border border-base-0 dark:border-base-850 bg-base-0 dark:bg-base-900"
 							on:error={(e) => {
-								if (e.currentTarget instanceof HTMLImageElement)
-									e.currentTarget.src = '/favicon.png';
+								// LICENSE covers this Open WebUI fallback logo.
+								// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+								// https://docs.openwebui.com/license.
+								if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
+								e.currentTarget.src = '/favicon.png';
 							}}
 						/>
 					{/each}
 					{#if citations.length > 3}
 						<div
-							class="size-4 rounded-full shrink-0 border border-white dark:border-gray-850 bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-[8px] font-normal text-gray-500 dark:text-gray-400 whitespace-nowrap tracking-tighter"
+							class="size-4 rounded-full shrink-0 border border-base-0 dark:border-base-850 bg-base-100 dark:bg-base-800 flex items-center justify-center text-[0.5rem] font-normal text-base-500 dark:text-base-400 whitespace-nowrap tracking-tighter"
 							aria-hidden="true"
 						>
 							+{citations.length - Math.min(urlCitations.length, 3)}
@@ -152,23 +272,20 @@
 {#if showCitations}
 	<div class="py-1.5">
 		<div class="text-xs gap-2 flex flex-col">
-			{#each citations as citation, idx}
+			{#each citations as citation}
 				<button
-					id={`source-${id}-${idx + 1}`}
+					id={`source-${id}-${citation.number}`}
 					aria-label={$i18n.t('View source: {{name}}', {
-						name: decodeString(citation.source.name)
+						name: `${citation.number} ${decodeString(citation.source.name)}`
 					})}
-					class="no-toggle outline-hidden flex dark:text-gray-300 bg-transparent text-gray-600 rounded-xl gap-1.5 items-center"
-					on:click={() => {
-						showCitationModal = true;
-						selectedCitation = citation;
-					}}
+					class="no-toggle outline-hidden flex dark:text-base-300 bg-transparent text-base-600 rounded-xl gap-1.5 items-center"
+					on:click={() => openCitation(citation, citation.number)}
 				>
-					<div class=" font-normal bg-gray-50 dark:bg-gray-850 rounded-md px-1">
-						{idx + 1}
+					<div class=" font-normal bg-base-50 dark:bg-base-850 rounded-md px-1">
+						{citation.number}
 					</div>
 					<div
-						class="flex-1 truncate hover:text-black dark:text-white/60 dark:hover:text-white transition text-left"
+						class="flex-1 truncate hover:text-base-1000 dark:text-base-0/60 dark:hover:text-base-0 transition text-start"
 					>
 						{decodeString(citation.source.name)}
 					</div>

@@ -182,6 +182,7 @@ it('keeps latest list and cached state on failures without private error disclos
 		direction: 'desc',
 		page: 1,
 		selectedModelId: '',
+		query: '',
 		listAbort: null as AbortController | null,
 		AbortController,
 		localStorage: { token: 'token' },

@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
+import { sanitizeRedirectPath } from './return_to';
 import { verifyEmail } from '$lib/apis/auths/email_verification';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
@@ -22,6 +23,8 @@ it('exchanges the secret in a POST body with cookies and no cache', async () => 
 	});
 	vi.stubGlobal('fetch', fetch);
 	const response = await verifyEmail('synthetic-verification');
+	expect(response.session).not.toHaveProperty('next_step');
+	if (!response.session || !('token' in response.session)) throw new Error('Expected authenticated session');
 	expect(response.session.token).toBe('synthetic-session');
 	const [url, options] = fetch.mock.calls[0];
 	expect(url).not.toContain('synthetic-verification');
@@ -37,7 +40,34 @@ it.each(['?token=synthetic-verification', '#token=synthetic-verification'])(
 		expect(deps.verifyEmail).toHaveBeenCalledWith('synthetic-verification');
 		expect(deps.window.history.replaceState).toHaveBeenCalledWith(null, '', '/verify-email');
 		expect(deps.localStorage.token).toBe('synthetic-session');
-		expect(deps.window.location.replace).toHaveBeenCalledWith('/');
+		expect(deps.window.location.replace).toHaveBeenCalledWith('https://test.invalid/');
+		expect(deps.localStorage.removeItem).toHaveBeenCalledWith('redirectPath');
+	}
+);
+
+it('returns to the saved chat after verification', async () => {
+	const { callback, deps } = await mountHandler('#token=synthetic-verification', true);
+	deps.localStorage.getItem.mockReturnValue('/c/saved-chat');
+	await callback();
+	expect(deps.window.location.replace).toHaveBeenCalledWith('https://test.invalid/c/saved-chat');
+});
+
+it.each(['enroll', 'verify', 'recover', 'pending'])(
+	'continues the %s sign-in gate without persisting a session',
+	async (nextStep) => {
+		const {callback, deps} = await mountHandler('#token=synthetic-verification', true);
+		deps.localStorage.token = 'previous-session';
+		deps.localStorage.removeItem.mockImplementation(() => { deps.localStorage.token = ''; });
+		deps.verifyEmail.mockResolvedValue({message: 'verified', session: {next_step: nextStep}});
+		await callback();
+		expect(deps.localStorage.removeItem).toHaveBeenCalledWith('token');
+		expect(deps.localStorage.token).toBe('');
+		expect(deps.window.location.replace).toHaveBeenCalledWith(
+			nextStep === 'pending' ? '/auth?pending=1' : '/auth?mfa=1'
+		);
+		expect(deps.window.location.replace).toHaveBeenCalledOnce();
+		expect(deps.toast.success).not.toHaveBeenCalled();
+		expect(deps.toast.error).not.toHaveBeenCalled();
 	}
 );
 
@@ -65,9 +95,11 @@ const mountHandler = async (suffix: string, valid: boolean) => {
 	}).outputText;
 	const deps = {
 		$page: { url: new URL(`https://test.invalid/verify-email${suffix}`) },
+		URL,
 		URLSearchParams,
-		window: { history: { state: null, replaceState: vi.fn() }, location: { replace: vi.fn() } },
-		localStorage: { token: '' },
+		sanitizeRedirectPath,
+		window: { history: { state: null, replaceState: vi.fn() }, location: { origin: 'https://test.invalid', replace: vi.fn() } },
+		localStorage: { token: '', getItem: vi.fn<[], string | null>().mockReturnValue(null), removeItem: vi.fn() },
 		verifyEmail: valid
 			? vi.fn().mockResolvedValue({ message: 'verified', session: { token: 'synthetic-session' } })
 			: vi.fn().mockRejectedValue('Invalid or expired verification token'),

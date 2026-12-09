@@ -10,7 +10,7 @@ export type OllamaConfig = {
 };
 export const verifyOllamaConnection = (
 	token: string,
-	connection: { url: string; key?: string },
+	connection: { url: string; key?: string; config?: ModelConnectionConfig },
 	signal?: AbortSignal
 ): Promise<unknown> =>
 	requestModelConnection(
@@ -457,16 +457,3 @@ export const uploadModel = async (
 	}
 	return res;
 };
-
-// export const pullModel = async (token: string, tagName: string) => {
-// 	return await fetch(`${OLLAMA_API_BASE_URL}/pull`, {
-// 		method: 'POST',
-// 		headers: {
-// 			'Content-Type': 'text/event-stream',
-// 			Authorization: `Bearer ${token}`
-// 		},
-// 		body: JSON.stringify({
-// 			name: tagName
-// 		})
-// 	});
-// };

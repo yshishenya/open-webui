@@ -47,12 +47,13 @@
 	$: canProceed =
 		creatingTopupAmount === null && selectedAmountKopeks !== null && selectedAmountKopeks > 0;
 
-	$: if (!userSelected && selectedPackageKopeks === null) {
+	$: if (!userSelected) {
 		const suggestedPackage =
 			highlightedPackageKopeks ?? (autoSelectFirst ? (defaultPackages[0] ?? null) : null);
-		if (suggestedPackage !== null && defaultPackages.includes(suggestedPackage)) {
-			selectedPackageKopeks = suggestedPackage;
-		}
+		selectedPackageKopeks =
+			suggestedPackage !== null && defaultPackages.includes(suggestedPackage)
+				? suggestedPackage
+				: null;
 	}
 
 	const handleSelectPackage = (amount: number): void => {

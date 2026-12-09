@@ -1,27 +1,42 @@
 <script lang="ts">
+	import { withListFocus } from '$lib/utils/listFocus';
+	import type { WorkspaceContext } from '$lib/types';
+	import { getPageContext } from '$lib/utils/page';
+	const { goto } = getPageContext();
+
+	import CommentsDropdown from '$lib/components/comments/CommentsDropdown.svelte';
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
+	let listElement: HTMLElement;
+	let searchInput: HTMLInputElement;
+	let comments: CommentsRequest | null = null;
+	import WorkspaceAccessModal from './common/WorkspaceAccessModal.svelte';
+	let accessModal: WorkspaceAccessModal;
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 	import { toast } from 'svelte-sonner';
+	import { getErrorMessage } from '$lib/utils/airis/error_message';
 
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
-	import { onMount, getContext, tick } from 'svelte';
-	import { goto } from '$app/navigation';
-	const i18n = getContext('i18n');
+	import { onMount, getContext, tick, onDestroy } from 'svelte';
+
+	const i18n = getContext<any>('i18n');
+	const { workspaceCounts } = getContext<WorkspaceContext>('workspace');
 	dayjs.extend(relativeTime);
 
 	import {
 		WEBUI_NAME,
 		config,
 		models as _models,
+		pinnedModels,
 		settings,
-		user,
-		workspaceActions
+		user
 	} from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import {
-		createNewModel,
+		exportModels,
+		importModels,
 		deleteModelById,
 		getModelById,
 		getModelItems as getWorkspaceModels,
@@ -35,15 +50,24 @@
 	import { updateUserSettings } from '$lib/apis/users';
 
 	import { capitalizeFirstLetter, copyToClipboard } from '$lib/utils';
+	import {
+		resolveLocalizedModelDescription,
+		resolveLocalizedModelName
+	} from '$lib/utils/localizedContent';
 
 	import EllipsisHorizontal from '../icons/EllipsisHorizontal.svelte';
+	import ArrowRight from '../icons/ArrowRight.svelte';
 	import CheckCircle from '../icons/CheckCircle.svelte';
 	import Minus from '../icons/Minus.svelte';
 	import ModelMenu from './Models/ModelMenu.svelte';
 	import ModelDeleteConfirmDialog from '../common/ConfirmDialog.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
+	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
+	import SplitCreateButton from '$lib/components/common/SplitCreateButton.svelte';
+	import ProfilePreview from '$lib/components/channel/Messages/Message/ProfilePreview.svelte';
+	import ProfileImage from '$lib/components/chat/Messages/ProfileImage.svelte';
 	import GarbageBin from '../icons/GarbageBin.svelte';
-	import Search from '../icons/Search.svelte';
+	import Icon from '$lib/components/chat/FileNav/Icon.svelte';
 	import Switch from '../common/Switch.svelte';
 	import Spinner from '../common/Spinner.svelte';
 	import XMark from '../icons/XMark.svelte';
@@ -54,28 +78,30 @@
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
-	import ViewSelector from './common/ViewSelector.svelte';
-	import TagSelector from './common/TagSelector.svelte';
+
 	import Pagination from '../common/Pagination.svelte';
 	import Badge from '$lib/components/common/Badge.svelte';
+	import CommunityDiscover from './common/CommunityDiscover.svelte';
 
 	let shiftKey = false;
 
 	let importFiles: FileList | null | undefined;
 	let modelsImportInputElement: HTMLInputElement;
-	let tagsContainerElement: HTMLDivElement;
 
 	let loaded = false;
 
 	let showModelDeleteConfirm = false;
 
 	let selectedModel: WorkspaceModel | null = null;
+	let updatingModels: Record<string, boolean> = {};
 
 	let tags: string[] = [];
 	let selectedTag = '';
 
 	let query = '';
 	let viewOption = '';
+	$: hasFilters = Boolean(query || viewOption || selectedTag);
+
 	let sortKey = 'updated_at';
 	let sortDirection = 'desc';
 
@@ -86,9 +112,14 @@
 	let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let listRequest: object | null = null;
 	const listenerController = new AbortController();
+	let searchController: AbortController;
 
-	$: if (loaded) {
-		workspaceActions.set([
+	onDestroy(() => {
+		clearTimeout(searchDebounceTimer);
+		searchController?.abort();
+	});
+
+	$: createActions = [
 			{
 				id: 'models-new',
 				label: $i18n.t('Create'),
@@ -104,12 +135,11 @@
 				id: 'models-export',
 				label: $i18n.t('Export JSON'),
 				onClick: async () => {
-					await downloadModels(models);
+					await downloadModels();
 				},
 				visible: $user?.role === 'admin' || $user?.permissions?.workspace?.models_export
 			}
-		]);
-	}
+	];
 
 	$: if (
 		loaded &&
@@ -129,6 +159,7 @@
 			sortKey = key;
 			sortDirection = key === 'updated_at' ? 'desc' : 'asc';
 		}
+		page = 1;
 	};
 
 	const openModel = (model: WorkspaceModel) => {
@@ -139,6 +170,36 @@
 
 	const shouldIgnoreRowClick = (target: EventTarget | null) => {
 		return target instanceof Element && !!target.closest('button, a, input, [role="menu"]');
+	};
+
+	const confirmDeleteModel = (model: any) => {
+		selectedModel = model;
+		showModelDeleteConfirm = true;
+	};
+
+	const toggleModelHandler = async (model: any) => {
+		if (updatingModels[model.id]) return;
+		const previousState = !model.is_active;
+		updatingModels = { ...updatingModels, [model.id]: true };
+
+		try {
+			const updatedModel = await toggleModelById(localStorage.token, model.id);
+			model.is_active = updatedModel.is_active;
+			models = models;
+		} catch (error: any) {
+			model.is_active = previousState;
+			models = models;
+			toast.error(`${error?.detail ?? error}`);
+			return;
+		} finally {
+			updatingModels = { ...updatingModels, [model.id]: false };
+		}
+
+		try {
+			_models.set(await getModels(localStorage.token));
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error}`);
+		}
 	};
 
 	const getModelList = async () => {
@@ -155,6 +216,11 @@
 			request.sortDirection === sortDirection &&
 			request.page === page;
 
+		clearTimeout(searchDebounceTimer);
+		searchController?.abort();
+		searchController = new AbortController();
+		const { signal } = searchController;
+
 		try {
 			const res = await getWorkspaceModels(
 				localStorage.token,
@@ -163,7 +229,8 @@
 				selectedTag,
 				sortKey,
 				sortDirection,
-				page
+				page,
+				signal
 			).catch((error) => {
 				if (isCurrent()) toast.error(`${error}`);
 				return null;
@@ -172,6 +239,7 @@
 			if (res && isCurrent()) {
 				models = res.items;
 				total = res.total;
+				workspaceCounts.update((counts) => ({ ...counts, models: total }));
 
 				// get tags
 				const nextTags = await getModelTags(localStorage.token).catch((error) => {
@@ -196,15 +264,10 @@
 			toast.success($i18n.t(`Deleted {{name}}`, { name: model.id }));
 
 			page = 1;
-			getModelList();
+			await getModelList();
 		}
 
-		await _models.set(
-			await getModels(
-				localStorage.token,
-				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
-			)
-		);
+		await _models.set(await getModels(localStorage.token));
 	};
 
 	const getFullModel = async (model: WorkspaceModel): Promise<WorkspaceModel> =>
@@ -221,7 +284,10 @@
 	};
 
 	const shareModelHandler = async (model: WorkspaceModel) => {
-		toast.success($i18n.t('Redirecting you to Airis Community'));
+		// LICENSE covers this Open WebUI Community wordmark.
+		// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+		// https://docs.openwebui.com/license.
+		toast.success($i18n.t('Redirecting you to Open WebUI Community'));
 
 		const url = window.location.origin;
 		const fullModel = getFullModel(model);
@@ -268,12 +334,7 @@
 			await getModelList();
 		}
 
-		await _models.set(
-			await getModels(
-				localStorage.token,
-				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
-			)
-		);
+		await _models.set(await getModels(localStorage.token));
 	};
 
 	const copyLinkHandler = async (model: WorkspaceModel) => {
@@ -287,9 +348,16 @@
 		}
 	};
 
-	const downloadModels = async (models: WorkspaceModel[] | null) => {
-		if (!models) return;
-		models = await Promise.all(models.map(getFullModel));
+	const downloadModels = async (models: WorkspaceModel[] | null = null) => {
+		try {
+			models = await exportModels(
+				localStorage.token,
+				models ? models.map((model: { id: string }) => model.id) : undefined
+			);
+		} catch (error: unknown) {
+			toast.error(`${getErrorMessage(error)}`);
+			return;
+		}
 		let blob = new Blob([JSON.stringify(models)], {
 			type: 'application/json'
 		});
@@ -297,7 +365,12 @@
 	};
 
 	const exportModelHandler = async (model: WorkspaceModel) => {
-		model = await getFullModel(model);
+		try {
+			[model] = await exportModels(localStorage.token, [model.id]);
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error}`);
+			return;
+		}
 		let blob = new Blob([JSON.stringify([model])], {
 			type: 'application/json'
 		});
@@ -305,16 +378,13 @@
 	};
 
 	const pinModelHandler = async (modelId: string) => {
-		let pinnedModels = $settings?.pinnedModels ?? [];
-
-		if (pinnedModels.includes(modelId)) {
-			pinnedModels = pinnedModels.filter((id) => id !== modelId);
-		} else {
-			pinnedModels = [...new Set([...pinnedModels, modelId])];
-		}
-
-		settings.set({ ...$settings, pinnedModels: pinnedModels });
-		await updateUserSettings(localStorage.token, { ui: $settings });
+		settings.set({
+			...$settings,
+			pinnedModels: $pinnedModels.includes(modelId)
+				? $pinnedModels.filter((id) => id !== modelId)
+				: [...$pinnedModels, modelId]
+		});
+		await updateUserSettings(localStorage.token, { ui: { pinnedModels: $settings.pinnedModels } });
 	};
 
 	const fetchAllWorkspaceModels = async () => {
@@ -442,23 +512,25 @@
 			listRequest = null;
 			listenerController.abort();
 			clearTimeout(searchDebounceTimer);
-			workspaceActions.set([]);
+
 		};
 	});
+	import PageTitle from '$lib/components/common/PageTitle.svelte';
 </script>
 
-<svelte:head>
-	<title>
-		{$i18n.t('Models')} / {$WEBUI_NAME}
-	</title>
-</svelte:head>
+<WorkspaceAccessModal bind:this={accessModal} resourceType="models" onUpdated={getModelList} />
 
-{#if loaded}
+<!-- LICENSE covers this Open WebUI browser-title identifier.
+	Do not alter, remove, obscure, or replace it except as LICENSE permits:
+	https://docs.openwebui.com/license. -->
+<PageTitle title={$i18n.t('Models') + ' / ' + $WEBUI_NAME} />
+
+<h1 class="sr-only">{$i18n.t('Models')}</h1>
+
+{#if loaded && models !== null && total !== null}
 	<ModelDeleteConfirmDialog
 		bind:show={showModelDeleteConfirm}
-		on:confirm={() => {
-			deleteModelHandler(selectedModel);
-		}}
+		on:confirm={() => selectedModel && withListFocus(listElement, selectedModel, deleteModelHandler)}
 	/>
 
 	<input
@@ -493,45 +565,21 @@
 					return;
 				}
 
-				for (const model of savedModels) {
-					if (
-						model.info &&
-						typeof model.info === 'object' &&
-						!Array.isArray(model.info) &&
-						typeof model.id === 'string'
-					) {
-						if ($_models.find((m) => m.id === model.id)) {
-							await updateModelById(localStorage.token, model.id, model.info).catch((error) => {
-								toast.error(`${error}`);
-								return null;
-							});
-						} else {
-							await createNewModel(localStorage.token, model.info).catch((error) => {
-								toast.error(`${error}`);
-								return null;
-							});
-						}
-					} else {
-						if (
-							typeof model.id === 'string' &&
-							model.id &&
-							typeof model.name === 'string' &&
-							model.name
-						) {
-							await createNewModel(localStorage.token, model).catch((error) => {
-								toast.error(`${error}`);
-								return null;
-							});
-						}
-					}
+				if (!Array.isArray(savedModels)) {
+					toast.error($i18n.t('Invalid JSON file'));
+					return;
+				}
+				try {
+					await importModels(
+						localStorage.token,
+						savedModels.map((model) => model.info ?? model)
+					);
+				} catch (error: unknown) {
+					toast.error(`${getErrorMessage(error)}`);
+					return;
 				}
 
-				await _models.set(
-					await getModels(
-						localStorage.token,
-						$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
-					)
-				);
+				await _models.set(await getModels(localStorage.token));
 
 				page = 1;
 				getModelList();
@@ -541,19 +589,23 @@
 		}}
 	/>
 
-	<div class="space-y-1">
-		<div class="flex h-8 flex-1 items-center w-full gap-2">
-			<div class="flex min-w-0 flex-1 items-center">
-				<div class=" self-center ml-1 mr-3">
-					<Search className="size-3.5" />
-				</div>
+	<div bind:this={listElement} class="space-y-0">
+		<div class="flex h-8 flex-1 items-center w-full gap-2 pb-1">
+			<!-- The same search as the Tasks and Chats lists. -->
+			<label
+				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
+			>
+				<Icon name="search" size={14} class="shrink-0" />
 				<input
-					class=" w-full text-sm py-1 rounded-r-xl outline-hidden bg-transparent"
+					bind:this={searchInput}
+					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
+					data-focus-fallback
 					bind:value={query}
 					aria-label={$i18n.t('Search Models')}
 					placeholder={$i18n.t('Search Models')}
 					maxlength="500"
 					on:input={() => {
+						searchController?.abort();
 						clearTimeout(searchDebounceTimer);
 						searchDebounceTimer = setTimeout(() => {
 							page = 1;
@@ -561,72 +613,69 @@
 						}, 300);
 					}}
 				/>
-
 				{#if query}
-					<div class="self-center pl-1.5 translate-y-[0.5px] rounded-l-xl bg-transparent">
 						<button
-							class="p-0.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900 transition"
+						type="button"
+						class="flex size-4 shrink-0 items-center justify-center rounded-full hover:text-base-700 dark:hover:text-base-200"
 							aria-label={$i18n.t('Clear search')}
+						on:mousedown|preventDefault
 							on:click={() => {
 								query = '';
 								page = 1;
 								getModelList();
+							searchInput?.focus();
 							}}
 						>
 							<XMark className="size-3" strokeWidth="2" />
 						</button>
-					</div>
 				{/if}
-			</div>
+			</label>
 
-			<div
-				class="flex max-w-[60%] shrink-0 items-center gap-1 overflow-x-auto scrollbar-none"
-				bind:this={tagsContainerElement}
-				on:wheel={(e) => {
-					if (e.deltaY !== 0) {
-						e.preventDefault();
-						e.currentTarget.scrollLeft += e.deltaY;
-					}
-				}}
-			>
-				<div
-					class="flex w-fit gap-0.5 text-center text-sm rounded-full bg-transparent whitespace-nowrap"
-				>
-					<ViewSelector
-						bind:value={viewOption}
-						align="end"
-						onChange={async (value) => {
+			<div class="flex shrink-0 items-center gap-1">
+				<FilterMenu
+					sections={[
+						{
+							label: $i18n.t('Owner'),
+							value: viewOption,
+							items: [
+								{ value: 'created', label: $i18n.t('Created by you') },
+								{ value: 'shared', label: $i18n.t('Shared with you') }
+							],
+							onChange: (value) => {
+								viewOption = value;
 							localStorage.workspaceViewOption = value;
-							await tick();
-						}}
-					/>
-
-					{#if (tags ?? []).length > 0}
-						<TagSelector
-							bind:value={selectedTag}
-							align="end"
-							items={tags.map((tag) => {
-								return { value: tag, label: tag };
-							})}
+							page = 1;
+							}
+						},
+						...((tags ?? []).length > 0
+							? [
+									{
+										label: $i18n.t('Tags'),
+										value: selectedTag,
+										items: tags.map((tag) => ({ value: tag, label: tag })),
+										onChange: (value: string) => {
+											selectedTag = value;
+								page = 1;
+										}
+									}
+								]
+							: [])
+					]}
 						/>
-					{/if}
-				</div>
-
 				<Dropdown align="end">
-					<Tooltip content={$i18n.t('Actions')}>
 						<button
-							class="flex h-8 min-w-0 max-w-28 items-center gap-1.5 rounded-xl bg-transparent px-1.5 text-[13px] font-normal text-gray-700 transition hover:text-gray-900 dark:text-gray-200 dark:hover:text-gray-100"
 							type="button"
+						class="relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0"
+						aria-label={$i18n.t('Actions')}
+						title={$i18n.t('Actions')}
 						>
-							<span class="min-w-0 truncate">{$i18n.t('Actions')}</span>
-							<ChevronDown className="size-3" strokeWidth="2.5" />
+						<EllipsisHorizontal className="size-3.5" />
 						</button>
-					</Tooltip>
 
 					<div slot="content">
-						<DropdownMenu className="w-[170px] shadow-sm">
+						<DropdownMenu className="min-w-[10.625rem] shadow-sm">
 							<button
-								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 								type="button"
 								on:click={() => {
 									enableAllHandler();
@@ -637,7 +686,7 @@
 							</button>
 
 							<button
-								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 								type="button"
 								on:click={() => {
 									disableAllHandler();
@@ -647,10 +696,10 @@
 								<div class="flex items-center">{$i18n.t('Disable All')}</div>
 							</button>
 
-							<hr class="mx-1 my-0.5 border-gray-100 dark:border-gray-800" />
+							<hr class="mx-1 my-0.5 border-base-100 dark:border-base-800" />
 
 							<button
-								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 								type="button"
 								on:click={() => {
 									showAllHandler();
@@ -661,7 +710,7 @@
 							</button>
 
 							<button
-								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[13px] hover:text-gray-900 dark:hover:text-gray-100"
+								class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 								type="button"
 								on:click={() => {
 									hideAllHandler();
@@ -673,21 +722,23 @@
 						</DropdownMenu>
 					</div>
 				</Dropdown>
+				<SplitCreateButton actions={createActions} />
 			</div>
 		</div>
 
 		{#if models !== null}
 			{#if (models ?? []).length !== 0}
-				<div class="my-1" id="model-list">
+				<!-- Previous labels retained for i18n extraction: {$i18n.t('Sort by')} -->
+				<div class="@container" id="model-list">
 					<div
-						class="flex w-full items-center gap-2 px-1.5 pb-0.5 text-xs text-gray-400 dark:text-gray-600"
+						class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 					>
 						<button
-							class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-left"
+							class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
 							type="button"
 							on:click={() => setSortKey('name')}
 						>
-							{$i18n.t('Title')}
+							{$i18n.t('Name')}
 							{#if sortKey === 'name'}
 								{#if sortDirection === 'asc'}
 									<ChevronUp className="size-2" />
@@ -697,10 +748,10 @@
 							{/if}
 						</button>
 
-						<div class="hidden w-44 shrink-0 md:block"></div>
+						<div class="@max-[48rem]:hidden">{$i18n.t('Owner')}</div>
 
 						<button
-							class="flex w-36 shrink-0 items-center justify-end gap-1 py-0.5 text-right"
+							class="@max-[36rem]:hidden flex min-w-0 items-center gap-1 py-0.5 text-start"
 							type="button"
 							on:click={() => setSortKey('updated_at')}
 						>
@@ -713,116 +764,138 @@
 								{/if}
 							{/if}
 						</button>
+						<span class="sr-only">{$i18n.t('Actions')}</span>
 					</div>
 
 					<div class="grid gap-y-0.5">
 						{#each models as model (model.id)}
+							{@const localizedModelName = resolveLocalizedModelName(model, $i18n.language)}
 							<div
-								class="group flex min-h-8 w-full items-center gap-2 overflow-hidden rounded-xl px-2 py-1 text-left {model.write_access
+								class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group text-start {model.write_access
 									? 'cursor-pointer'
 									: ''} {model?.meta?.hidden ? 'opacity-50 dark:opacity-50' : ''}"
 								id="model-item-{model.id}"
-								role="button"
-								tabindex={model.write_access ? 0 : -1}
+								role="presentation"
 								on:click={(e) => {
 									if (shouldIgnoreRowClick(e.target)) return;
 									openModel(model);
 								}}
-								on:keydown={(e) => {
-									if (e.currentTarget !== e.target) return;
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										openModel(model);
-									}
-								}}
 							>
-								<div class="mr-1 shrink-0 self-center">
-									<div class="{model.is_active ? '' : 'opacity-50 dark:opacity-50'} bg-transparent">
+								<div class="flex min-w-0 items-center gap-2">
+								<div class="shrink-0 self-center">
+										<div
+											class="{model.is_active ? '' : 'opacity-50 dark:opacity-50'} bg-transparent"
+										>
 										<img
-											src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}`}
+												src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}&v=${model.updated_at}`}
 											alt=""
 											class="size-7 rounded-lg object-cover"
 											loading="lazy"
 											decoding="async"
 											on:error={(e) => {
-												(e.currentTarget as HTMLImageElement).src = '/favicon.png';
+													// LICENSE covers this Open WebUI fallback logo.
+													// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+													// https://docs.openwebui.com/license.
+													if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png')) e.currentTarget.src = '/favicon.png';
 											}}
 										/>
 									</div>
 								</div>
-
 								<div class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
 									<div class="flex min-w-0 flex-1 flex-col overflow-hidden">
 										<div class="flex min-w-0 items-center gap-2 overflow-hidden">
-											<div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-												<Tooltip content={model.name} className="min-w-0" placement="top-start">
+											<div class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+													<Tooltip content={model.id} className="min-w-0" placement="top-start">
+													{#if model.write_access}
+														<a
+															href={`/workspace/models/edit?id=${encodeURIComponent(model.id)}`}
+																class="focus-ring block truncate rounded text-[0.8125rem] leading-5 text-base-800 group-hover:underline focus-visible:underline dark:text-base-200"
+															>{localizedModelName}</a
+														>
+													{:else}
+														<span
+																class="block truncate text-[0.8125rem] leading-5 text-base-800 dark:text-base-200"
+															>{localizedModelName}</span
+														>
+													{/if}
+												</Tooltip>
+													{#if !model.write_access}
+														<Badge type="subtle" content={$i18n.t('Read Only')} />
+													{/if}
+
+												<Tooltip
+													content={$i18n.t('Try in chat')}
+														className="-ms-0.5 h-5 w-4 shrink-0"
+													tippyOptions={{ trigger: 'mouseenter focusin' }}
+												>
 													<a
 														href={`/?model=${encodeURIComponent(model.id)}`}
-														class="truncate text-[13px] leading-5 text-gray-800 group-hover:underline dark:text-gray-200"
+														aria-label={`${$i18n.t('Try in chat')}: ${localizedModelName}`}
+															class="focus-ring flex h-5 w-4 items-center justify-center rounded text-base-400 hover:text-base-700 dark:text-base-500 dark:hover:text-base-200"
+														><ArrowRight className="size-3 -rotate-45" strokeWidth="2" /></a
 													>
-														{model.name}
-													</a>
 												</Tooltip>
-
-												<div
-													class="min-w-0 max-w-[40%] shrink-0 truncate text-[11px] leading-5 text-gray-500"
-												>
-													{model.id}
-												</div>
-
-												<Tooltip content={dayjs(model.updated_at * 1000).format('LLLL')}>
-													<div
-														class="shrink-0 truncate text-[11px] leading-5 text-gray-400 dark:text-gray-600"
-													>
-														{dayjs(model.updated_at * 1000).fromNow()}
-													</div>
-												</Tooltip>
-
-												{#if !model.write_access}
-													<Badge type="muted" content={$i18n.t('Read Only')} />
-												{/if}
 											</div>
 										</div>
 
+											<div class="mt-0.5 min-w-0">
 										<Tooltip
-											content={(model?.meta?.description ?? '').trim() ||
-												model.base_model_id ||
-												$i18n.t('No description')}
+											content={(
+												resolveLocalizedModelDescription(model, $i18n.language) ?? ''
+													).trim() || $i18n.t('No description')}
 											className="min-w-0"
 											placement="top-start"
 										>
-											<div
-												class="truncate text-[0.6875rem] leading-4 text-gray-400 dark:text-gray-600"
-											>
-												{(model?.meta?.description ?? '').trim() ||
-													model.base_model_id ||
-													$i18n.t('No description')}
+													<div class="truncate text-xs leading-4 text-base-500 dark:text-base-400">
+														{(
+															resolveLocalizedModelDescription(model, $i18n.language) ?? ''
+														).trim() || $i18n.t('No description')}
 											</div>
 										</Tooltip>
 									</div>
 								</div>
-
-								<div
-									class="hidden max-w-44 shrink-0 self-center truncate text-right text-[11px] leading-5 text-gray-500 dark:text-gray-500 md:block"
-								>
-									<Tooltip
-										content={model?.user?.email ?? $i18n.t('Deleted User')}
-										className="min-w-0"
-										placement="top-start"
-									>
-										<div class="truncate">
-											{capitalizeFirstLetter(
-												model?.user?.name ?? model?.user?.email ?? $i18n.t('Deleted User')
-											)}
-										</div>
-									</Tooltip>
+									</div>
 								</div>
 
-								<div class="ml-2 flex shrink-0 flex-row items-center self-center">
+								<div class="@max-[48rem]:hidden min-w-0 text-xs text-base-600 dark:text-base-400">
+									<ProfilePreview
+										user={model?.user ?? null}
+										side="bottom"
+										className="w-full min-w-0"
+								>
+										<span class="flex w-full min-w-0 items-center gap-2">
+											<ProfileImage
+												src={model?.user?.id
+													? `/api/v1/users/${model.user.id}/profile/image`
+													: '/user.png'}
+												className="size-5 shrink-0 rounded-full!"
+											/>
+											<span class="min-w-0 truncate">
+												{capitalizeFirstLetter(
+													model?.user?.name ?? model?.user?.email ?? $i18n.t('Deleted User')
+												)}
+											</span>
+										</span>
+									</ProfilePreview>
+								</div>
+								<Tooltip
+									content={dayjs(model.updated_at * 1000)
+										.locale($i18n.language)
+										.format('LLLL')}
+									className="@max-[36rem]:hidden min-w-0"
+								>
+									<span class="text-xs leading-5 text-base-500 dark:text-base-400"
+										>{dayjs(model.updated_at * 1000)
+											.locale($i18n.language)
+											.fromNow()}</span
+									>
+								</Tooltip>
+								<div class="flex min-w-0 items-center justify-end gap-1.5">
+									<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
 									{#if shiftKey && model.write_access}
 										<Tooltip content={model?.meta?.hidden ? $i18n.t('Show') : $i18n.t('Hide')}>
 											<button
-												class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												aria-label={model?.meta?.hidden ? $i18n.t('Show') : $i18n.t('Hide')}
 												on:click={(e) => {
@@ -841,21 +914,33 @@
 
 										<Tooltip content={$i18n.t('Delete')}>
 											<button
-												class="ml-0.5 flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												aria-label={$i18n.t('Delete')}
 												on:click={(e) => {
 													e.preventDefault();
 													e.stopPropagation();
-													deleteModelHandler(model);
+													confirmDeleteModel(model);
 												}}
 											>
 												<GarbageBin className="size-4" />
 											</button>
 										</Tooltip>
 									{:else}
-										<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
+											<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
+												<CommentsDropdown
+													bind:view={comments}
+													showResource
+													className="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
+													resource={{ resource_type: 'model', resource_id: model.id }}
+												/>
 											<ModelMenu
+													onComment={(request) => (comments = request)}
+												accessHandler={$user?.permissions?.sharing?.models ||
+												$user?.role === 'admin'
+													? () => accessModal.open(model.id)
+													: null}
+
 												{model}
 												writeAccess={model.write_access ?? false}
 												editHandler={() => {
@@ -880,49 +965,44 @@
 													copyLinkHandler(model);
 												}}
 												deleteHandler={() => {
-													selectedModel = model;
-													showModelDeleteConfirm = true;
+													confirmDeleteModel(model);
 												}}
 												onClose={() => {}}
 											>
 												<div
-													class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition dark:text-gray-500"
+														class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												>
 													<EllipsisHorizontal className="size-4" />
 												</div>
 											</ModelMenu>
 
 											{#if model.write_access}
-												<button
-													class="flex h-6 items-center"
-													type="button"
-													on:click={(e) => {
-														e.stopPropagation();
-														e.preventDefault();
-													}}
+												<Tooltip
+													content={updatingModels[model.id]
+														? $i18n.t('Saving...')
+														: model.is_active
+															? $i18n.t('Enabled')
+															: $i18n.t('Disabled')}
 												>
-													<Tooltip
-														content={model.is_active ? $i18n.t('Enabled') : $i18n.t('Disabled')}
-													>
-														<Switch
-															bind:state={model.is_active}
-															on:change={async () => {
-																toggleModelById(localStorage.token, model.id);
-																_models.set(
-																	await getModels(
-																		localStorage.token,
-																		$config?.features?.enable_direct_connections &&
-																			($settings?.directConnections ?? null)
-																	)
-																);
-															}}
-														/>
-													</Tooltip>
-												</button>
+													<Switch
+														bind:state={model.is_active}
+														disabled={updatingModels[model.id] ?? false}
+														ariaLabel={`${$i18n.t('Enabled')}: ${localizedModelName}`}
+														on:change={() => toggleModelHandler(model)}
+													/>
+												</Tooltip>
+												{:else}
+													<Switch
+														state={model.is_active}
+														disabled
+														tooltip={$i18n.t('Read Only')}
+														ariaLabel={`${$i18n.t('Enabled')}: ${localizedModelName}`}
+													/>
 											{/if}
 										</div>
 									{/if}
 								</div>
+							</div>
 							</div>
 						{/each}
 					</div>
@@ -933,10 +1013,14 @@
 				{/if}
 			{:else}
 				<div class="flex w-full flex-col items-center justify-center py-16 pb-24">
-					<div class="max-w-sm text-center text-gray-900 dark:text-gray-100">
-						<div class="mb-1.5 text-sm">{$i18n.t('No models found')}</div>
-						<div class="text-center text-xs leading-5 text-gray-500">
-							{$i18n.t('Try adjusting your search or filter to find what you are looking for.')}
+					<div class="max-w-sm text-center text-base-900 dark:text-base-100">
+						<div class="mb-1.5 text-sm">
+							{hasFilters ? $i18n.t('No models found') : $i18n.t('No models yet')}
+						</div>
+						<div class="text-center text-xs leading-5 text-base-500">
+							{hasFilters
+								? $i18n.t('Try adjusting your search or filter to find what you are looking for.')
+								: $i18n.t('Items you create or that are shared with you will appear here.')}
 						</div>
 					</div>
 				</div>
@@ -947,6 +1031,14 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if $config?.features.enable_community_sharing}
+		<CommunityDiscover
+			href="https://openwebui.com/search?type=model"
+			title={$i18n.t('Discover a model')}
+			description={$i18n.t('Discover, download, and explore model presets')}
+		/>
+	{/if}
 {:else}
 	<div class="w-full h-full flex justify-center items-center">
 		<Spinner className="size-5" />

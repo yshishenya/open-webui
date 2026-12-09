@@ -1,12 +1,20 @@
 <script lang="ts">
+	import { resolveMachineTarget, type MachineTarget } from '$lib/apis/machines';
 	import Fuse from 'fuse.js';
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
+	import type { Readable } from 'svelte/store';
 
-	import { folders, models } from '$lib/stores';
+	import { folders, settings, machines, user } from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { getFolders } from '$lib/apis/folders';
 	import { searchKnowledgeBases, searchKnowledgeFiles } from '$lib/apis/knowledge';
+	import { searchFiles, filesystemFile } from '$lib/apis/machines';
 	import { decodeString, isValidHttpUrl, isYoutubeUrl } from '$lib/utils';
+	import {
+		resolveLocalizedModelDescription,
+		resolveLocalizedModelName
+	} from '$lib/utils/localizedContent';
+	import { isTemporaryChatId } from '$lib/utils/chatId';
 
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import Database from '$lib/components/icons/Database.svelte';
@@ -15,6 +23,10 @@
 	import GlobeAlt from '$lib/components/icons/GlobeAlt.svelte';
 	import Youtube from '$lib/components/icons/Youtube.svelte';
 	import { toast } from 'svelte-sonner';
+	import { getChatContext } from '$lib/components/chat/context';
+
+	const { chatId: activeChatId, models, temporary } = getChatContext();
+
 	import type { Model } from '$lib/utils/airis/model-types';
 	import type { ChatAttachment } from '$lib/utils/airis/chat_history';
 
@@ -30,37 +42,44 @@
 		tags?: string;
 		desc?: string | null;
 	};
+	type FilesystemCommandItem = ReturnType<typeof filesystemFile> & {description: string; filesystem_type: string};
 	type CommandItem =
+		| {type: 'filesystem'; data: FilesystemCommandItem}
 		| { type: KnowledgeCommandItem['type']; data: KnowledgeCommandItem }
 		| { type: 'model'; data: ModelCommandItem };
 	type CommandSelection =
+		| {type: 'filesystem'; data: FilesystemCommandItem}
 		| { type: 'knowledge'; data: KnowledgeCommandItem }
 		| { type: 'web'; data: string }
 		| { type: 'model'; data: ModelCommandItem };
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let query = '';
+	export let selectedMachineId: Readable<string | null>;
+	export let modelId: string | null = null;
 	export let onSelect: (e: CommandSelection) => void = () => {};
+	export let fileUploadEnabled: boolean = true;
 
 	let selectedIdx = 0;
-	export let filteredItems: { type: string; data: unknown }[] = [];
+	export let filteredItems: CommandItem[] = [];
 	let searchDebounceTimer: ReturnType<typeof setTimeout>;
+	let searchController: AbortController;
 
-	let folderItems: KnowledgeCommandItem[] = [];
-	let knowledgeItems: KnowledgeCommandItem[] = [];
-	let fileItems: KnowledgeCommandItem[] = [];
-	let modelItems: ModelCommandItem[] = [];
-	let filteredModels: ModelCommandItem[] = [];
-	let knowledgeResults: KnowledgeCommandItem[] = [];
+	let filesystemItems: (FilesystemCommandItem)[] = [];
+	let knowledgeItems: (KnowledgeCommandItem)[] = [];
+	let fileItems: (KnowledgeCommandItem)[] = [];
+	let modelItems: (ModelCommandItem)[] = [];
+	let filteredModels: (ModelCommandItem)[] = [];
+	let knowledgeResults: (KnowledgeCommandItem | FilesystemCommandItem)[] = [];
 
 	$: modelItems = ($models ?? [])
 		.filter((model) => !model?.info?.meta?.hidden)
 		.map((model) => ({
 			...model,
-			modelName: model?.name,
+			modelName: resolveLocalizedModelName(model, $i18n.language),
 			tags: model?.info?.meta?.tags?.map((tag) => tag.name).join(' '),
-			desc: model?.info?.meta?.description
+			desc: resolveLocalizedModelDescription(model, $i18n.language)
 		}));
 
 	$: fuse = new Fuse(modelItems, {
@@ -69,7 +88,10 @@
 	});
 
 	$: filteredModels = query ? fuse.search(query).map((e) => e.item) : modelItems;
+	let webUploadEnabled: boolean = true;
+	$: webUploadEnabled = $user?.role === 'admin' || ($user?.permissions?.chat?.web_upload ?? true);
 	$: knowledgeResults = [
+		...filesystemItems,
 		...(query.startsWith('http')
 			? isYoutubeUrl(query)
 				? [{ type: 'youtube' as const, name: query, description: query }]
@@ -78,10 +100,14 @@
 		...folderItems,
 		...knowledgeItems,
 		...fileItems
-	];
+	].filter((item) =>
+		['youtube', 'web'].includes(item.type) ? webUploadEnabled : fileUploadEnabled
+	);
 
 	$: filteredItems = [
-		...knowledgeResults.map<CommandItem>((data) => ({ type: data.type, data })),
+		...knowledgeResults.map<CommandItem>((data) =>
+			data.type === 'filesystem' ? { type: 'filesystem', data } : { type: data.type, data }
+		),
 		...filteredModels.map<CommandItem>((data) => ({ type: 'model', data }))
 	];
 
@@ -91,50 +117,119 @@
 
 	$: selectedIdx = Math.min(selectedIdx, Math.max(filteredItems.length - 1, 0));
 
-	$: if (query !== undefined) {
+	const handleSearchInput = () => {
+		searchController?.abort();
+		knowledgeItems = [];
+		fileItems = [];
+		filesystemItems = [];
 		clearTimeout(searchDebounceTimer);
 		searchDebounceTimer = setTimeout(() => {
 			getItems();
 		}, 200);
+	};
+
+	$: if (query !== undefined) {
+		handleSearchInput();
 	}
 
 	onDestroy(() => {
+		searchController?.abort();
 		clearTimeout(searchDebounceTimer);
 	});
 
-	const getItems = (): void => {
-		getFolderItems();
-		getKnowledgeItems();
-		getKnowledgeFileItems();
+	const getItems = () => {
+		searchController?.abort();
+		searchController = new AbortController();
+		const { signal } = searchController;
+		const machine = getSelectedMachine();
+		getFilesystemItems(machine, signal);
+		getKnowledgeItems(signal);
+		getKnowledgeFileItems(signal);
 	};
 
-	const getFolderItems = (): void => {
-		folderItems = ($folders ?? [])
-			.map<KnowledgeCommandItem>((folder) => ({
-				...folder,
-				type: 'folder',
-				description: $i18n.t('Folder'),
-				title: folder.name
-			}))
-			.filter((folder) => folder.name.toLowerCase().includes(query.toLowerCase()));
+	const getFilesystemItems = async (machine: MachineTarget | null, signal: AbortSignal) => {
+		if (!machine) {
+			filesystemItems = [];
+			return;
+		}
+
+		const machineId = $selectedMachineId;
+		const sessionId = $activeChatId;
+		const res = await searchFiles(
+			machine,
+			query,
+			'.',
+			20,
+			'any',
+			localStorage.getItem('fileNav:showHidden') === 'true',
+			signal
+		).catch(() => null);
+
+		if (signal.aborted) return;
+		if (machineId !== $selectedMachineId || sessionId !== $activeChatId) return;
+		filesystemItems = (res?.results ?? []).map((item) => ({
+			...filesystemFile(item, machineId!, sessionId || null),
+			filesystem_type: item.type,
+			description: item.path
+		}));
 	};
 
-	const getKnowledgeItems = async (): Promise<void> => {
-		const res = await searchKnowledgeBases(localStorage.token, query).catch(() => null);
+	const getSelectedMachine = (): MachineTarget | null => {
+		const target = resolveMachineTarget($selectedMachineId, $machines ?? [], localStorage.token, {
+			chatId: $activeChatId || null,
+			modelId: modelId
+		});
+		if (
+			($machines ?? []).find((server) => server.id === $selectedMachineId)?.scope === 'chat' &&
+			($temporary || isTemporaryChatId($activeChatId))
+		)
+			return null;
+		return target;
+	};
 
-		if (res) {
-			knowledgeItems = res.items.map<KnowledgeCommandItem>((item) => ({
+	$: folderItems = ($folders ?? [])
+		.map((folder) => ({
+			...folder,
+			type: 'folder' as const,
+			description: $i18n.t('Folder'),
+			title: folder.name
+		}))
+		.filter((folder) => folder.name.toLowerCase().includes(query.toLowerCase()));
+
+	const getKnowledgeItems = async (signal: AbortSignal) => {
+		const res = await searchKnowledgeBases(
+			localStorage.token,
+			query,
+			null,
+			null,
+			null,
+			null,
+			null,
+			signal
+		).catch(() => null);
+
+		if (res && !signal.aborted) {
+			knowledgeItems = res.items.map((item: import('$lib/utils/airis/knowledge-types').KnowledgeListItem): KnowledgeCommandItem => ({
 				...item,
 				type: 'collection'
 			}));
 		}
 	};
 
-	const getKnowledgeFileItems = async (): Promise<void> => {
-		const res = await searchKnowledgeFiles(localStorage.token, query).catch(() => null);
+	const getKnowledgeFileItems = async (signal: AbortSignal): Promise<void> => {
+		const res = await searchKnowledgeFiles(
+			localStorage.token,
+			query,
+			null,
+			null,
+			null,
+			1,
+			false,
+			signal
+		).catch(() => null);
 
-		if (res) {
-			fileItems = res.items.map<KnowledgeCommandItem>((item) => ({
+		if (res && !signal.aborted) {
+			fileItems = res.items.map((item): KnowledgeCommandItem => ({
 				...item,
 				type: 'file',
 				name: item.filename,
@@ -143,7 +238,12 @@
 		}
 	};
 
-	const selectKnowledgeItem = (item: KnowledgeCommandItem): void => {
+	const selectKnowledgeItem = (item: KnowledgeCommandItem | FilesystemCommandItem): void => {
+		if (item.type === 'filesystem') {
+			onSelect({ type: 'filesystem', data: item });
+			return;
+		}
+
 		if (['youtube', 'web'].includes(item.type)) {
 			if (isValidHttpUrl(query)) {
 				onSelect({ type: 'web', data: query });
@@ -167,7 +267,7 @@
 	};
 
 	export const select = async (): Promise<void> => {
-		const item = filteredItems[selectedIdx] as CommandItem | undefined;
+		const item = filteredItems[selectedIdx];
 		if (!item) return;
 
 		if (item.type === 'model') {
@@ -194,21 +294,23 @@
 	{#each knowledgeResults as item, idx}
 		{@const itemIdx = idx}
 		{#if idx === 0 || item?.type !== knowledgeResults[idx - 1]?.type}
-			<div class="px-2 py-1 text-[11px] text-gray-500 dark:text-gray-400">
+			<div class="app-muted mb-0.5 px-2 pt-1 pb-0.5 text-[0.625rem] leading-none">
 				{#if item?.type === 'folder'}
 					{$i18n.t('Folders')}
 				{:else if item?.type === 'collection'}
-					{$i18n.t('Collections')}
+					{$i18n.t('Knowledge')}
 				{:else if item?.type === 'file'}
 					{$i18n.t('Files')}
+				{:else if item?.type === 'filesystem'}
+					{$i18n.t('Filesystem')}
 				{/if}
 			</div>
 		{/if}
 
 		<button
-			class="flex h-[1.6875rem] w-full items-center justify-between rounded-xl px-2 text-left text-[13px] hover:bg-gray-50/40 dark:hover:bg-gray-800/40 {itemIdx ===
+			class="flex h-6 w-full max-w-full items-center justify-between overflow-hidden rounded-xl px-2 text-start text-[0.8125rem] transition-colors duration-75 hover:bg-base-50/40 dark:hover:bg-base-800/40 {itemIdx ===
 			selectedIdx
-				? 'bg-gray-50/40 dark:bg-gray-800/40 dark:text-gray-100 selected-command-option-button'
+				? 'app-interactive-active selected-command-option-button'
 				: ''}"
 			type="button"
 			on:click={() => {
@@ -219,24 +321,27 @@
 			}}
 			data-selected={itemIdx === selectedIdx}
 		>
-			<div class="flex min-w-0 items-center gap-1.5 text-black dark:text-gray-100">
+			<div class="flex w-full min-w-0 items-center gap-2 overflow-hidden">
 				<Tooltip
-					content={item?.legacy
+					className="app-icon-muted flex w-4 shrink-0 items-center justify-center"
+					content={item.type !== 'filesystem' && item.legacy
 						? $i18n.t('Legacy')
-						: item?.type === 'file'
-							? `${item?.collection?.name} > ${$i18n.t('File')}`
-							: item?.type === 'collection'
-								? $i18n.t('Collection')
-								: item?.type === 'youtube'
-									? $i18n.t('YouTube')
-									: item?.type === 'web'
-										? $i18n.t('Web')
-										: ''}
+						: item?.type === 'filesystem'
+							? item?.path
+							: item?.type === 'file'
+								? `${item?.collection?.name} > ${$i18n.t('File')}`
+								: item?.type === 'collection'
+									? $i18n.t('Knowledge Base')
+									: item?.type === 'youtube'
+										? $i18n.t('YouTube')
+										: item?.type === 'web'
+											? $i18n.t('Web')
+											: ''}
 					placement="top"
 				>
 					{#if item?.type === 'collection'}
 						<Database className="size-3.5" />
-					{:else if item?.type === 'folder'}
+					{:else if item?.type === 'folder' || item?.filesystem_type === 'directory'}
 						<Folder className="size-3.5" />
 					{:else if item?.type === 'youtube'}
 						<Youtube className="size-3.5" />
@@ -247,8 +352,12 @@
 					{/if}
 				</Tooltip>
 
-				<Tooltip content={`${decodeString(item?.name)}`} placement="top-start">
-					<div class="min-w-0 flex-1 truncate">
+				<Tooltip
+					className="min-w-0 flex-1"
+					content={`${decodeString(item?.name)}`}
+					placement="top-start"
+				>
+					<div class="line-clamp-1 min-w-0 overflow-hidden break-all">
 						{decodeString(item?.name)}
 					</div>
 				</Tooltip>
@@ -258,7 +367,7 @@
 {/if}
 
 {#if filteredModels.length > 0}
-	<div class="px-2 py-1 text-[11px] text-gray-500 dark:text-gray-400">
+	<div class="app-muted mb-0.5 px-2 pt-1 pb-0.5 text-[0.625rem] leading-none">
 		{$i18n.t('Models')}
 	</div>
 
@@ -266,9 +375,9 @@
 		{@const itemIdx = knowledgeResults.length + modelIdx}
 		<Tooltip content={model.id} placement="top-start">
 			<button
-				class="flex h-[1.6875rem] w-full items-center rounded-xl px-2 text-left text-[13px] hover:bg-gray-50/40 dark:hover:bg-gray-800/40 {itemIdx ===
+				class="flex h-6 w-full items-center rounded-xl px-2 text-start text-[0.8125rem] transition-colors duration-75 hover:bg-base-50/40 dark:hover:bg-base-800/40 {itemIdx ===
 				selectedIdx
-					? 'bg-gray-50/40 dark:bg-gray-800/40 selected-command-option-button'
+					? 'app-interactive-active selected-command-option-button'
 					: ''}"
 				type="button"
 				on:click={() => {
@@ -280,17 +389,22 @@
 				on:focus={() => {}}
 				data-selected={itemIdx === selectedIdx}
 			>
-				<div class="flex min-w-0 items-center text-black dark:text-gray-100">
+				<div class="flex min-w-0 items-center gap-2">
 					<img
-						src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}`}
-						alt={model?.name ?? model.id}
-						class="mr-2 size-4.5 rounded-full object-cover"
+						src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}&v=${model?.info && 'updated_at' in model.info ? model.info.updated_at : ''}`}
+						alt={resolveLocalizedModelName(model, $i18n.language) ?? model.id}
+						loading="lazy"
+						class="size-4 shrink-0 rounded object-cover"
 						on:error={(e) => {
-							(e.currentTarget as HTMLImageElement).src = '/favicon.png';
+							// LICENSE covers this Open WebUI fallback logo.
+							// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+							// https://docs.openwebui.com/license.
+							if (!(e.currentTarget as HTMLImageElement).src.endsWith('/favicon.png'))
+								(e.currentTarget as HTMLImageElement).src = '/favicon.png';
 						}}
 					/>
 					<div class="min-w-0 truncate">
-						{model.name}
+						{resolveLocalizedModelName(model, $i18n.language)}
 					</div>
 				</div>
 			</button>

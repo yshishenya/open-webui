@@ -57,7 +57,7 @@ type MockSet = {
 	beforeNavigateMock: ReturnType<typeof vi.fn>;
 	toast: { error: ReturnType<typeof vi.fn>; success: ReturnType<typeof vi.fn> };
 	webuiNameStore: MockStore<string>;
-	modelsStore: MockStore<WalletTestModel[]>;
+	modelsStore: MockStore<WalletTestModel[] | null>;
 	settingsStore: MockStore<{ highContrastMode?: boolean }>;
 	pageStore: MockStore<{ url: URL }>;
 	i18nStore: MockStore<I18nValue>;
@@ -99,7 +99,7 @@ const mocks: MockSet = vi.hoisted(() => {
 		beforeNavigateMock: vi.fn(),
 		toast: { error: vi.fn(), success: vi.fn() },
 		webuiNameStore: createStore('Airis'),
-		modelsStore: createStore<WalletTestModel[]>([]),
+		modelsStore: createStore<WalletTestModel[] | null>(null),
 		settingsStore: createStore<{ highContrastMode?: boolean }>({ highContrastMode: false }),
 		pageStore: createStore({ url: new URL('http://localhost/billing/balance') }),
 		i18nStore: createStore<I18nValue>({
@@ -435,6 +435,44 @@ describe('Billing balance page', () => {
 		const proceed = root.querySelector('[data-testid="topup-proceed"]') as HTMLButtonElement | null;
 		expect(proceed?.disabled).toBe(true);
 	});
+
+	it('waits for the model list before suggesting payment when free quota remains', async () => {
+		mocks.getBalanceMock.mockResolvedValue(createBalance({ balance_topup_kopeks: 0 }));
+		mocks.getLeadMagnetInfoMock.mockResolvedValue(createLeadMagnetInfo(true));
+		mocks.modelsStore.set(null);
+		const root = renderPage();
+		await flushPromises();
+
+		const proceed = root.querySelector<HTMLButtonElement>('[data-testid="topup-proceed"]')!;
+		expect(proceed.disabled).toBe(true);
+		mocks.modelsStore.set([{ id: 'free', info: { meta: { lead_magnet: true } } }]);
+		await flushPromises();
+		expect(proceed.disabled).toBe(true);
+		expect(root.querySelector('[data-testid="topup-preset"][aria-pressed="true"]')).toBeNull();
+		expect(mocks.createTopupMock).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])(
+		'refreshes the suggested amount when free models appear (manual pick: %s)',
+		async (manualPick) => {
+			mocks.getBalanceMock.mockResolvedValue(createBalance({ balance_topup_kopeks: 0 }));
+			mocks.getLeadMagnetInfoMock.mockResolvedValue(createLeadMagnetInfo(true));
+			const root = renderPage();
+			await flushPromises();
+
+			const presets = root.querySelectorAll<HTMLButtonElement>('[data-testid="topup-preset"]');
+			expect(presets[0].getAttribute('aria-pressed')).toBe('true');
+			if (manualPick) presets[1].click();
+			mocks.modelsStore.set([{ id: 'free', info: { meta: { lead_magnet: true } } }]);
+			await flushPromises();
+
+			expect(presets[0].getAttribute('aria-pressed')).toBe('false');
+			expect(presets[1].getAttribute('aria-pressed')).toBe(String(manualPick));
+			const proceed = root.querySelector<HTMLButtonElement>('[data-testid="topup-proceed"]');
+			expect(proceed?.disabled).toBe(!manualPick);
+			expect(mocks.createTopupMock).not.toHaveBeenCalled();
+		}
+	);
 
 	it('keeps custom top-up hidden when pricing discovery fails', async () => {
 		mocks.getBalanceMock.mockResolvedValue(createBalance());

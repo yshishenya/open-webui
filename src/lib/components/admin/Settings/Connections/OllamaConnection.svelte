@@ -13,6 +13,7 @@
 	const i18n = getContext<Writable<I18n>>('i18n');
 
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
+	import { WEBUI_BASE_URL } from '$lib/constants';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import AddConnectionModal from '$lib/components/AddConnectionModal.svelte';
 
@@ -74,7 +75,17 @@
 
 <ManageOllamaModal bind:show={showManageModal} urlIdx={idx} />
 
-<div class="flex gap-1.5">
+<div class="group/setting-row flex w-full items-center gap-1.5 text-xs">
+	<img
+		src={config?.profile_image_url
+			? config.profile_image_url.startsWith('/')
+				? `${WEBUI_BASE_URL}${config.profile_image_url}`
+				: config.profile_image_url
+			: `${WEBUI_BASE_URL}/static/favicon.png`}
+		alt=""
+		class="size-5 shrink-0 rounded-md object-cover"
+		class:opacity-50={!(config?.enable ?? true)}
+	/>
 	<Tooltip
 		className="w-full relative"
 		content={$i18n.t(`Airis will make requests to "{{url}}/api/chat"`, {
@@ -82,24 +93,25 @@
 		})}
 		placement="top-start"
 	>
-		{#if !(config?.enable ?? true)}
-			<div
-				class="absolute top-0 bottom-0 left-0 right-0 opacity-60 bg-white dark:bg-gray-900 z-10"
-			></div>
-		{/if}
-
-		<input
-			class="w-full text-sm bg-transparent outline-hidden"
-			placeholder={$i18n.t('Enter URL (e.g. http://localhost:11434)')}
-			bind:value={url}
-			readonly={true}
-		/>
+		<button
+			type="button"
+			class="flex min-w-0 items-center gap-1.5 text-start cursor-pointer text-base-800 dark:text-base-200 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white w-full bg-transparent outline-hidden"
+			class:opacity-50={!(config?.enable ?? true)}
+			on:click={() => (showConfigModal = true)}
+		>
+			<span class="truncate">{url || $i18n.t('Enter URL (e.g. http://localhost:11434)')}</span>
+			<span
+				class="shrink-0 rounded-full bg-base-100 px-1.5 py-0.5 text-[0.625rem] leading-none text-base-500 dark:bg-base-0/6 dark:text-base-400"
+				>Ollama</span
+			>
+		</button>
 	</Tooltip>
 
 	<div class="flex gap-1 items-center">
 		<Tooltip content={$i18n.t('Manage')} className="self-start">
 			<button
-				class="self-center p-1 bg-transparent hover:bg-gray-100 dark:hover:bg-gray-850 rounded-lg transition"
+				aria-label={$i18n.t('Manage')}
+				class="self-center p-1 bg-transparent hover:bg-base-100 dark:hover:bg-base-850 rounded-lg transition"
 				on:click={() => {
 					showManageModal = true;
 				}}
@@ -111,7 +123,8 @@
 
 		<Tooltip content={$i18n.t('Configure')} className="self-start">
 			<button
-				class="self-center p-1 bg-transparent hover:bg-gray-100 dark:hover:bg-gray-850 rounded-lg transition"
+				aria-label={$i18n.t('Configure')}
+				class="self-center p-1 bg-transparent hover:bg-base-100 dark:hover:bg-base-850 rounded-lg transition"
 				on:click={() => {
 					showConfigModal = true;
 				}}
@@ -122,7 +135,7 @@
 		</Tooltip>
 
 		<Tooltip content={(config?.enable ?? true) ? $i18n.t('Enabled') : $i18n.t('Disabled')}>
-			<Switch bind:state={enabled} disabled={saving} on:change={toggleConnection} />
+			<Switch bind:state={enabled} ariaLabel={$i18n.t('Enabled')} disabled={saving} on:change={toggleConnection} />
 		</Tooltip>
 	</div>
 </div>

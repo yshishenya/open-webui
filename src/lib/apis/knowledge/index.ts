@@ -9,11 +9,36 @@ import type {
 	KnowledgeSyncDiff
 } from '$lib/utils/airis/knowledge-types';
 
+type KnowledgeMeta = {
+	max_file_count: number | null;
+	max_file_size: number | null;
+};
+
+export const validateKnowledgeUpload = async (
+	token: string,
+	id: string,
+	count: number,
+	removedFileIds: string[] = [],
+	fileSize?: number
+) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/knowledge/${id}/files/validate`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify({ count, removed_file_ids: removedFileIds, file_size: fileSize })
+	});
+	if (!res.ok) throw (await res.json()).detail;
+	return res.json();
+};
+
 export const createNewKnowledge = async (
 	token: string,
 	name: string,
 	description: string,
-	accessGrants: KnowledgeAccessGrant[]
+	accessGrants: KnowledgeAccessGrant[],
+	meta?: KnowledgeMeta
 ): Promise<KnowledgeDetails | null> => {
 	let error = null;
 
@@ -27,7 +52,8 @@ export const createNewKnowledge = async (
 		body: JSON.stringify({
 			name: name,
 			description: description,
-			access_grants: accessGrants
+			access_grants: accessGrants,
+			meta: meta
 		})
 	})
 		.then(async (res) => {
@@ -258,6 +284,35 @@ export const testExternalKnowledgeSource = async (token: string, payload: object
 	return res;
 };
 
+export const listExternalKnowledgeStores = async (token: string, payload: object) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/knowledge/external/source/stores`, {
+		method: 'POST',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify(payload)
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			error = err.detail;
+			console.error(err);
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
 export const createExternalKnowledgeSource = async (token: string, payload: object) => {
 	let error = null;
 
@@ -297,7 +352,7 @@ export const updateExternalKnowledgeSource = async (token: string, id: string, p
 			'Content-Type': 'application/json',
 			authorization: `Bearer ${token}`
 		},
-		body: JSON.stringify(payload)
+		body: JSON.stringify({ ...payload, access_grants: undefined })
 	})
 		.then(async (res) => {
 			if (!res.ok) throw await res.json();
@@ -389,8 +444,9 @@ export const searchKnowledgeBases = async (
 	page: number | null = null,
 	source: string | null = null,
 	orderBy: string | null = null,
-	direction: string | null = null
-): Promise<KnowledgeListResponse | null> => {
+	direction: string | null = null,
+	signal?: AbortSignal
+) => {
 	let error = null;
 
 	const searchParams = new URLSearchParams();
@@ -403,6 +459,7 @@ export const searchKnowledgeBases = async (
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/knowledge/search?${searchParams.toString()}`, {
 		method: 'GET',
+		signal,
 		headers: {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
@@ -417,6 +474,7 @@ export const searchKnowledgeBases = async (
 			return json;
 		})
 		.catch((err) => {
+			if (signal?.aborted) return null;
 			error = err.detail;
 			console.error(err);
 			return null;
@@ -436,7 +494,8 @@ export const searchKnowledgeFiles = async (
 	orderBy?: string | null,
 	direction?: string | null,
 	page: number = 1,
-	includeContent: boolean = false
+	includeContent: boolean = false,
+	signal?: AbortSignal
 ): Promise<KnowledgeFileListResponse | null> => {
 	let error = null;
 
@@ -452,6 +511,7 @@ export const searchKnowledgeFiles = async (
 		`${WEBUI_API_BASE_URL}/knowledge/search/files?${searchParams.toString()}`,
 		{
 			method: 'GET',
+			signal,
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
@@ -467,6 +527,7 @@ export const searchKnowledgeFiles = async (
 			return json;
 		})
 		.catch((err) => {
+			if (signal?.aborted) return null;
 			error = err.detail;
 
 			console.error(err);
@@ -620,6 +681,7 @@ export const streamPendingKnowledgeFiles = async (token: string, id: string): Pr
 };
 
 type KnowledgeUpdateForm = {
+	meta?: KnowledgeMeta;
 	name?: string;
 	description?: string;
 	data?: object;
@@ -644,7 +706,7 @@ export const updateKnowledgeById = async (
 			name: form?.name ? form.name : undefined,
 			description: form?.description ? form.description : undefined,
 			data: form?.data ? form.data : undefined,
-			access_grants: form.access_grants
+			meta: form.meta
 		})
 	})
 		.then(async (res) => {
@@ -960,35 +1022,7 @@ export const deleteKnowledgeById = async (token: string, id: string): Promise<bo
 	return res;
 };
 
-export const reindexKnowledgeFiles = async (token: string): Promise<boolean | null> => {
-	let error = null;
-
-	const res = await fetch(`${WEBUI_API_BASE_URL}/knowledge/reindex`, {
-		method: 'POST',
-		headers: {
-			Accept: 'application/json',
-			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
-		}
-	})
-		.then(async (res) => {
-			if (!res.ok) throw await res.json();
-			return res.json();
-		})
-		.catch((err) => {
-			error = err.detail;
-			console.error(err);
-			return null;
-		});
-
-	if (error) {
-		throw error;
-	}
-
-	return res;
-};
-
-export const exportKnowledgeById = async (token: string, id: string): Promise<Blob | null> => {
+export const exportKnowledgeById = async (token: string, id: string) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/knowledge/${id}/export`, {
@@ -1014,7 +1048,7 @@ export const exportKnowledgeById = async (token: string, id: string): Promise<Bl
 	return res;
 };
 
-// ── Directory API ───────────────────────────────────────────────────
+// Directory API
 
 export const createKnowledgeDirectory = async (
 	token: string,
@@ -1092,7 +1126,7 @@ export const deleteKnowledgeDirectory = async (
 	id: string,
 	dirId: string,
 	moveFiles: boolean = true
-): Promise<{ status: boolean } | null> => {
+): Promise<{ status: boolean; file_ids: string[] } | null> => {
 	let error = null;
 
 	const searchParams = new URLSearchParams();

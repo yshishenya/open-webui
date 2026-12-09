@@ -10,6 +10,7 @@ import type { GroupMember } from '$lib/utils/airis/group-types';
 import type { GroupDetails } from '$lib/utils/airis/group-types';
 
 export type AdminUser = GroupMember & {
+	team_ids?: string[];
 	profile_image_url: string;
 	created_at: number;
 	updated_at: number;
@@ -178,10 +179,14 @@ export const getUsers = async (
 	query?: string,
 	orderBy?: string,
 	direction?: string,
-	page = 1,
-	signal?: AbortSignal
+	roleOrPage?: string | number,
+	groupOrSignal?: string | AbortSignal,
+	page = typeof roleOrPage === 'number' ? roleOrPage : 1,
+	signal = typeof groupOrSignal === 'object' ? groupOrSignal : undefined
 ): Promise<AdminUserList> => {
 	const searchParams = new URLSearchParams();
+	if (typeof roleOrPage === 'string' && roleOrPage) searchParams.set('role', roleOrPage);
+	if (typeof groupOrSignal === 'string' && groupOrSignal) searchParams.set('group_id', groupOrSignal);
 	searchParams.set('page', `${page}`);
 	if (query) searchParams.set('query', query);
 	if (orderBy) searchParams.set('order_by', orderBy);
@@ -209,7 +214,8 @@ export const searchUsers = async (
 	query?: string,
 	orderBy?: string,
 	direction?: string,
-	page = 1
+	page = 1,
+	signal?: AbortSignal
 ) => {
 	let error = null;
 	let res = null;
@@ -232,6 +238,7 @@ export const searchUsers = async (
 
 	res = await fetch(`${WEBUI_API_BASE_URL}/users/search?${searchParams.toString()}`, {
 		method: 'GET',
+		signal,
 		headers: {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${token}`
@@ -242,6 +249,7 @@ export const searchUsers = async (
 			return res.json();
 		})
 		.catch((err) => {
+			if (signal?.aborted) return null;
 			console.error(err);
 			error = err.detail;
 			return null;
@@ -282,9 +290,9 @@ export const getAllUsers = async (token: string) => {
 	return res;
 };
 
-export const getUserSettings = async (token: string) => {
+export const getUserSettings = async (token: string, raw = false) => {
 	let error = null;
-	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/settings`, {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/settings${raw ? '?raw=true' : ''}`, {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
@@ -297,7 +305,7 @@ export const getUserSettings = async (token: string) => {
 		})
 		.catch((err) => {
 			console.error(err);
-			error = err.detail;
+			error = err?.detail ?? err;
 			return null;
 		});
 
@@ -349,6 +357,21 @@ export const getUserInfoById = async (
 	}
 
 	return res;
+};
+
+// Sets the session user's profile banner, or removes it when no image is given.
+export const updateUserBanner = async (token: string, image: File | null) => {
+	const data = new FormData();
+	if (image) data.append('file', image);
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/profile/banner`, {
+		method: image ? 'POST' : 'DELETE',
+		headers: { Authorization: `Bearer ${token}` },
+		...(image ? { body: data } : {})
+	});
+	const body = await res.json();
+	if (!res.ok) throw body.detail;
+	return body as { profile_banner_image_url: string | null };
 };
 
 export const updateUserStatus = async (token: string, formData: object) => {
@@ -407,11 +430,12 @@ export const getUserInfo = async (token: string) => {
 	return res;
 };
 
-export const updateUserInfo = async (token: string, info: object) => {
+export const updateUserInfo = async (token: string, info: object, signal?: AbortSignal) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/info/update`, {
 		method: 'POST',
+		signal,
 		headers: {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${token}`
@@ -500,7 +524,10 @@ export const getAndUpdateUserLocation = async (token: string) => {
 	});
 
 	if (location) {
-		await updateUserInfo(token, { location: location });
+		// Saving optional context must not hold up sending a message.
+		void updateUserInfo(token, { location }, AbortSignal.timeout(5_000)).catch((error) => {
+			console.error('Error saving user location:', error);
+		});
 		return location;
 	} else {
 		console.info('Failed to get user location');
@@ -684,6 +711,7 @@ export type UserUsageResponse = {
 		current_streak: number;
 		longest_streak: number;
 		total_chats: number;
+		period_chats: number;
 		active_days: number;
 		models_used: number;
 		messages: number;
@@ -713,6 +741,7 @@ export type UserUsageResponse = {
 		end_date: number;
 		days: number;
 	};
+	first_message_at: number | null;
 };
 
 export const getUserUsage = async (
@@ -748,4 +777,34 @@ export const getUserUsage = async (
 	}
 
 	return res;
+};
+
+export const revokeUserSessions = async (token: string, userId: string) => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/sessions/revoke`, {
+		method: 'POST',
+		headers: { Authorization: `Bearer ${token}` }
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.detail || 'Failed to revoke sessions');
+	return result;
+};
+
+export const rotateUserAPIKeyById = async (token: string, userId: string): Promise<string> => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/api_key/rotate`, {
+		method: 'POST',
+		headers: { Authorization: `Bearer ${token}` }
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.detail || 'Failed to rotate API key');
+	return result.api_key;
+};
+
+export const deleteUserAPIKeyById = async (token: string, userId: string) => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/users/${userId}/api_key`, {
+		method: 'DELETE',
+		headers: { Authorization: `Bearer ${token}` }
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.detail || 'Failed to delete API key');
+	return result;
 };

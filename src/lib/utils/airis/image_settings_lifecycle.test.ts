@@ -7,48 +7,20 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
 	getConfig,
 	updateConfig,
-	verifyConfigUrl,
+	verifyConnection,
 	getImageGenerationModels
 } from '$lib/apis/images';
 vi.mock('$lib/constants', () => ({ IMAGES_API_BASE_URL: '/api/v1/images' }));
-import { getErrorMessage } from './error_message';
+import type { ImageConfig } from '$lib/apis/images';
 
-const configuration = () => ({
+const configuration = (): ImageConfig => ({
 	ENABLE_IMAGE_GENERATION: true,
 	ENABLE_IMAGE_PROMPT_GENERATION: false,
-	IMAGE_GENERATION_ENGINE: 'comfyui',
-	IMAGE_GENERATION_MODEL: 'fixture',
-	IMAGE_SIZE: '512x512',
-	IMAGE_STEPS: 50,
-	IMAGES_OPENAI_API_BASE_URL: 'https://example.test',
-	IMAGES_OPENAI_API_KEY: 'fixture-key',
-	IMAGES_OPENAI_API_VERSION: '',
-	IMAGES_OPENAI_API_PARAMS: '{}',
-	AUTOMATIC1111_BASE_URL: 'https://example.test',
-	AUTOMATIC1111_API_AUTH: '',
-	AUTOMATIC1111_PARAMS: '{}',
-	COMFYUI_BASE_URL: 'https://example.test',
-	COMFYUI_API_KEY: '',
-	COMFYUI_WORKFLOW: '{"1":{"inputs":{}}}',
-	COMFYUI_WORKFLOW_NODES: [],
-	IMAGES_GEMINI_API_BASE_URL: '',
-	IMAGES_GEMINI_API_KEY: 'fixture-key',
-	IMAGES_GEMINI_ENDPOINT_METHOD: 'predict',
 	ENABLE_IMAGE_EDIT: true,
-	IMAGE_EDIT_ENGINE: 'comfyui',
-	IMAGE_EDIT_MODEL: 'fixture',
-	IMAGE_EDIT_SIZE: '512x512',
-	IMAGES_EDIT_OPENAI_API_BASE_URL: '',
-	IMAGES_EDIT_OPENAI_API_KEY: 'fixture-key',
-	IMAGES_EDIT_OPENAI_API_VERSION: '',
-	IMAGES_EDIT_GEMINI_API_BASE_URL: '',
-	IMAGES_EDIT_GEMINI_API_KEY: 'fixture-key',
-	IMAGES_EDIT_COMFYUI_BASE_URL: 'https://example.test',
-	IMAGES_EDIT_COMFYUI_API_KEY: '',
-	IMAGES_EDIT_COMFYUI_WORKFLOW: '{"2":{"inputs":{}}}',
-	IMAGES_EDIT_COMFYUI_WORKFLOW_NODES: []
+	IMAGE_GENERATION_DEFAULT_MODEL: 'fixture',
+	IMAGE_EDIT_DEFAULT_MODEL: 'fixture',
+	IMAGE_CONNECTIONS: []
 });
-type Fixture = ReturnType<typeof configuration>;
 const deferred = <T>() => {
 	let resolve!: (value: T) => void;
 	const promise = new Promise<T>((done) => {
@@ -56,318 +28,268 @@ const deferred = <T>() => {
 	});
 	return { promise, resolve };
 };
-const rig = () => {
-	const source = readFileSync(
-		process.env.AIRIS_IMAGE_SETTINGS_SOURCE || 'src/lib/components/admin/Settings/Images.svelte',
-		'utf8'
-	);
-	const script = parse(source).instance;
-	if (!script) throw new Error('Missing Images script');
+
+function component<T>(filename: string, context: object, expose: string): T {
+	const source = readFileSync(`src/lib/components/admin/Settings/${filename}.svelte`, 'utf8');
+	const script = parse(source).instance!;
 	const parsed = ts.createSourceFile(
-		'images.ts',
+		filename,
 		source.slice(script.content.start, script.content.end),
 		ts.ScriptTarget.Latest,
 		true
 	);
 	const body = parsed.statements
-		.filter((s) => !ts.isImportDeclaration(s))
-		.map((s) => s.getText(parsed))
+		.filter((s) => !ts.isImportDeclaration(s) && !ts.isLabeledStatement(s))
+		.map((s) => s.getText(parsed).replace(/^export /, ''))
 		.join('\n');
-	const mount: (() => Promise<void>)[] = [],
-		destroy: (() => void)[] = [];
-	const dispatched = vi.fn();
-	class Input {
-		value = 'workflow.json';
-		files: { text: () => Promise<string> }[] = [{ text: async () => '{"loaded":{}}' }];
-	}
-	class Reader {
-		result: string | null = null;
-		onload: ((event: { target: Reader }) => void) | null = null;
-		onerror: (() => void) | null = null;
-		readAsText(file: { text: () => Promise<string> }): void {
-			if (!file) throw new TypeError('Missing file');
-			void file.text().then(
-				(value) => {
-					this.result = value;
-					this.onload?.({ target: this });
-				},
-				() => this.onerror?.()
-			);
-		}
-	}
-	const context = {
-		AbortController,
-		getErrorMessage,
-		HTMLInputElement: Input,
-		FileReader: Reader,
-		setTimeout,
-		clearTimeout,
-		createEventDispatcher: () => dispatched,
-		getContext: () => ({}),
-		$i18n: { t: (s: string) => s },
-		$user: { role: 'admin' },
-		localStorage: { token: 'fixture' },
-		backendConfig: { set: vi.fn() },
-		getBackendConfig: vi.fn(async () => ({})),
-		getConfig: vi.fn(async () => configuration()),
-		updateConfig: vi.fn(async (token: string, cfg: object, signal?: AbortSignal) => {
-			void signal;
-			return { ...cfg };
-		}),
-		getImageGenerationModels: vi.fn(async () => [{ id: 'fixture', name: 'Fixture' }]),
-		verifyConfigUrl: vi.fn(async () => true),
-		toast: { error: vi.fn(), success: vi.fn() },
-		console: { log: vi.fn(), debug: vi.fn(), error: vi.fn() },
-		onMount: (fn: () => Promise<void>): void => {
-			mount.push(fn);
-		},
-		onDestroy: (fn: () => void): void => {
-			destroy.push(fn);
-		}
-	};
-	const uploads = ['COMFYUI_WORKFLOW', 'IMAGES_EDIT_COMFYUI_WORKFLOW'].map((field, index) => {
-		if (body.includes('uploadWorkflow')) return `(event)=>uploadWorkflow(event,'${field}')`;
-		const id = index === 0 ? 'upload-comfyui-workflow-input' : 'upload-comfyui-edit-workflow-input';
-		const expression = source
-			.slice(source.indexOf(`id="${id}"`))
-			.match(/on:change=\{([\s\S]*?)\n\s*\}\}/);
-		if (!expression) throw new Error('Missing upload handler');
-		return expression[1] + '\n}';
-	});
-	const expose = `({ saveHandler, updateConfigHandler, getModels, setConfig:(value)=>config=value, state:()=>({config,loading,models}), uploads:[${uploads.join(',')}] })`;
-	const api = runInNewContext(
+	return runInNewContext(
 		ts.transpileModule(body + '\n' + expose, {
 			compilerOptions: { target: ts.ScriptTarget.ES2022 }
 		}).outputText,
 		context
-	) as {
-		saveHandler: () => Promise<void>;
-		updateConfigHandler: (verify?: boolean) => Promise<unknown>;
-		getModels: () => Promise<void>;
-		setConfig: (cfg: Fixture | null) => void;
-		state: () => { config: Fixture | null; loading: boolean; models: { id: string }[] | null };
-		uploads: ((event: { target: Input; currentTarget: Input }) => Promise<void> | void)[];
-	};
-	api.setConfig(configuration());
-	return {
-		api,
-		context,
-		dispatched,
-		input: () => new Input(),
-		mount: async () => {
-			for (const fn of mount) await fn();
+	) as T;
+}
+
+function settings() {
+	let mount!: () => Promise<void>, destroy!: () => void;
+	const dispatch = vi.fn();
+	const context = {
+		AbortController,
+		structuredClone,
+		createEventDispatcher: () => dispatch,
+		getContext: () => ({}),
+		$user: { role: 'admin' },
+		$i18n: { t: (s: string) => s },
+		localStorage: { token: 'fixture' },
+		getConfig: vi.fn(async () => configuration()),
+		updateConfig: vi.fn<[string, ImageConfig, AbortSignal], Promise<ImageConfig>>(
+			async (_token, config) => config
+		),
+		getImageConnectionModels: vi.fn(async () => [{ id: 'fixture' }]),
+		imageModels: { set: vi.fn() },
+		backendConfig: { set: vi.fn() },
+		getBackendConfig: vi.fn(async () => ({})),
+		toast: { error: vi.fn(), success: vi.fn() },
+		onMount: (fn: typeof mount) => {
+			mount = fn;
 		},
-		destroy: () => {
-			for (const fn of destroy) fn();
+		onDestroy: (fn: typeof destroy) => {
+			destroy = fn;
 		}
 	};
-};
+	const api = component<{
+		saveHandler(): Promise<void>;
+		loadConnectionModels(): Promise<void>;
+		saveConnections(connections: ImageConfig['IMAGE_CONNECTIONS']): Promise<void>;
+		draft(): ImageConfig | null;
+		loading(): boolean;
+		models(): { id: string }[];
+	}>(
+		'Images',
+		context,
+		'({saveHandler, loadConnectionModels, saveConnections, draft:()=>config, loading:()=>loading, models:()=>connectionModels})'
+	);
+	return { api, context, dispatch, mount, destroy };
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.clearAllTimers();
 	vi.useRealTimers();
 });
 
-for (const field of ['AUTOMATIC1111_PARAMS', 'IMAGES_OPENAI_API_PARAMS'] as const) {
-	for (const value of ['{', '[]', 'null', '42'])
-		it(`rejects invalid object parameters without a save or stuck loading: ${field}=${value}`, async () => {
-			const r = rig(),
-				cfg = configuration();
-			cfg[field] = value;
-			r.api.setConfig(cfg);
-			await expect(r.api.saveHandler()).resolves.toBeUndefined();
-			expect(r.api.state().loading).toBe(false);
-			expect(r.context.updateConfig).not.toHaveBeenCalled();
-			expect(r.dispatched).not.toHaveBeenCalled();
-			expect(r.api.state().config?.[field]).toBe(value);
-		});
-}
-it('does not save before configuration is available', async () => {
-	const r = rig();
-	r.api.setConfig(null);
-	await expect(r.api.saveHandler()).resolves.toBeUndefined();
-	expect(r.context.updateConfig).not.toHaveBeenCalled();
-	expect(r.api.state().loading).toBe(false);
-});
-it('keeps the enable choice after missing provider credentials', async () => {
-	const r = rig(),
-		cfg = configuration();
-	cfg.IMAGE_GENERATION_ENGINE = 'openai';
-	cfg.IMAGES_OPENAI_API_KEY = '';
-	r.api.setConfig(cfg);
+it('ignores saves before admin configuration loads and ignores late mount after destruction', async () => {
+	const r = settings(),
+		pending = deferred<ImageConfig>();
 	await r.api.saveHandler();
-	expect(r.api.state().config?.ENABLE_IMAGE_GENERATION).toBe(true);
 	expect(r.context.updateConfig).not.toHaveBeenCalled();
-});
-it('does not overlap saves and always clears pending state after a failure', async () => {
-	const r = rig(),
-		pending = deferred<object>();
-	r.context.updateConfig.mockReturnValue(pending.promise);
-	const a = r.api.saveHandler(),
-		b = r.api.saveHandler();
-	expect(r.context.updateConfig).toHaveBeenCalledTimes(1);
-	pending.resolve({});
-	await Promise.all([a, b]);
-	expect(r.api.state().loading).toBe(false);
-});
-it('ignores a configuration response after destruction', async () => {
-	const r = rig(),
-		pending = deferred<Fixture>();
-	r.api.setConfig(null);
-	r.context.getConfig.mockReturnValue(pending.promise);
-	const p = r.mount();
+	r.context.getConfig.mockReturnValueOnce(pending.promise);
+	const loading = r.mount();
 	r.destroy();
 	pending.resolve(configuration());
-	await p;
-	expect(r.api.state().config).toBeNull();
-	expect(r.context.getImageGenerationModels).not.toHaveBeenCalled();
+	await loading;
+	expect(r.api.draft()).toBeNull();
+	expect(r.context.getImageConnectionModels).not.toHaveBeenCalled();
 });
-for (const index of [0, 1]) {
-	it(`clears the actual file input after reading the workflow (${index})`, async () => {
-		const r = rig(),
-			input = r.input();
-		await r.api.uploads[index]({ target: input, currentTarget: input });
-		expect(input.value).toBe('');
-		const field = index === 0 ? 'COMFYUI_WORKFLOW' : 'IMAGES_EDIT_COMFYUI_WORKFLOW';
-		expect(r.api.state().config?.[field]).toContain('loaded');
+
+it('saves connection changes separately while preserving unsaved image settings', async () => {
+	const r = settings(),
+		pending = deferred<ImageConfig>();
+	await r.mount();
+	r.api.draft()!.ENABLE_IMAGE_EDIT = false;
+	r.context.updateConfig.mockReturnValueOnce(pending.promise);
+	const connections = [{ id: 'test' }];
+	const saving = r.api.saveConnections(connections);
+	await r.api.saveConnections([]);
+	await r.api.saveHandler();
+	expect(r.context.updateConfig).toHaveBeenCalledTimes(1);
+	expect(r.context.updateConfig.mock.calls[0][1]).toEqual({
+		...configuration(),
+		IMAGE_CONNECTIONS: connections
 	});
-	it(`ignores an empty selection (${index})`, async () => {
-		const r = rig(),
-			input = r.input();
-		input.files = [];
-		const before = JSON.stringify(r.api.state().config);
-		await expect(
-			Promise.resolve().then(() => r.api.uploads[index]({ target: input, currentTarget: input }))
-		).resolves.toBeUndefined();
-		expect(JSON.stringify(r.api.state().config)).toBe(before);
+	pending.resolve({ ...configuration(), IMAGE_CONNECTIONS: connections });
+	await saving;
+	expect(r.api.draft()).toEqual({
+		...configuration(),
+		ENABLE_IMAGE_EDIT: false,
+		IMAGE_CONNECTIONS: connections
 	});
-	it(`keeps the previous workflow after a read failure (${index})`, async () => {
-		const r = rig(),
-			input = r.input(),
-			before = JSON.stringify(r.api.state().config);
-		input.files = [
+	expect(r.context.toast.success).toHaveBeenCalledOnce();
+});
+
+it('retains the draft on a failed save, then permits retry', async () => {
+	const r = settings();
+	await r.mount();
+	r.api.draft()!.ENABLE_IMAGE_EDIT = false;
+	r.context.updateConfig.mockRejectedValueOnce(new Error('refused'));
+	await r.api.saveHandler();
+	expect(r.context.toast.error).toHaveBeenCalledOnce();
+	expect(r.api.loading()).toBe(false);
+	expect(r.api.draft()?.ENABLE_IMAGE_EDIT).toBe(false);
+	expect(r.dispatch).not.toHaveBeenCalled();
+	await r.api.saveHandler();
+	expect(r.dispatch).toHaveBeenCalledWith('save');
+});
+
+it('ignores a save response after destruction', async () => {
+	const r = settings(),
+		pending = deferred<ImageConfig>();
+	await r.mount();
+	r.context.updateConfig.mockReturnValueOnce(pending.promise);
+	const saving = r.api.saveHandler();
+	r.destroy();
+	pending.resolve(configuration());
+	await saving;
+	expect(r.context.updateConfig.mock.calls[0][2].aborted).toBe(true);
+	expect(r.context.backendConfig.set).not.toHaveBeenCalled();
+	expect(r.context.imageModels.set).not.toHaveBeenCalled();
+	expect(r.dispatch).not.toHaveBeenCalled();
+});
+
+it('keeps the newest list of connection models', async () => {
+	const r = settings(),
+		pending = deferred<{ id: string }[]>();
+	r.context.getImageConnectionModels.mockReturnValueOnce(pending.promise);
+	const old = r.api.loadConnectionModels();
+	await r.api.loadConnectionModels();
+	pending.resolve([{ id: 'old' }]);
+	await old;
+	expect(r.api.models()).toEqual([{ id: 'fixture' }]);
+});
+
+for (const field of ['headers', 'params', 'workflow', 'editWorkflow']) {
+	it.each(['{', '[]', 'null', '42'])(
+		`blocks invalid ${field} before verify and submit (%s)`,
+		async (value) => {
+			const submit = vi.fn(),
+				verifyImageConnection = vi.fn();
+			const api = component<{
+				verifyHandler(): Promise<void>;
+				submitHandler(): Promise<void>;
+				loading(): boolean;
+			}>(
+				'Images/ImageConnectionModal',
+				{
+					onMount: vi.fn(),
+					getContext: () => ({}),
+					$i18n: { t: (s: string) => s },
+					toast: { error: vi.fn() },
+					submit,
+					verifyImageConnection
+				},
+				`url='https://fixture.test'; ${field}=${JSON.stringify(value)}; onSubmit=submit; ({verifyHandler,submitHandler,loading:()=>loading})`
+			);
+			await api.verifyHandler();
+			await api.submitHandler();
+			expect(submit).not.toHaveBeenCalled();
+			expect(verifyImageConnection).not.toHaveBeenCalled();
+			expect(api.loading()).toBe(false);
+		}
+	);
+}
+
+function workflow() {
+	class Input {
+		value = 'workflow.json';
+		files: { text(): Promise<string> }[] = [];
+	}
+	let destroy!: () => void;
+	const error = vi.fn();
+	const api = component<{
+		uploadWorkflow(e: { currentTarget: Input }): Promise<void>;
+		value(): string;
+	}>(
+		'Images/ComfyUIWorkflow',
+		{
+			getContext: () => ({}),
+			$i18n: { t: (s: string) => s },
+			toast: { error },
+			HTMLInputElement: Input,
+			onDestroy: (fn: typeof destroy) => {
+				destroy = fn;
+			}
+		},
+		"workflow='{}'; ({uploadWorkflow, value:()=>workflow})"
+	);
+	return { input: new Input(), destroy, api, error };
+}
+it.each(['empty', 'unreadable', 'invalid'])('preserves the workflow on %s upload', async (kind) => {
+	const r = workflow();
+	if (kind !== 'empty')
+		r.input.files = [
 			{
 				text: async () => {
-					throw new Error('read refused');
+					if (kind === 'unreadable') throw new Error('read failed');
+					return '[]';
 				}
 			}
 		];
-		await expect(
-			Promise.resolve(r.api.uploads[index]({ target: input, currentTarget: input }))
-		).resolves.toBeUndefined();
-		expect(JSON.stringify(r.api.state().config)).toBe(before);
-		expect(r.context.toast.error).toHaveBeenCalledTimes(1);
-	});
-	it(`ignores a file response after destruction (${index})`, async () => {
-		const r = rig(),
-			input = r.input(),
-			pending = deferred<string>(),
-			before = JSON.stringify(r.api.state().config);
-		input.files = [{ text: () => pending.promise }];
-		const p = r.api.uploads[index]({ target: input, currentTarget: input });
-		r.destroy();
-		pending.resolve('{"late":{}}');
-		await p;
-		expect(JSON.stringify(r.api.state().config)).toBe(before);
-	});
-}
-
-it('contains HTTP save failure, keeps the draft and permits a later retry', async () => {
-	const r = rig(),
-		before = JSON.stringify(r.api.state().config);
-	r.context.updateConfig.mockRejectedValueOnce(new Error('save refused'));
-	await r.api.saveHandler();
-	expect(r.api.state().loading).toBe(false);
-	expect(JSON.stringify(r.api.state().config)).toBe(before);
-	expect(r.dispatched).not.toHaveBeenCalled();
-	expect(r.context.toast.error).toHaveBeenCalledWith('save refused');
-	await r.api.saveHandler();
-	expect(r.dispatched).toHaveBeenCalledTimes(1);
+	await r.api.uploadWorkflow({ currentTarget: r.input });
+	expect(r.api.value()).toBe('{}');
+	expect(r.error).toHaveBeenCalledTimes(kind === 'empty' ? 0 : 1);
 });
-it('does not verify or announce success after a refused save', async () => {
-	const r = rig();
-	r.context.updateConfig.mockRejectedValueOnce(new Error('save refused'));
-	await r.api.updateConfigHandler(true);
-	expect(r.context.verifyConfigUrl).not.toHaveBeenCalled();
-	expect(r.context.toast.success).not.toHaveBeenCalled();
-	expect(r.api.state().loading).toBe(false);
+it.each(['replaced', 'destroyed'])('ignores a late %s workflow upload', async (kind) => {
+	const r = workflow(),
+		pending = deferred<string>();
+	r.input.files = [{ text: () => pending.promise }];
+	const saving = r.api.uploadWorkflow({ currentTarget: r.input });
+	expect(r.input.value).toBe('');
+	if (kind === 'destroyed') r.destroy();
+	else {
+		r.input.files = [{ text: async () => '{"current":{}}' }];
+		await r.api.uploadWorkflow({ currentTarget: r.input });
+	}
+	pending.resolve('{"old":{}}');
+	await saving;
+	expect(r.api.value()).toBe(kind === 'destroyed' ? '{}' : '{"current":{}}');
 });
-it('verifies only after the current settings have been saved', async () => {
-	const r = rig(),
-		p = deferred<object>();
-	r.context.updateConfig.mockReturnValue(p.promise);
-	const work = r.api.updateConfigHandler(true);
-	expect(r.context.verifyConfigUrl).not.toHaveBeenCalled();
-	p.resolve(configuration());
-	await work;
-	expect(r.context.verifyConfigUrl).toHaveBeenCalledTimes(1);
-	expect(r.context.toast.success).toHaveBeenCalledTimes(1);
-	expect(r.api.state().loading).toBe(false);
-});
-it('does not apply or announce a save response after destruction', async () => {
-	const r = rig(),
-		p = deferred<object>();
-	r.context.updateConfig.mockReturnValue(p.promise);
-	const work = r.api.saveHandler();
-	r.destroy();
-	p.resolve(configuration());
-	await work;
-	expect(r.dispatched).not.toHaveBeenCalled();
-	expect(r.context.backendConfig.set).not.toHaveBeenCalled();
-	expect(r.context.getImageGenerationModels).not.toHaveBeenCalled();
-	expect(r.context.updateConfig.mock.calls[0][2]?.aborted).toBe(true);
-});
-it('does not let an old model list replace the current request', async () => {
-	const r = rig(),
-		p = deferred<{ id: string; name: string }[]>();
-	r.context.getImageGenerationModels.mockReturnValueOnce(p.promise);
-	const old = r.api.getModels();
-	await r.api.getModels();
-	p.resolve([{ id: 'old', name: 'Old' }]);
-	await old;
-	expect(r.api.state().models?.[0].id).toBe('fixture');
-});
-for (const field of ['COMFYUI_WORKFLOW', 'IMAGES_EDIT_COMFYUI_WORKFLOW'] as const) {
-	it(`rejects a workflow array before saving: ${field}`, async () => {
-		const r = rig(),
-			cfg = configuration();
-		cfg[field] = '[]';
-		r.api.setConfig(cfg);
-		await r.api.saveHandler();
-		expect(r.context.updateConfig).not.toHaveBeenCalled();
-		expect(r.api.state().loading).toBe(false);
-	});
-}
-for (const index of [0, 1]) {
-	it(`retains the latest upload even when the first one finishes later (${index})`, async () => {
-		const r = rig(),
-			old = r.input(),
-			latest = r.input(),
-			p = deferred<string>();
-		old.files = [{ text: () => p.promise }];
-		latest.files = [{ text: async () => '{"latest":{}}' }];
-		const work = r.api.uploads[index]({ target: old, currentTarget: old });
-		await r.api.uploads[index]({ target: latest, currentTarget: latest });
-		p.resolve('{"old":{}}');
-		await work;
-		expect(
-			r.api.state().config?.[index === 0 ? 'COMFYUI_WORKFLOW' : 'IMAGES_EDIT_COMFYUI_WORKFLOW']
-		).toContain('latest');
-	});
-	it(`does not replace the workflow after invalid file JSON (${index})`, async () => {
-		const r = rig(),
-			input = r.input(),
-			before = JSON.stringify(r.api.state().config);
-		input.files = [{ text: async () => '[]' }];
-		await r.api.uploads[index]({ target: input, currentTarget: input });
-		expect(JSON.stringify(r.api.state().config)).toBe(before);
-		expect(r.context.toast.error).toHaveBeenCalledTimes(1);
-	});
-}
 for (const [name, request] of [
 	['config', (signal: AbortSignal) => getConfig('fixture', signal)],
-	['update', (signal: AbortSignal) => updateConfig('fixture', configuration(), signal)],
-	['verify', (signal: AbortSignal) => verifyConfigUrl('fixture', signal)],
+	[
+		'update',
+		(signal: AbortSignal) =>
+			updateConfig(
+				'fixture',
+				{
+					ENABLE_IMAGE_GENERATION: true,
+					ENABLE_IMAGE_PROMPT_GENERATION: false,
+					ENABLE_IMAGE_EDIT: true,
+					IMAGE_GENERATION_DEFAULT_MODEL: 'fixture',
+					IMAGE_EDIT_DEFAULT_MODEL: 'fixture',
+					IMAGE_CONNECTIONS: []
+				},
+				signal
+			)
+	],
+	[
+		'verify',
+		(signal: AbortSignal) =>
+			verifyConnection(
+				'fixture',
+				{ engine: 'comfyui', url: 'https://example.test', key: '' },
+				signal
+			)
+	],
 	['models', (signal: AbortSignal) => getImageGenerationModels('fixture', signal)]
 ] as const) {
 	it(`does not fetch an already cancelled image ${name} request`, async () => {

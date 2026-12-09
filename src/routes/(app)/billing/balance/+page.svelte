@@ -952,15 +952,18 @@
 
 	$: customTopupKopeks = parseMoneyInput(customTopup);
 	$: totalBalance = getTotalBalanceKopeks(balance);
-	$: isLowBalance = totalBalance < LOW_BALANCE_THRESHOLD_KOPEKS && !freeUsageAvailable;
 
 	$: leadMagnetModels =
 		$models
 			?.filter((model) => model.info?.meta?.lead_magnet)
 			.map((model) => ({ id: model.id, name: model.name ?? model.id })) ?? [];
-	const leadMagnetModelsReady = true;
+	$: leadMagnetModelsReady = $models !== null;
 	$: leadMagnetModelsAvailable = leadMagnetModels.length > 0;
-	$: freeUsageAvailable = hasFreeTextQuota(leadMagnetInfo) && leadMagnetModelsAvailable;
+	$: freeTextQuota = hasFreeTextQuota(leadMagnetInfo);
+	$: freeUsageAvailable = freeTextQuota && leadMagnetModelsAvailable;
+	$: isLowBalance =
+		totalBalance < LOW_BALANCE_THRESHOLD_KOPEKS &&
+		(!freeTextQuota || (leadMagnetModelsReady && !leadMagnetModelsAvailable));
 </script>
 
 <svelte:head>
@@ -1191,7 +1194,7 @@
 							{:else if freeUsageAvailable}<span class="text-emerald-700 dark:text-emerald-300"
 									>{$i18n.t('Free usage is available on marked models')}</span
 								>
-							{:else if leadMagnetInfo?.enabled}<span
+							{:else if leadMagnetInfo?.enabled && (!freeTextQuota || leadMagnetModelsReady)}<span
 									>{$i18n.t('Free usage is currently unavailable')}</span
 								>{/if}
 						</div>

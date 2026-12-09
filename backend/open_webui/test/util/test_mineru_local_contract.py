@@ -48,7 +48,7 @@ def test_mineru_local_preserves_multipart_first_document_and_http_errors(
     }
     assert calls[-1] == (
         'https://parser.example/file_parse',
-        {'language': 'ru', 'enable_ocr': True, 'return_md': 'true'},
+        {'language': 'ru', 'enable_ocr': True, 'return_md': 'true', 'return_content_list': 'true'},
         source.name,
         source.read_bytes(),
         'application/octet-stream',

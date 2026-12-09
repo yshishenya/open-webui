@@ -176,7 +176,7 @@
 	ariaLabel={`Использование модели: ${model?.name || model?.id || ''}`}
 >
 	{#if model}
-		<div class="flex justify-between dark:text-gray-300 px-4 pt-3 pb-1">
+		<div class="flex justify-between dark:text-base-300 px-4 pt-3 pb-1">
 			<Tooltip content={`${model.name} (${model.id})`} placement="top-start">
 				<div class="text-sm font-medium self-center line-clamp-1">
 					{model.name}
@@ -201,7 +201,7 @@
 				: 'Все пользователи'}
 		</p>
 		<!-- Tabs -->
-		<div class="px-5 border-b border-gray-100 dark:border-gray-850">
+		<div class="px-5 border-b border-base-100 dark:border-base-850">
 			<div class="flex gap-4">
 				<button
 					class="min-h-11 py-2 text-sm font-normal border-b-2 transition-colors {selectedTab ===
@@ -226,7 +226,7 @@
 			</div>
 		</div>
 
-		<div class="px-5 pb-4 dark:text-gray-200">
+		<div class="px-5 pb-4 dark:text-base-200">
 			{#if selectedTab === 'overview'}
 				{#if overviewError}<p role="alert" class="mt-3 text-sm text-red-700 dark:text-red-300">
 						{overviewError} <button class="underline" on:click={loadOverview}>Повторить</button>
@@ -235,7 +235,7 @@
 				<div class="mb-4 mt-3">
 					<div class="flex items-center justify-between mb-2">
 						<Tooltip content={$i18n.t('Thumbs up/down ratings from users on model responses')}>
-							<div class="text-xs text-gray-500 font-normal uppercase tracking-wide cursor-help">
+							<div class="text-xs text-base-500 font-normal uppercase tracking-wide cursor-help">
 								{$i18n.t('Feedback Activity')}
 							</div>
 						</Tooltip>
@@ -245,19 +245,19 @@
 
 				<!-- Tags -->
 				<div class="mb-4">
-					<div class="text-xs text-gray-500 mb-2 font-normal uppercase tracking-wide">
+					<div class="text-xs text-base-500 mb-2 font-normal uppercase tracking-wide">
 						{$i18n.t('Tags')}
 					</div>
 					{#if tags.length}
 						<div class="flex flex-wrap gap-1 -mx-1">
 							{#each tags as tagInfo}
-								<span class="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-850 text-xs">
-									{tagInfo.tag} <span class="text-gray-500 font-normal">{tagInfo.count}</span>
+								<span class="px-2 py-0.5 rounded-full bg-base-100 dark:bg-base-850 text-xs">
+									{tagInfo.tag} <span class="text-base-500 font-normal">{tagInfo.count}</span>
 								</span>
 							{/each}
 						</div>
 					{:else}
-						<span class="text-gray-500 text-sm">-</span>
+						<span class="text-base-500 text-sm">-</span>
 					{/if}
 				</div>
 			{:else if selectedTab === 'chats'}

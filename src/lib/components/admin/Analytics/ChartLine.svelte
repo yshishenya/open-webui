@@ -101,7 +101,7 @@
 	{#if data.length > 1}
 		{@const labelCount = Math.min(7, data.length)}
 		{@const step = labelCount > 1 ? Math.floor((data.length - 1) / (labelCount - 1)) || 1 : 1}
-		<div class="absolute inset-x-0 bottom-0 flex justify-between px-0.5 text-[10px] text-gray-400">
+		<div class="absolute inset-x-0 bottom-0 flex justify-between px-0.5 text-[10px] text-base-400">
 			{#each [...Array(labelCount).keys()] as i}
 				{@const idx = i === labelCount - 1 ? data.length - 1 : Math.min(i * step, data.length - 1)}
 				{#if data[idx]}
@@ -115,23 +115,23 @@
 	{#if hovered}
 		{@const total = Object.values(hovered.models || {}).reduce((a, b) => a + b, 0)}
 		<div
-			class="pointer-events-none absolute top-1 text-[11px]"
-			style="left:{Math.min(Math.max((mouseX / w) * 100, 8), 92)}%"
+			class="pointer-events-none absolute top-1 w-56 max-w-full text-[0.6875rem]"
+			style="left:clamp(0px, calc({(mouseX / w) * 100}% - 7rem), max(0px, calc(100% - 14rem)))"
 		>
 			<div
-				class="min-w-[140px] -translate-x-1/2 rounded border border-gray-100 bg-white px-2.5 py-1.5 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+				class="rounded border border-base-100 bg-base-0 px-2.5 py-1.5 shadow-sm dark:border-base-800 dark:bg-base-900"
 			>
-				<div class="mb-1.5 text-[10px] text-gray-400">
+				<div class="mb-1.5 text-[10px] text-base-400">
 					{dateLabel(hovered.date, true)} · UTC
 				</div>
 				{#each Object.entries(hovered.models || {})
 					.sort(([, a], [, b]) => b - a)
 					.slice(0, 5) as [n, c]}
 					<div class="flex items-center justify-between gap-2 py-0.5">
-						<span class="min-w-0 truncate text-gray-600 dark:text-gray-300">{n}</span>
-						<span class="shrink-0 text-gray-900 tabular-nums dark:text-white"
+						<span class="min-w-0 truncate text-base-600 dark:text-base-300">{n}</span>
+						<span class="shrink-0 text-base-900 tabular-nums dark:text-base-0"
 							>{formatValue(c)}
-							{#if showPercent}<span class="text-gray-400"
+							{#if showPercent}<span class="text-base-400"
 									>({total > 0 ? ((c / total) * 100).toFixed(0) : 0}%)</span
 								>{/if}</span
 						>

@@ -6,37 +6,10 @@ export type ImageModel = { id: string; name: string };
 export type ImageConfig = {
 	ENABLE_IMAGE_GENERATION: boolean;
 	ENABLE_IMAGE_PROMPT_GENERATION: boolean;
-	IMAGE_GENERATION_ENGINE: string;
-	IMAGE_GENERATION_MODEL: string;
-	IMAGE_SIZE: string | null;
-	IMAGE_STEPS: number | null;
-	IMAGES_OPENAI_API_BASE_URL: string;
-	IMAGES_OPENAI_API_KEY: string;
-	IMAGES_OPENAI_API_VERSION: string;
-	IMAGES_OPENAI_API_PARAMS: Record<string, unknown> | string | null;
-	AUTOMATIC1111_BASE_URL: string;
-	AUTOMATIC1111_API_AUTH: Record<string, unknown> | string | null;
-	AUTOMATIC1111_PARAMS: Record<string, unknown> | string | null;
-	COMFYUI_BASE_URL: string;
-	COMFYUI_API_KEY: string;
-	COMFYUI_WORKFLOW: string;
-	COMFYUI_WORKFLOW_NODES: ImageWorkflowNode[];
-	IMAGES_GEMINI_API_BASE_URL: string;
-	IMAGES_GEMINI_API_KEY: string;
-	IMAGES_GEMINI_ENDPOINT_METHOD: string;
 	ENABLE_IMAGE_EDIT: boolean;
-	IMAGE_EDIT_ENGINE: string;
-	IMAGE_EDIT_MODEL: string;
-	IMAGE_EDIT_SIZE: string | null;
-	IMAGES_EDIT_OPENAI_API_BASE_URL: string;
-	IMAGES_EDIT_OPENAI_API_KEY: string;
-	IMAGES_EDIT_OPENAI_API_VERSION: string;
-	IMAGES_EDIT_GEMINI_API_BASE_URL: string;
-	IMAGES_EDIT_GEMINI_API_KEY: string;
-	IMAGES_EDIT_COMFYUI_BASE_URL: string;
-	IMAGES_EDIT_COMFYUI_API_KEY: string;
-	IMAGES_EDIT_COMFYUI_WORKFLOW: string;
-	IMAGES_EDIT_COMFYUI_WORKFLOW_NODES: ImageWorkflowNode[];
+	IMAGE_GENERATION_DEFAULT_MODEL: string;
+	IMAGE_EDIT_DEFAULT_MODEL: string;
+	IMAGE_CONNECTIONS: Record<string, unknown>[];
 };
 
 export const getConfig = (token = '', signal?: AbortSignal): Promise<ImageConfig> =>
@@ -49,19 +22,17 @@ export const updateConfig = (
 ): Promise<ImageConfig> =>
 	requestJSON(`${IMAGES_API_BASE_URL}/config/update`, token, config, signal, 'Image request');
 
-export const verifyConfigUrl = (token = '', signal?: AbortSignal): Promise<boolean> =>
-	requestJSON(
-		`${IMAGES_API_BASE_URL}/config/url/verify`,
-		token,
-		undefined,
-		signal,
-		'Image request'
-	);
+export const verifyImageConnection = (
+	token = '',
+	connection: object,
+	signal?: AbortSignal
+): Promise<{ id: string; name?: string; image?: boolean }[]> =>
+	requestJSON(`${IMAGES_API_BASE_URL}/connections/verify`, token, connection, signal, 'Image request');
 
-export const getImageGenerationConfig = async (token: string = '') => {
+export const getImageConnectionModels = async (token: string = '') => {
 	let error = null;
 
-	const res = await fetch(`${IMAGES_API_BASE_URL}/image/config`, {
+	const res = await fetch(`${IMAGES_API_BASE_URL}/connections/models`, {
 		method: 'GET',
 		headers: {
 			Accept: 'application/json',
@@ -90,43 +61,10 @@ export const getImageGenerationConfig = async (token: string = '') => {
 	return res;
 };
 
-export const updateImageGenerationConfig = async (token: string = '', config: object) => {
-	let error = null;
-
-	const res = await fetch(`${IMAGES_API_BASE_URL}/image/config/update`, {
-		method: 'POST',
-		headers: {
-			Accept: 'application/json',
-			'Content-Type': 'application/json',
-			...(token && { authorization: `Bearer ${token}` })
-		},
-		body: JSON.stringify({ ...config })
-	})
-		.then(async (res) => {
-			if (!res.ok) throw await res.json();
-			return res.json();
-		})
-		.catch((err) => {
-			console.error(err);
-			if ('detail' in err) {
-				error = err.detail;
-			} else {
-				error = 'Server connection failed';
-			}
-			return null;
-		});
-
-	if (error) {
-		throw error;
-	}
-
-	return res;
-};
-
-export const getImageGenerationModels = (
+export const getImageModels = (
 	token = '',
 	signal?: AbortSignal
-): Promise<ImageModel[] | null> =>
+): Promise<import('$lib/stores').ImageModel[]> =>
 	requestJSON(`${IMAGES_API_BASE_URL}/models`, token, undefined, signal, 'Image request');
 
 export const imageGenerations = async (token: string = '', prompt: string) => {
@@ -187,14 +125,12 @@ export const imageEdits = async (
 			...(token && { authorization: `Bearer ${token}` })
 		},
 		body: JSON.stringify({
-			form_data: {
-				image: images,
-				prompt,
-				...(model && { model }),
-				...(size && { size }),
-				...(n && { n }),
-				...(background && { background })
-			}
+			image: images,
+			prompt,
+			...(model && { model }),
+			...(size && { size }),
+			...(n && { n }),
+			...(background && { background })
 		})
 	})
 		.then(async (res) => {
@@ -221,3 +157,13 @@ export const imageEdits = async (
 
 	return res;
 };
+
+export const verifyConnection = async (
+	token: string,
+	connection: { engine: string; url: string; key?: string | null },
+	signal?: AbortSignal
+): Promise<boolean> => {
+	await verifyImageConnection(token, { ...connection, type: connection.engine }, signal);
+	return true;
+};
+export const getImageGenerationModels = getImageModels;

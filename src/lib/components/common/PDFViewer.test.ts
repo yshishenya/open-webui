@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import PDFViewer from './PDFViewer.svelte';
+import { readable } from 'svelte/store';
 
 const mocks = vi.hoisted(() => ({
 	getDocument: vi.fn(),
 	panzoom: vi.fn()
 }));
-vi.mock('pdfjs-dist', () => ({
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
 	GlobalWorkerOptions: {},
 	getDocument: mocks.getDocument,
 	TextLayer: class {
@@ -16,6 +17,25 @@ vi.mock('pdfjs-dist', () => ({
 	}
 }));
 vi.mock('panzoom', () => ({ default: mocks.panzoom }));
+
+beforeEach(() => {
+	vi.stubGlobal('IntersectionObserver', class {
+		observe(): void {}
+		unobserve(): void {}
+		disconnect(): void {}
+	});
+	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+		configurable: true,
+		value: vi.fn()
+	});
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe(): void {}
+			disconnect(): void {}
+		}
+	);
+});
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -37,17 +57,28 @@ function deferred<T>(): {
 	return { promise, resolve, reject };
 }
 
-function start(props: { data?: Uint8Array; url?: string }): {
+function start(props: { data?: Uint8Array; url?: string; singlePage?: boolean }): {
 	component: ReturnType<typeof mount>;
 	target: HTMLDivElement;
 } {
 	const target = document.createElement('div');
 	document.body.append(target);
-	return { component: mount(PDFViewer, { target, props }), target };
+	return {
+		component: mount(PDFViewer, {
+			target,
+			props,
+			context: new Map([['i18n', readable({ t: (value: string) => value })]])
+		}),
+		target
+	};
 }
 
 it('destroys the loading task when the viewer closes before the PDF is ready', async () => {
-	const loaded = deferred<{ numPages: number; getPage: ReturnType<typeof vi.fn> }>();
+	const loaded = deferred<{
+		numPages: number;
+		getPage: ReturnType<typeof vi.fn>;
+		destroy: ReturnType<typeof vi.fn>;
+	}>();
 	const destroy = vi.fn().mockResolvedValue(undefined);
 	mocks.getDocument.mockReturnValue({ promise: loaded.promise, destroy });
 	const { component } = start({ data: new Uint8Array([1]) });
@@ -55,7 +86,7 @@ it('destroys the loading task when the viewer closes before the PDF is ready', a
 	await unmount(component);
 	expect(destroy).toHaveBeenCalledOnce();
 	const getPage = vi.fn();
-	loaded.resolve({ numPages: 1, getPage });
+	loaded.resolve({ numPages: 1, getPage, destroy });
 	await Promise.resolve();
 	expect(getPage).not.toHaveBeenCalled();
 });
@@ -117,7 +148,7 @@ it('cancels the pending canvas render before a newer zoom and on close', async (
 		promise: Promise.resolve({ numPages: 1, getPage: vi.fn().mockResolvedValue(page), destroy }),
 		destroy
 	});
-	const { component, target } = start({ data: new Uint8Array([1]) });
+	const { component, target } = start({ data: new Uint8Array([1]), singlePage: true });
 	try {
 		await vi.waitFor(() => expect(target.querySelector('[aria-label="Zoom in"]')).not.toBeNull());
 		target.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();

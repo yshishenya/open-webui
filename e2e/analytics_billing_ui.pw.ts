@@ -1,3 +1,4 @@
+import { verifyFixtureEmail } from './helpers/fixture-email';
 import { test, expect, request, type Page } from '@playwright/test';
 
 // A disposable local app and local accounts only. Provider requests stay blocked.
@@ -56,10 +57,10 @@ test.beforeAll(async () => {
 		throw new Error('Analytics UI fixtures require a disposable local app');
 	const api = await request.newContext({ baseURL: apiURL });
 	for (const [name, email] of [
-		['Admin UI', 'analytics-ui-admin@example.com'],
-		['Ordinary UI', 'analytics-ui-user@example.com']
+		['Admin UI', 'fullpaths-analytics-ui-admin@airis.you'],
+		['Ordinary UI', 'fullpaths-analytics-ui-user@airis.you']
 	]) {
-		await api.post('/api/v1/auths/signup', {
+		const registration = await api.post('/api/v1/auths/signup', {
 			data: {
 				name,
 				email,
@@ -68,6 +69,8 @@ test.beforeAll(async () => {
 				privacy_accepted: true
 			}
 		});
+		expect([202, 400]).toContain(registration.status());
+		if (registration.status() === 202) await verifyFixtureEmail(api, email);
 		const response = await api.post('/api/v1/auths/signin', {
 			data: { email, password: 'local-test-only' }
 		});
@@ -96,11 +99,11 @@ async function setup(page: Page, token = adminToken): Promise<void> {
 		localStorage.setItem('token', token);
 		localStorage.setItem('locale', 'ru-RU');
 		localStorage.setItem('airis.analytics.consent.v1', 'denied');
-		localStorage.setItem('settings', JSON.stringify({ version: '0.11.0' }));
+		localStorage.setItem('settings', JSON.stringify({ showChangelog: false }));
 	}, token);
 	await page.route('**/mc.yandex.ru/**', (route) => route.abort());
 	await page.route('**/api/v1/users/user/settings', (route) =>
-		route.fulfill({ json: { ui: { version: '0.11.0' } } })
+		route.fulfill({ json: { ui: { showChangelog: false } } })
 	);
 	await page.route('**/api/v1/legal/status', (route) =>
 		route.fulfill({ json: { needs_accept: false, docs: [], accepted: {} } })
@@ -176,8 +179,9 @@ test('a failed report and a still immature report do not show zero conversion', 
 		route.fulfill({ status: 503, json: { detail: 'unavailable' } })
 	);
 	await page.goto(`/admin/analytics${dates}`);
-	await expect(page.getByRole('alert')).toContainText('Не удалось загрузить отчёт');
-	await expect(page.getByText('0%')).not.toBeVisible();
+	const overview = page.getByTestId('product-overview');
+	await expect(overview.getByRole('alert')).toContainText('Не удалось загрузить отчёт');
+	await expect(overview.getByText(/(?:^|[^\d.,])0\s*%/)).toHaveCount(0);
 	await page.unroute('**/api/v1/analytics/funnel-report?*');
 	await page.route('**/api/v1/analytics/funnel-report?*', (route) =>
 		route.fulfill({
@@ -195,7 +199,9 @@ test('a failed report and a still immature report do not show zero conversion', 
 	);
 	await page.getByRole('button', { name: 'Применить', exact: true }).click();
 	await expect(
-		page.getByText('Результат за 7 дней пока недоступен', { exact: true })
+		overview
+			.getByRole('region', { name: 'Результат завершённых наблюдений' })
+			.getByText('Результат за 7 дней пока недоступен', { exact: true })
 	).toBeVisible();
 });
 

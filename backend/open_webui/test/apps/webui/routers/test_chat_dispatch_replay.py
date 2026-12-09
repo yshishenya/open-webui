@@ -16,9 +16,10 @@ import httpx
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from fastapi.testclient import TestClient
-from open_webui import tasks
+from open_webui import runs
 from open_webui.internal import db as native_db
 from open_webui.models.access_grants import AccessGrants
+from open_webui.models.auths import Auths
 from open_webui.models.chats import ChatForm, ChatModel, Chats
 from open_webui.models.models import ModelForm, ModelMeta, ModelParams, Models
 from open_webui.models.notes import NoteForm, Notes
@@ -34,6 +35,15 @@ from starlette.requests import Request
 
 main = importlib.import_module('open_webui.main')
 DispatchAPI = tuple[TestClient, dict[str, str], dict[str, object], list[str]]
+
+
+def _session_token(user_id: str) -> str:
+    """Sign a fixture session against the account's persisted revocation stamp."""
+    auth = asyncio.run(Auths.get_auth_by_id(user_id))
+    assert auth is not None and auth.session_stamp
+    return create_token(
+        {'id': user_id, 'typ': 'session', 'auth_method': 'password', 'session_stamp': auth.session_stamp}
+    )
 
 
 def test_note_chat_creation_replays_the_original_chat(dispatch_api: DispatchAPI) -> None:
@@ -99,12 +109,22 @@ def test_note_chat_replay_preserves_edits_and_distinct_intents(dispatch_api: Dis
     first = client.post(url, headers=headers)
     assert first.status_code == 200
     chat_id = first.json()['id']
-    updated = asyncio.run(
-        Chats.update_chat_by_id(chat_id, {'title': 'User title', 'history': {'messages': {}, 'currentId': None}})
-    )
-    assert updated is not None
+    chat_url = f'/api/v1/chats/{chat_id}'
+    updated = client.post(chat_url, headers=headers, json={'chat': {'title': 'User title'}})
+    assert updated.status_code == 200, updated.text
+    message_id = str(uuid4())
+    message = {'id': message_id, 'role': 'user', 'content': 'Saved note question'}
+    appended = client.post(f'{chat_url}/messages', headers=headers, json={'messages': {message_id: message}})
+    assert appended.status_code == 200 and appended.json() is True
+    readback = client.get(chat_url, headers=headers)
+    assert readback.status_code == 200, readback.text
+    history = readback.json()['chat']['history']
+    assert history['currentId'] == message_id
+    assert history['messages'][message_id]['content'] == message['content']
+
     replay = client.post(url, headers=headers)
     assert replay.status_code == 200 and replay.json()['chat']['title'] == 'User title'
+    assert replay.json()['chat']['history'] == history
     new_intent = client.post(f'/api/v1/notes/{note.id}/chat?operation_id={uuid4()}', headers=headers)
     legacy = client.post(f'/api/v1/notes/{note.id}/chat', headers=headers)
     assert new_intent.status_code == legacy.status_code == 200
@@ -121,10 +141,12 @@ def test_note_chat_operation_requires_auth_access_and_uuid(dispatch_api: Dispatc
     assert client.post(url).status_code == 401
     assert client.post(f'/api/v1/notes/{note.id}/chat?operation_id=broken', headers=headers).status_code == 422
     other = asyncio.run(
-        Users.insert_new_user(str(uuid4()), 'Other reader', f'{uuid4()}@example.invalid', '/user.png', role='user')
+        Auths.insert_new_auth(email=f'{uuid4()}@example.invalid', password='unused', name='Other reader', role='user')
     )
     assert other is not None
-    assert client.post(url, headers={'Authorization': f'Bearer {create_token({"id": other.id})}'}).status_code == 403
+    assert client.post(url, headers={'Authorization': f'Bearer {_session_token(other.id)}'}).status_code == 403
+    stale = create_token({'id': token['id'], 'typ': 'session', 'session_stamp': 'revoked-fixture-stamp'})
+    assert client.post(url, headers={'Authorization': f'Bearer {stale}'}).status_code == 401
     assert client.get(f'/api/v1/notes/{note.id}/chats', headers=headers).json() == []
 
 
@@ -136,7 +158,7 @@ def test_same_note_operation_is_isolated_by_note_and_authorized_actor(dispatch_a
     second = asyncio.run(Notes.insert_new_note(token['id'], NoteForm(title='Second note')))
     assert first is not None and second is not None
     other = asyncio.run(
-        Users.insert_new_user(str(uuid4()), 'Shared reader', f'{uuid4()}@example.invalid', '/user.png', role='user')
+        Auths.insert_new_auth(email=f'{uuid4()}@example.invalid', password='unused', name='Shared reader', role='user')
     )
     assert other is not None
     asyncio.run(
@@ -149,7 +171,7 @@ def test_same_note_operation_is_isolated_by_note_and_authorized_actor(dispatch_a
     second_result = client.post(f'/api/v1/notes/{second.id}/chat?operation_id={operation}', headers=headers)
     shared = client.post(
         f'/api/v1/notes/{first.id}/chat?operation_id={operation}',
-        headers={'Authorization': f'Bearer {create_token({"id": other.id})}'},
+        headers={'Authorization': f'Bearer {_session_token(other.id)}'},
     )
     assert first_result.status_code == second_result.status_code == shared.status_code == 200
     assert len({first_result.json()['id'], second_result.json()['id'], shared.json()['id']}) == 3
@@ -191,6 +213,7 @@ async def test_note_operation_database_failure_is_a_safe_503() -> None:
 
 @pytest.fixture(autouse=True)
 def separate_test_loops(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    native_db.Base.metadata.create_all(bind=native_db.engine)
     # TestClient and asyncio.run use separate loops; don't reuse SQLite thread connections between them.
     engine = create_async_engine(native_db.ASYNC_SQLALCHEMY_DATABASE_URL, poolclass=NullPool)
     monkeypatch.setattr(native_db, 'AsyncSessionLocal', async_sessionmaker(engine, expire_on_commit=False))
@@ -224,8 +247,8 @@ def dispatch_api(monkeypatch: pytest.MonkeyPatch) -> DispatchAPI:
     assert not main.app.dependency_overrides
     user_id, model_id = str(uuid4()), str(uuid4())
     user = asyncio.run(
-        Users.insert_new_user(
-            id=user_id,
+        Auths.insert_new_auth(
+            password='unused',
             name='Dispatch replay acceptance',
             email=f'{user_id}@example.invalid',
             profile_image_url='/user.png',
@@ -233,6 +256,7 @@ def dispatch_api(monkeypatch: pytest.MonkeyPatch) -> DispatchAPI:
         )
     )
     assert user is not None
+    user_id = user.id
     model = asyncio.run(
         Models.insert_new_model(
             ModelForm(id=model_id, name='Dispatch fixture', meta=ModelMeta(), params=ModelParams()),
@@ -242,20 +266,21 @@ def dispatch_api(monkeypatch: pytest.MonkeyPatch) -> DispatchAPI:
     assert model is not None
     monkeypatch.setattr(main.app.state, 'MODELS', {model_id: {'id': model_id, 'name': model.name}})
     monkeypatch.setattr(main.app.state, 'redis', None)
+    monkeypatch.setattr(main, 'get_user_id_from_session_pool', AsyncMock(return_value=user_id))
     scheduled: list[str] = []
 
     async def schedule(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
-        assert task_id is not None
-        scheduled.append(task_id)
+        assert run_id is not None
+        scheduled.append(run_id)
         coroutine.close()
-        return task_id, None
+        return run_id, None
 
-    monkeypatch.setattr(main, 'create_task', schedule)
+    monkeypatch.setattr(main, 'create_run', schedule)
     payload = {
         'model': model_id,
         'operation_id': str(uuid4()),
@@ -272,7 +297,7 @@ def dispatch_api(monkeypatch: pytest.MonkeyPatch) -> DispatchAPI:
             'timestamp': 1791560000,
         },
     }
-    headers = {'Authorization': f'Bearer {create_token({"id": user_id})}'}
+    headers = {'Authorization': f'Bearer {_session_token(user_id)}'}
     client = TestClient(main.app)
     return client, headers, payload, scheduled
 
@@ -310,21 +335,56 @@ async def test_redis_registration_failure_never_starts_coroutine(monkeypatch: py
     async def provider() -> None:
         started.append(True)
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         await asyncio.sleep(0)
         raise RuntimeError('Fixture registration failed')
 
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
-    monkeypatch.setattr(tasks, 'redis_cleanup_task', AsyncMock())
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
+    monkeypatch.setattr(runs, 'redis_cleanup_run', AsyncMock())
     redis = Redis()
     try:
         with pytest.raises(RuntimeError, match='Fixture registration failed'):
-            await tasks.create_task(redis, provider(), id='fixture-chat')
+            await runs.create_run(redis, provider(), id='fixture-chat')
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert started == []
     finally:
         await redis.aclose()
+
+
+def test_queued_receipt_survives_disconnect_and_replay(
+    dispatch_api: DispatchAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from open_webui.utils import subagents
+
+    client, headers, payload, scheduled = dispatch_api
+    first = client.post('/api/chat/completions', headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+    chat_id = first.json()['chat_id']
+    parent_id = payload['message_ids'][0]['message_id']
+    operation_id = str(uuid4())
+    queued = {
+        **payload,
+        'chat_id': chat_id,
+        'parent_id': parent_id,
+        'operation_id': operation_id,
+        'queue': True,
+        'message_ids': [{'model_id': payload['model'], 'message_id': str(uuid4())}],
+        'user_message': {**payload['user_message'], 'id': str(uuid4()), 'parentId': parent_id},
+    }
+    monkeypatch.setattr(subagents, 'has_active_runs', AsyncMock(return_value=True))
+    expected = {'status': True, 'queued': True, 'chat_id': chat_id}
+    initial = client.post('/api/chat/completions', headers=headers, json=queued)
+    assert initial.status_code == 200, initial.text
+    assert initial.json() == expected
+    lookup = client.get(f'/api/v1/chat/dispatches/{operation_id}', headers=headers)
+    assert lookup.json() == {'state': 'accepted', 'receipt': expected}
+    replay = client.post('/api/v1/chat/completions', headers=headers, json={**queued, 'session_id': 'reconnected'})
+    assert replay.json() == expected
+    messages = asyncio.run(Chats.get_messages_map_by_chat_id(chat_id))
+    assert messages[queued['user_message']['id']]['meta']['status'] == 'pending'
+    assert messages[parent_id]['childrenIds'] == [queued['user_message']['id']]
+    assert len(scheduled) == 1
 
 
 def test_transport_reconnect_and_new_client_replay(dispatch_api: DispatchAPI) -> None:
@@ -367,11 +427,11 @@ def test_other_user_cannot_replay_owners_receipt(dispatch_api: DispatchAPI) -> N
     first = client.post('/api/chat/completions', headers=headers, json=payload)
     assert first.status_code == 200
     other = asyncio.run(
-        Users.insert_new_user(str(uuid4()), 'Other user', f'{uuid4()}@example.invalid', '/user.png', role='user')
+        Auths.insert_new_auth(email=f'{uuid4()}@example.invalid', password='unused', name='Other user', role='user')
     )
     assert other is not None
     result = client.post(
-        '/api/chat/completions', json=payload, headers={'Authorization': f'Bearer {create_token({"id": other.id})}'}
+        '/api/chat/completions', json=payload, headers={'Authorization': f'Bearer {_session_token(other.id)}'}
     )
     assert result.status_code in (400, 403)  # Native model access denial, never the owner's receipt.
     assert result.json() != first.json()
@@ -382,19 +442,19 @@ def test_other_user_cannot_replay_owners_receipt(dispatch_api: DispatchAPI) -> N
 async def test_concurrent_request_has_one_owner(dispatch_api: DispatchAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     _, headers, payload, scheduled = dispatch_api
     registered, release = asyncio.Event(), asyncio.Event()
-    native = main.create_task
+    native = main.create_run
 
     async def paused(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
         registered.set()
         await release.wait()
-        return await native(redis, coroutine, id=id, task_id=task_id)
+        return await native(redis, coroutine, id=id, run_id=run_id)
 
-    monkeypatch.setattr(main, 'create_task', paused)
+    monkeypatch.setattr(main, 'create_run', paused)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url='http://fixture') as client:
         first = asyncio.create_task(client.post('/api/chat/completions', headers=headers, json=payload))
         await asyncio.wait_for(registered.wait(), timeout=10)
@@ -471,20 +531,20 @@ def test_partial_multi_model_dispatch_is_never_restarted(
     entries = payload['message_ids']
     assert isinstance(entries, list)
     entries.append({'model_id': payload['model'], 'message_id': str(uuid4()), 'modelIdx': 1})
-    native = main.create_task
+    native = main.create_run
 
     async def fail_second(
         redis: Redis | None,
         coroutine: Coroutine[object, object, object],
         id: str | None = None,
-        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[str, None]:
         if scheduled:
             coroutine.close()
             raise RuntimeError('Fixture partial registration failure')
-        return await native(redis, coroutine, id=id, task_id=task_id)
+        return await native(redis, coroutine, id=id, run_id=run_id)
 
-    monkeypatch.setattr(main, 'create_task', fail_second)
+    monkeypatch.setattr(main, 'create_run', fail_second)
     client = TestClient(main.app, raise_server_exceptions=False)
     first = client.post('/api/chat/completions', headers=headers, json=payload)
     assert first.status_code == 500
@@ -501,14 +561,14 @@ async def test_registration_cancel_closes_unstarted_work(monkeypatch: pytest.Mon
     async def provider() -> None:
         started.append(True)
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         entered.set()
         await asyncio.Future()
 
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
     redis = Redis()
     work = provider()
-    pending = asyncio.create_task(tasks.create_task(redis, work, id='cancelled-fixture'))
+    pending = asyncio.create_task(runs.create_run(redis, work, id='cancelled-fixture'))
     try:
         await asyncio.wait_for(entered.wait(), 5)
         pending.cancel()
@@ -528,22 +588,22 @@ async def test_registered_work_runs_and_cleans_up(monkeypatch: pytest.MonkeyPatc
         order.append('run')
         return 'result'
 
-    async def registration(redis: Redis, task_id: str, item_id: str | None) -> None:
+    async def registration(redis: Redis, run_id: str, item_id: str | None) -> None:
         await asyncio.sleep(0)
         order.append('registered')
 
     cleanup = AsyncMock()
-    monkeypatch.setattr(tasks, 'redis_save_task', registration)
-    monkeypatch.setattr(tasks, 'redis_cleanup_task', cleanup)
+    monkeypatch.setattr(runs, 'redis_save_run', registration)
+    monkeypatch.setattr(runs, 'redis_cleanup_run', cleanup)
     redis = Redis() if registered else None
     try:
-        task_id, work = await tasks.create_task(redis, provider(), id='successful-fixture')
+        task_id, work = await runs.create_run(redis, provider(), id='successful-fixture')
         assert await work == 'result'
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert order == (['registered', 'run'] if registered else ['run'])
-        assert task_id not in tasks.tasks
-        assert 'successful-fixture' not in tasks.item_tasks
+        assert task_id not in runs.runs
+        assert 'successful-fixture' not in runs.item_runs
         assert cleanup.await_count == int(registered)
     finally:
         if redis:
@@ -624,6 +684,26 @@ def test_read_receipt_never_dispatches_and_requires_actor(dispatch_api: Dispatch
     assert len(scheduled) == 1
 
 
+def test_legacy_journal_receipt_replays_with_both_id_fields(dispatch_api: DispatchAPI) -> None:
+    from open_webui.models.chat_dispatch import accept_dispatch, reserve_dispatch
+
+    client, headers, payload, scheduled = dispatch_api
+    token = decode_token(headers['Authorization'].split()[1])
+    assert token is not None
+    key = rules.operation_id(payload['operation_id'], [])
+    legacy = {'status': True, 'chat_id': str(uuid4()), 'task_ids': [str(uuid4())]}
+    asyncio.run(reserve_dispatch(token['id'], key, rules.dispatch_hash(payload)))
+    asyncio.run(accept_dispatch(token['id'], key, legacy))
+
+    expected = {**legacy, 'run_ids': legacy['task_ids']}
+    lookup = client.get(f"/api/v1/chat/dispatches/{payload['operation_id']}", headers=headers)
+    replay = client.post('/api/chat/completions', headers=headers, json=payload)
+    assert lookup.status_code == replay.status_code == 200
+    assert lookup.json() == {'state': 'accepted', 'receipt': expected}
+    assert replay.json() == expected
+    assert scheduled == []
+
+
 def test_read_unknown_never_launches_or_expires(dispatch_api: DispatchAPI) -> None:
     from open_webui.models.chat_dispatch import reserve_dispatch
 
@@ -647,10 +727,10 @@ def test_read_receipt_account_isolation_and_uuid_normalization(dispatch_api: Dis
     url = f"/api/v1/chat/dispatches/{str(payload['operation_id']).upper()}"
     assert client.get(url, headers=headers).json()['receipt'] == first.json()
     other = asyncio.run(
-        Users.insert_new_user(str(uuid4()), 'Lookup other', f'{uuid4()}@example.invalid', '/user.png', role='user')
+        Auths.insert_new_auth(email=f'{uuid4()}@example.invalid', password='unused', name='Lookup other', role='user')
     )
     assert other is not None
-    response = client.get(url, headers={'Authorization': f'Bearer {create_token({"id": other.id})}'})
+    response = client.get(url, headers={'Authorization': f'Bearer {_session_token(other.id)}'})
     assert response.status_code == 200
     assert response.json() == {'state': 'absent', 'receipt': None}
     assert len(scheduled) == 1

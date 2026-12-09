@@ -79,14 +79,18 @@ const editor = () => {
 	const save = vi.fn<unknown[], Promise<typeof prompt | null>>(async () => ({ ...prompt }));
 	const history = vi.fn<unknown[], Promise<(typeof entry)[]>>(async () => [{ ...entry }]);
 	const context = {
-		AbortController,
+		structuredClone,
+				AbortController,
 		Error,
 		DOMException,
 		setTimeout,
 		clearTimeout,
 		dayjs: Object.assign(() => ({ format: () => '' }), { extend: () => undefined }),
 		localizedFormat: {},
-		getContext: () => ({}),
+		onTabLeave: vi.fn(),
+		beforeNavigate: () => {},
+		getPageContext: () => ({ goto: vi.fn() }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: { t: (s: string) => s },
 		$user: {},
 		localStorage: { token: 'fixture' },
@@ -95,6 +99,7 @@ const editor = () => {
 		copyToClipboard: async () => true,
 		toast: { error: (s: string) => errors.push(s), success: (s: string) => successes.push(s) },
 		getPromptHistory: history,
+		getPromptHistoryEntry: vi.fn(async () => ({ ...entry })),
 		getPromptTags: vi.fn(async () => []),
 		updatePromptMetadata: save,
 		setProductionPromptVersion: save,
@@ -109,11 +114,12 @@ const editor = () => {
 		ts.transpileModule(
 			code +
 				`
+  let readOnly=false;let historical=false;let selectedVersionId='live';
   prompt=${JSON.stringify(prompt)};edit=true;onSubmit=async()=>false;
-  ({submit:submitHandler,history:loadHistory,production:setAsProduction,remove:handleDeleteHistory,
+  ({submit:submitHandler,history:loadHistory,production:async e=>{selectedHistoryEntry=e;await setAsProduction();},remove:handleDeleteHistory,
     metadata:debouncedSaveMetadata,access:saveAccess,setGrants:v=>accessGrants=v,setName:v=>name=v,name:()=>name,setContent:v=>content=v,
-    setSubmit:v=>onSubmit=v,open:()=>{showEditModal=true;commitMessage='Draft';},
-    state:()=>({loading,showEditModal,commitMessage,history,selectedHistoryEntry,prompt}),
+    setSubmit:v=>onSubmit=v,open:()=>{commitMessage='Draft';},
+    state:()=>({loading,commitMessage,history,selectedHistoryEntry,prompt}),
     seed:()=>{history=[${JSON.stringify(entry)}];selectedHistoryEntry=history[0];}})
  `,
 			{ compilerOptions: { target: ts.ScriptTarget.ES2022 } }
@@ -166,7 +172,7 @@ it('editor keeps the modal and message on refused submit', async () => {
 	await r.mount();
 	r.open();
 	await r.submit();
-	expect(r.state()).toMatchObject({ loading: false, showEditModal: true, commitMessage: 'Draft' });
+	expect(r.state()).toMatchObject({ loading: false, commitMessage: 'Draft' });
 });
 it('editor prevents a repeated submit', async () => {
 	const r = editor();
@@ -347,7 +353,8 @@ const manager = () => {
 	);
 	const remove = vi.fn<unknown[], Promise<boolean>>(async () => true);
 	const context = {
-		FileReader: class {
+		structuredClone,
+				FileReader: class {
 			onload!: (e: { target: { result: string } }) => Promise<void> | void;
 			readAsText(file: { text: () => Promise<string> }): void {
 				const job = file.text().then((result) => this.onload({ target: { result } }));
@@ -364,7 +371,9 @@ const manager = () => {
 		dayjs: { extend: () => undefined },
 		relativeTime: {},
 		fileSaver: { saveAs: vi.fn() },
-		getContext: () => ({}),
+		beforeNavigate: () => {},
+		getPageContext: () => ({ goto: context.goto }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: {
 			t: (s: string, v?: { count: number }) => (v ? s.replace('{{count}}', String(v.count)) : s)
 		},
@@ -529,7 +538,7 @@ it('manager ignores late file and list completion after destroy', async () => {
 it('manager removes owned listeners on destroy', () => {
 	const r = manager();
 	r.mount();
-	expect([...r.listeners.values()].reduce((n, s) => n + s.size, 0)).toBe(4);
+	expect([...r.listeners.keys()].sort()).toEqual(['blur', 'focusin', 'keydown', 'keyup', 'message']);
 	r.destroy();
 	expect([...r.listeners.values()].reduce((n, s) => n + s.size, 0)).toBe(0);
 });
@@ -537,7 +546,7 @@ it('manager returns explicit acceptance to the editor', async () => {
 	const r = manager();
 	r.createApi.mockResolvedValueOnce(null);
 	expect(await r.create(prompt)).toBe(false);
-	expect(await r.create(prompt)).toBe(true);
+	expect(await r.create(prompt)).toEqual(prompt);
 });
 it('prompt import preserves absent/null/empty/populated grants and legacy title', () => {
 	for (const grants of [

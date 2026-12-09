@@ -20,7 +20,7 @@ const period = { currency: 'RUB', topup_kopeks: 50000, spent_kopeks: 1000, refun
 test.beforeAll(async () => {
 	const api = await request.newContext({ baseURL: apiURL });
 	const response = await api.post('/api/v1/auths/signin', {
-		data: { email: 'analytics-ui-user@example.com', password: 'local-test-only' }
+		data: { email: 'fullpaths-analytics-ui-user@airis.you', password: 'local-test-only' }
 	});
 	expect(response.ok()).toBe(true);
 	token = ((await response.json()) as { token: string }).token;
@@ -31,14 +31,14 @@ async function setup(page: Page): Promise<void> {
 		localStorage.setItem('token', token);
 		localStorage.setItem('locale', 'ru-RU');
 		localStorage.setItem('airis.analytics.consent.v1', 'denied');
-		localStorage.setItem('settings', JSON.stringify({ version: '0.11.0' }));
+		localStorage.setItem('settings', JSON.stringify({ showChangelog: false }));
 	}, token);
 	await page.route('**/mc.yandex.ru/**', (route) => route.abort());
 	await page.route('**/api/v1/legal/status', (route) =>
 		route.fulfill({ json: { needs_accept: false, docs: [], accepted: {} } })
 	);
 	await page.route('**/api/v1/users/user/settings', (route) =>
-		route.fulfill({ json: { ui: { version: '0.11.0' } } })
+		route.fulfill({ json: { ui: { showChangelog: false } } })
 	);
 	await page.route('**/api/v1/users/user/info', (route) =>
 		route.fulfill({

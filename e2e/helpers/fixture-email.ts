@@ -4,7 +4,8 @@ export async function fixtureVerificationLink(
 	client: APIRequestContext,
 	email: string
 ): Promise<URL> {
-	const mailbox = await client.get('http://localhost:8082/_fixture/state', {
+	const base = process.env.PLAYWRIGHT_FIXTURE_MAILBOX_URL ?? 'http://localhost:8082';
+	const mailbox = await client.get(new URL('/_fixture/state', base).href, {
 		params: { recipient: email }
 	});
 	expect(mailbox.ok()).toBe(true);

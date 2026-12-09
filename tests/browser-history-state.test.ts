@@ -50,18 +50,21 @@ const states = [
 it.each(replacements.flatMap((call, index) => states.map((state) => ({ call, index, state }))))(
 	'preserves native browser entry state on URL replacement $index with $state',
 	({ call, index, state }) => {
-		expect(replacements).toHaveLength(4);
+		expect(replacements).toHaveLength(5);
 		window.history.replaceState(state, '', '/before');
 		evaluate<void>(call.getText(source), {
 			window,
 			history: messageHistory(),
-			res: { chat_id: 'server-created' },
+			location: window.location,
+			search: '?temporary-chat=true',
+			savedChatId: 'server-created',
 			saved: { id: 'recovered' },
 			_chatId: 'explicit-created'
 		});
 		expect(window.history.state).toEqual(state);
+		if (index === 0) expect(window.location.search).toBe('?temporary-chat=true');
 		expect(window.location.pathname).toBe(
-			['/c/recovered', '/', '/c/server-created', '/c/explicit-created'][index]
+			['/before', '/c/recovered', '/', '/c/server-created', '/c/explicit-created'][index]
 		);
 	}
 );
@@ -77,9 +80,23 @@ it.each(['normal', 'embedded', 'temporary'])(
 			window,
 			$chatId: 'draft-chat',
 			$selectedFolder: { id: 'folder' },
-			$temporaryChatEnabled: mode === 'temporary',
+			$temporaryChat: mode === 'temporary',
+			$selectedMachineId: null,
+			machineContext: null,
+			draftTitle: '',
+			parentChatId: null,
+			chatFiles: [],
+			draftTaskId: null,
+			tabbed: false,
+			initialPage: false,
+			initializeMachineDirectory: vi.fn().mockResolvedValue(undefined),
+			isTemporaryChatId: () => false,
+			updateFolderChatLists: vi.fn(),
+			saveDraft: vi.fn(),
+			getChatInputDraft: vi.fn(),
 			embedded: mode === 'embedded',
 			chat: { id: 'prior' },
+			history,
 			localStorage: { token: 'test' },
 			$i18n: { t: (text: string): string => text },
 			selectedModels: ['luna'],
@@ -121,7 +138,8 @@ it.each(['normal', 'embedded', 'temporary'])(
 						tags: []
 					}),
 					'folder',
-					context.chatVariables
+					context.chatVariables,
+					null
 				);
 			}
 		} finally {
@@ -144,6 +162,7 @@ it.each([
 		evaluate<boolean>(resetGuard.expression.getText(source), {
 			window,
 			$page: { url: new URL(entry.routed, 'http://localhost') },
+			preserveTabs: false,
 			embedded: entry.embedded
 		})
 	).toBe(entry.expected);

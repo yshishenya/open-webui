@@ -36,11 +36,14 @@ it.each<['channel' | 'chat', boolean, string, string, boolean]>([
 		let current: string = initial;
 		const context = {
 			content: current,
+			inputId: 'chat-input',
+			inputRoot: { querySelector: (selector: string) => selector === '[id="chat-input"]' ? input : container },
 			prompt: kind === 'chat' ? current : vi.fn(),
 			command: command ? '/task' : '',
 			inputVariablesModalCancelCallback: (): void => {},
 			document: { getElementById: (id: string) => (id === 'chat-input' ? input : container) },
 			Event,
+			focus: vi.fn(),
 			tick: async (): Promise<void> => {},
 			textVariableHandler: async (text: string): Promise<string> => text,
 			inputVariableHandler: async (text: string): Promise<string> => {

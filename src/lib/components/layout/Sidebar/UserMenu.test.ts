@@ -218,7 +218,7 @@ describe('UserMenu', () => {
 		});
 		renderMenu({ profile: true });
 		await flushPromises();
-		const clear = document.body.querySelector('.user-menu-status button button');
+		const clear = document.body.querySelector('button[aria-label="Clear status"]');
 		expect(clear).toBeTruthy();
 		clear?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 		await flushPromises();

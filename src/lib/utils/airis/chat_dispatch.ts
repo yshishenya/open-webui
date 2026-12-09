@@ -5,11 +5,17 @@ import { hasCredential, validComposerDraft, type ComposerSnapshot } from './chat
 export type NativeDispatchAcknowledgement = {
 	status?: boolean;
 	chat_id?: string;
+	queued?: boolean;
+	run_ids?: string[];
 	task_ids?: string[];
 	task_id?: string;
 	error?: unknown;
 };
-export type DispatchReceipt = { status: true; chat_id: string; task_ids: string[] };
+export type DispatchReceipt = { status: true; chat_id: string } & (
+	| { queued: true; task_ids?: never; run_ids?: never }
+	| { queued?: false; task_ids: string[]; run_ids?: string[] }
+	| { queued?: false; task_ids?: string[]; run_ids: string[] }
+);
 export type DispatchState = {
 	state: 'absent' | 'unknown' | 'accepted';
 	receipt: DispatchReceipt | null;
@@ -43,14 +49,31 @@ const digest = async (value: unknown): Promise<string> => {
 	).join('');
 };
 
-export const validDispatchReceipt = (value: unknown): value is DispatchReceipt =>
-	record(value) &&
-	value.status === true &&
-	typeof value.chat_id === 'string' &&
-	value.chat_id.trim().length > 0 &&
-	Array.isArray(value.task_ids) &&
-	value.task_ids.length > 0 &&
-	value.task_ids.every((id: unknown) => typeof id === 'string' && id.trim().length > 0);
+const validRunIds = (ids: unknown): ids is string[] =>
+	Array.isArray(ids) &&
+	ids.length > 0 &&
+	ids.every((id) => typeof id === 'string' && id.trim().length > 0);
+
+export const validDispatchReceipt = (value: unknown): value is DispatchReceipt => {
+	if (
+		!record(value) ||
+		value.status !== true ||
+		typeof value.chat_id !== 'string' ||
+		!value.chat_id.trim()
+	)
+		return false;
+	const { queued, task_ids, run_ids } = value;
+	if (queued === true) return task_ids === undefined && run_ids === undefined;
+	if (queued !== undefined && queued !== false) return false;
+	if (run_ids === undefined) return validRunIds(task_ids);
+	return (
+		validRunIds(run_ids) &&
+		(task_ids === undefined ||
+			(validRunIds(task_ids) &&
+				task_ids.length === run_ids.length &&
+				task_ids.every((id, i) => id === run_ids[i])))
+	);
+};
 
 export const readPendingDispatch = (
 	storage: Storage,

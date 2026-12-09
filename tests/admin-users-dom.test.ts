@@ -89,7 +89,7 @@ it('unmount cancels read and prevents late counter updates', async () => {
 	document.body.append(target);
 	const component = mount(UserList, { target, context: await context() });
 	await tick();
-	const signal = vi.mocked(getUsers).mock.calls[0][5];
+	const signal = vi.mocked(getUsers).mock.calls[0][7];
 	await unmount(component);
 	expect(signal?.aborted).toBe(true);
 	resolve?.({ users: [row], total: 9 });

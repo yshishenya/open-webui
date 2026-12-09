@@ -1,6 +1,11 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
+from fastapi import Request
+from open_webui.routers import openai
 from open_webui.utils.airis.direct_ack import DirectAckContext, coerce_direct_ack
-from open_webui.utils.chat import generate_direct_chat_completion
+from open_webui.utils.chat import generate_chat_completion
 
 
 def test_coerce_direct_ack_accepts_dict() -> None:
@@ -16,14 +21,15 @@ def test_coerce_direct_ack_rejects_non_dict(value: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_generate_direct_chat_completion_metadata_null_is_user_safe() -> None:
-    # Regression: some deployments can send `metadata: null` for direct chat completions.
-    # We must not crash with `'NoneType' object has no attribute 'get'`.
-    with pytest.raises(Exception) as excinfo:
-        await generate_direct_chat_completion(
-            request=object(),  # not used by the function today
-            form_data={'model': 'm1', 'metadata': None},
-            user=object(),
-            models={'m1': {}},
-        )
-    assert 'Direct connection requires an active WebSocket session' in str(excinfo.value)
+async def test_disconnected_tether_with_null_metadata_has_safe_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = Request({'type': 'http', 'app': SimpleNamespace(state=SimpleNamespace(MODELS={}))})
+    user = SimpleNamespace(id='offline-tether-user', role='user')
+    lookup = AsyncMock(return_value=[])
+    monkeypatch.setattr(openai, 'get_tether_connections', lookup)
+    payload = {'model': 'missing-local-model', 'metadata': None}
+
+    with pytest.raises(Exception, match='^Model not found$'):
+        await generate_chat_completion(request, payload, user)
+
+    lookup.assert_awaited_once_with(user.id, 'openai')
+    assert payload['metadata'] == {}

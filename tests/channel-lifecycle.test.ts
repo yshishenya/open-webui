@@ -81,7 +81,9 @@ it('accepts nullable create/update and boolean acknowledgements including false'
 });
 function modal() {
 	const c = {
+		structuredClone,
 		show: true,
+		edit: false,
 		loading: false,
 		formSession: 1,
 		channel: {
@@ -105,6 +107,7 @@ function modal() {
 		localStorage: { token: 'fixture' },
 		channelCreationVersion: 0,
 		deleteChannelById: vi.fn(),
+		closePageTabs: vi.fn(),
 		goto: vi.fn(),
 		toast: { success: vi.fn(), error: vi.fn() },
 		$i18n: { t: (s: string) => s },
@@ -240,6 +243,7 @@ it('the creation caller retains acknowledgement if list refresh fails', async ()
 		toast: { error: vi.fn() },
 		createNewChannel: vi.fn().mockResolvedValue({ id: 'channel' }),
 		initChannels: vi.fn().mockRejectedValue(Error('Refresh')),
+		openSidebarPage: vi.fn().mockReturnValue(false),
 		goto: vi.fn()
 	};
 	const run = caller('Sidebar.svelte', c);

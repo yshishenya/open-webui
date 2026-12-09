@@ -48,14 +48,16 @@ const rig = () => {
 		remove = vi.fn(async () => true),
 		get = vi.fn(async () => ({ ...item }));
 	const context = {
-		AbortController,
+		structuredClone,
+				AbortController,
 		Error,
 		Blob,
 		setTimeout,
 		clearTimeout,
 		dayjs: { extend: () => undefined },
 		relativeTime: {},
-		getContext: () => ({}),
+		getPageContext: () => ({ goto: context.goto }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: {
 			t: (s: string, v?: { count: number }) => (v ? s.replace('{{count}}', String(v.count)) : s)
 		},
@@ -352,25 +354,31 @@ it.each(['refused', 'null', 'accepted'])(
 	'only confirms an accepted permission update: %s',
 	async (mode) => {
 		const source = readFileSync(
-			process.env.TOOLKIT_SOURCE ?? 'src/lib/components/workspace/Tools/ToolkitEditor.svelte',
+			process.env.TOOLKIT_SOURCE ?? 'src/lib/components/workspace/Tools/ToolEditor.svelte',
 			'utf8'
 		);
 		const fn = source.match(/onChange=\{(async \(\) => \{[\s\S]*?)\}\n\/>/)![1];
 		const error = vi.fn(),
 			success = vi.fn();
-		const run = runInNewContext(`(${fn})`, {
-			edit: true,
-			id: 'id',
-			accessGrants: [],
-			localStorage: { token: 'token' },
-			$i18n: { t: (s: string) => s },
-			Error,
-			toast: { error, success },
-			updateToolAccessGrants: async () => {
-				if (mode === 'refused') throw Error('refused');
-				return mode === 'null' ? null : {};
+		const run = runInNewContext(
+			ts.transpileModule(`(${fn})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } })
+				.outputText,
+			{
+				edit: true,
+				structuredClone,
+				id: 'id',
+				accessGrants: [],
+				savedAccessGrants: [],
+				localStorage: { token: 'token' },
+				$i18n: { t: (s: string) => s },
+				Error,
+				toast: { error, success },
+				updateToolAccessGrants: async () => {
+					if (mode === 'refused') throw Error('refused');
+					return mode === 'null' ? null : {};
+				}
 			}
-		}) as () => Promise<void>;
+		) as () => Promise<void>;
 		await run();
 		expect(success).toHaveBeenCalledTimes(mode === 'accepted' ? 1 : 0);
 		expect(error).toHaveBeenCalledTimes(mode === 'accepted' ? 0 : 1);

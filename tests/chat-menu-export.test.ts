@@ -6,12 +6,23 @@ import { expect, it, vi } from 'vitest';
 import { convertMessagesToHistory, createMessagesList } from '../src/lib/utils';
 import { getOutputText } from '../src/lib/components/chat/Messages/structuredOutput';
 import { getChatExportText } from '../src/lib/utils/airis/chat-export';
+import { saveChatPdf } from '../src/lib/utils/pdf';
 import type { SavedChat } from '../src/lib/utils/airis/frontend-contracts';
 
 vi.hoisted(() => {
 	vi.stubGlobal('APP_VERSION', 'test');
 	vi.stubGlobal('APP_BUILD_HASH', 'test');
 });
+
+const pdf = vi.hoisted(() => ({ capture: vi.fn(), addImage: vi.fn(), save: vi.fn() }));
+vi.mock('html2canvas-pro', () => ({ default: pdf.capture }));
+vi.mock('jspdf', () => ({
+	default: class {
+		addImage = pdf.addImage;
+		addPage = vi.fn();
+		save = pdf.save;
+	}
+}));
 
 const menus = ['Sidebar/ChatMenu', 'Navbar/Menu'];
 const record = (): SavedChat => ({
@@ -78,41 +89,32 @@ for (const menu of menus) {
 					? ''
 					: '<div id="full-messages-container"><div class="message-listitem">Вопрос — Ответ</div></div>';
 			const count = document.body.children.length;
-			const toast = { error: vi.fn() };
-			const save = vi.fn(() => {
+			vi.clearAllMocks();
+			pdf.save.mockImplementation(() => {
 				if (failure === 'save') throw new Error('save failed');
 			});
-			const canvas = { width: 1600, height: 2400 };
-			const capture = vi.fn(async (node: HTMLElement) => {
+			vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+				top: 0,
+				bottom: 2262,
+				height: 2262,
+				width: 800,
+				left: 0,
+				right: 800,
+				x: 0,
+				y: 0,
+				toJSON: () => ({})
+			});
+			const canvas = { width: 1600, height: 2400, toDataURL: () => 'data:image/jpeg;base64,TEST' };
+			pdf.capture.mockImplementation(async (node: HTMLElement) => {
 				expect(document.body.contains(node)).toBe(true);
 				expect(node.textContent).toBe('Вопрос — Ответ');
 				if (failure === 'capture') throw new Error('capture failed');
 				return canvas;
 			});
-			const drawImage = vi.fn();
-			const page = {
-				getContext: () => (failure === 'context' ? null : { drawImage }),
-				toDataURL: () => 'data:image/jpeg;base64,TEST'
-			};
-			const doc = {
-				getElementById: document.getElementById.bind(document),
-				documentElement: document.documentElement,
-				body: document.body,
-				createElement: () => page
-			};
-			const modules = {
-				pdf: {
-					default: class {
-						save = save;
-						addImage = vi.fn();
-						addPage = vi.fn();
-					}
-				},
-				canvas: { default: capture }
-			};
-			const code = initializer(menu, 'downloadPdf')
-				.replace("import('jspdf')", 'Promise.resolve(modules.pdf)')
-				.replace("import('html2canvas-pro')", 'Promise.resolve(modules.canvas)');
+			pdf.addImage.mockImplementation(() => {
+				if (failure === 'context') throw new Error('PDF image rejected');
+			});
+			const code = initializer(menu, 'downloadPdf');
 			const handler = run<{ downloadPdf: () => Promise<void>; state: () => boolean }>(
 				`let showFullMessages = false; const downloadPdf = ${code}; ({downloadPdf, state: () => showFullMessages})`,
 				{
@@ -120,24 +122,22 @@ for (const menu of menus) {
 					chat: record(),
 					getChatById: async () => record(),
 					localStorage: { token: 'test' },
-					modules,
 					$settings: { stylizedPdfExport: true },
 					tick: async () => {},
-					requestAnimationFrame: (fn: FrameRequestCallback) => fn(0),
-					document: doc,
-					toast,
-					$i18n: { t: (text: string) => text },
-					console: { error: vi.fn() }
+					saveChatPdf,
+					document
 				}
 			);
-			await handler.downloadPdf();
+			const download = handler.downloadPdf();
+			if (failure === 'none') await download;
+			else await expect(download).rejects.toThrow();
 			expect(handler.state()).toBe(false);
 			expect(document.body.children.length).toBe(count);
 			if (failure === 'none') {
-				expect(save).toHaveBeenCalledWith('chat-Разговор.pdf');
-				expect(drawImage).toHaveBeenCalledTimes(2);
-				expect(toast.error).not.toHaveBeenCalled();
-			} else expect(toast.error).toHaveBeenCalledTimes(1);
+				expect(pdf.save).toHaveBeenCalledWith('chat-Разговор.pdf');
+				expect(pdf.capture).toHaveBeenCalledTimes(2);
+			}
+			vi.restoreAllMocks();
 		});
 	}
 }

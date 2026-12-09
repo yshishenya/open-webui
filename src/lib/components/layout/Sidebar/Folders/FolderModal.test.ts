@@ -12,10 +12,18 @@ vi.mock('$lib/stores', async () => {
 	const { readable } = await import('svelte/store');
 	return {
 		user: readable({ role: 'user', permissions: { chat: { system_prompt: false } } }),
-		config: readable({ features: {} })
+		config: readable({ features: {} }),
+		baseModels: readable([]),
+		shortCodesToEmojis: readable({}),
+		machines: readable([]),
+		models: readable([]),
+		settings: readable({})
 	};
 });
 vi.mock('$lib/components/workspace/Models/Knowledge.svelte', async () => ({
+	default: (await import('$lib/components/common/Spinner.svelte')).default
+}));
+vi.mock('$lib/components/chat/ModelSelector/Selector.svelte', async () => ({
 	default: (await import('$lib/components/common/Spinner.svelte')).default
 }));
 vi.mock('svelte/transition', () => ({ fade: () => ({ duration: 0 }) }));
@@ -93,7 +101,7 @@ describe('FolderModal loading', () => {
 		api.load.mockReturnValueOnce(pending.promise);
 		mount({ folderId: 'a', edit: true });
 		await tick();
-		expect(input().matches(':disabled')).toBe(true);
+		expect(input().closest('form')?.inert).toBe(true);
 		expect(
 			document.querySelector<HTMLButtonElement>('button[type="submit"]')?.matches(':disabled')
 		).toBe(true);
@@ -101,7 +109,7 @@ describe('FolderModal loading', () => {
 		expect(api.submit).not.toHaveBeenCalled();
 		pending.resolve(folder('Existing'));
 		await vi.waitFor(() => expect(input().value).toBe('Existing'));
-		expect(input().matches(':disabled')).toBe(false);
+		expect(input().closest('form')?.inert).toBe(false);
 		expect(document.activeElement).toBe(input());
 		input().value = 'Renamed';
 		input().dispatchEvent(new Event('input', { bubbles: true }));
@@ -109,10 +117,27 @@ describe('FolderModal loading', () => {
 		expect(api.submit).toHaveBeenCalledOnce();
 		expect(api.submit).toHaveBeenCalledWith({
 			name: 'Renamed',
-			meta: { icon: 'grinning' },
-			data: { system_prompt: 'Keep me', files: [] },
+			meta: { icon: 'grinning', background_image_url: null },
+			data: { description: '', model_ids: [], machine_id: null, working_directory: null, system_prompt: 'Keep me', files: [] },
 			parent_id: undefined
 		});
+	});
+	it.each([
+		[{ terminal_id: 'old' }, 'old', '/project'],
+		[{ terminal_id: 'old', machine_id: 'current' }, 'current', '/project'],
+		[{ terminal_id: 'old', machine_id: null }, null, null]
+	] as const)('preserves the effective machine when saving folder data %j', async (ids, machine, directory) => {
+		const existing = folder('Existing');
+		api.load.mockResolvedValueOnce({
+			...existing,
+			data: { ...existing.data, ...ids, working_directory: '/project' }
+		});
+		mount({ folderId: 'a', edit: true });
+		await vi.waitFor(() => expect(input().value).toBe('Existing'));
+		await submit();
+		expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({
+			data: expect.objectContaining({ machine_id: machine, working_directory: directory })
+		}));
 	});
 	it('ignores an earlier response after the selected folder changes', async () => {
 		const old = deferred();
@@ -178,7 +203,7 @@ describe('FolderModal loading', () => {
 		mounted?.$set({ show: true, parentId: 'parent-b' });
 		await tick();
 		expect(input().value).toBe('');
-		expect(input().matches(':disabled')).toBe(false);
+		expect(input().closest('form')?.inert).toBe(false);
 		input().value = 'New';
 		input().dispatchEvent(new Event('input', { bubbles: true }));
 		await submit();
@@ -186,8 +211,8 @@ describe('FolderModal loading', () => {
 		expect(api.submit).toHaveBeenCalledOnce();
 		expect(api.submit).toHaveBeenCalledWith({
 			name: 'New',
-			meta: { background_image_url: null },
-			data: { system_prompt: '', files: [] },
+			meta: { icon: '', background_image_url: null },
+			data: { description: '', model_ids: [], machine_id: null, working_directory: null, system_prompt: '', files: [] },
 			parent_id: 'parent-b'
 		});
 	});
@@ -204,7 +229,7 @@ describe('FolderModal loading', () => {
 			await submit();
 			await settleLoad();
 			expect(input().value).toBe('Unsaved draft');
-			expect(input().matches(':disabled')).toBe(false);
+			expect(input().closest('form')?.inert).toBe(false);
 			expect(api.error).toHaveBeenCalledTimes(failure === 'rejected' ? 1 : 0);
 			await submit();
 			await settleLoad();
@@ -225,7 +250,7 @@ describe('FolderModal loading', () => {
 		await submit();
 		await submit();
 		expect(api.submit).toHaveBeenCalledOnce();
-		expect(input().matches(':disabled')).toBe(true);
+		expect(input().closest('form')?.inert).toBe(true);
 		mounted?.$set({ show: false });
 		await tick();
 		mounted?.$set({ show: true, folderId: 'b' });
@@ -233,7 +258,7 @@ describe('FolderModal loading', () => {
 		resolve(true);
 		await settleLoad();
 		expect(input().value).toBe('Existing');
-		expect(input().matches(':disabled')).toBe(false);
+		expect(input().closest('form')?.inert).toBe(false);
 	});
 	const imageInput = (): HTMLInputElement => {
 		const node = document.querySelector<HTMLInputElement>('#folder-background-image-input');
@@ -269,7 +294,7 @@ describe('FolderModal loading', () => {
 			await chooseImage(null);
 			await submit();
 			expect(errors).toEqual([]);
-			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning' });
+			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning', background_image_url: null });
 		} finally {
 			window.removeEventListener('error', capture);
 		}
@@ -297,7 +322,7 @@ describe('FolderModal loading', () => {
 			else completeRead(readers[0], null);
 			await submit();
 			expect(api.error).toHaveBeenCalledWith('Failed to upload file.');
-			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning' });
+			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning', background_image_url: null });
 		}
 	);
 	it.each(['different-folder', 'reopen', 'destroy'])(
@@ -319,7 +344,7 @@ describe('FolderModal loading', () => {
 			await settleLoad();
 			completeRead(readers[0], 'data:image/png;base64,b2xk');
 			await submit();
-			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning' });
+			expect(api.submit.mock.calls[0][0].meta).toEqual({ icon: 'grinning', background_image_url: null });
 		}
 	);
 	it('keeps the latest selected image when reads finish out of order', async () => {

@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { createInstance } from 'i18next';
 import { mount, tick, unmount } from 'svelte';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { beforeEach, expect, it, vi } from 'vitest';
 import NotebookView from '$lib/components/chat/FileNav/NotebookView.svelte';
 import Navbar from '$lib/components/chat/Navbar.svelte';
-import { mobile, temporaryChatEnabled, chatId, user, showControls, settings } from '$lib/stores';
+import {
+	mobile,
+	temporaryChat,
+	chatId,
+	user,
+	showTabs,
+	settings,
+	selectedMachineId,
+	showSidebar
+} from '$lib/stores';
 import { DEFAULT_PERMISSIONS } from '$lib/constants/permissions';
 
 const api = vi.hoisted(() => {
@@ -13,16 +22,15 @@ const api = vi.hoisted(() => {
 	vi.stubGlobal('APP_BUILD_HASH', 'test');
 	return { start: vi.fn(), execute: vi.fn(), stop: vi.fn(), highlight: vi.fn() };
 });
-vi.mock('$lib/apis/terminal', () => ({
+vi.mock('$lib/apis/machines', () => ({
 	createNotebookSession: api.start,
 	executeNotebookCell: api.execute,
 	stopNotebookSession: api.stop
 }));
 vi.mock('shiki', () => ({ codeToHtml: api.highlight }));
 vi.mock('$lib/components/chat/FileNav/CellEditor.svelte', () => ({ default: () => ({}) }));
-vi.mock('$lib/components/chat/ShareChatModal.svelte', () => ({ default: () => ({}) }));
 vi.mock('$lib/components/airis/HeaderBillingAccess.svelte', () => ({ default: () => ({}) }));
-vi.mock('$lib/components/layout/Navbar/Menu.svelte', () => ({ default: () => ({}) }));
+vi.mock('$lib/components/tasks/TaskChip.svelte', () => ({ default: () => ({}) }));
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { page: writable({ url: new URL('http://localhost/') }) };
@@ -37,9 +45,11 @@ beforeEach(() => {
 	api.stop.mockResolvedValue({ success: true });
 	settings.set({});
 	mobile.set(false);
-	temporaryChatEnabled.set(false);
+	temporaryChat.set(false);
 	chatId.set('');
-	showControls.set(false);
+	showTabs.set(false);
+	selectedMachineId.set(null);
+	showSidebar.set(false);
 	user.set({
 		id: 'user',
 		name: 'Tester',
@@ -120,13 +130,19 @@ it('preserves markdown edit cancellation and updates real cell output using the 
 			}
 		]
 	});
+	const machine = {
+		selector: 'machine-1',
+		baseUrl: 'https://machine.test',
+		key: 'test-key',
+		system: false,
+		context: { chatId: 'chat-1', modelId: null }
+	};
 	const component = mount(NotebookView, {
 		target: element,
 		context: await context(),
 		props: {
 			notebook: notebook(),
-			baseUrl: 'https://terminal.test',
-			apiKey: 'test-key',
+			target: machine,
 			filePath: '/test.ipynb'
 		}
 	});
@@ -150,22 +166,16 @@ it('preserves markdown edit cancellation and updates real cell output using the 
 			expect(element.querySelector('.nb-output-html p')?.textContent).toBe('Новый ответ')
 		);
 		expect(api.start).toHaveBeenCalledTimes(1);
-		expect(api.start).toHaveBeenCalledWith('https://terminal.test', 'test-key', '/test.ipynb');
+		expect(api.start).toHaveBeenCalledWith(machine, '/test.ipynb');
 		expect(api.execute).toHaveBeenCalledTimes(1);
-		expect(api.execute).toHaveBeenCalledWith(
-			'https://terminal.test',
-			'test-key',
-			'session',
-			1,
-			'print(1)'
-		);
+		expect(api.execute).toHaveBeenCalledWith(machine, 'session', 1, 'print(1)');
 		expect(element.querySelector('[onload]')).toBeNull();
 		expect(element.textContent).toContain('[7]');
 	} finally {
 		await unmount(component);
 		element.remove();
 	}
-	expect(api.stop).toHaveBeenCalledWith('https://terminal.test', 'test-key', 'session');
+	expect(api.stop).toHaveBeenCalledWith(machine, 'session');
 });
 
 it('cleans prepared highlighter HTML at the same DOM boundary as markdown and output', async () => {
@@ -189,7 +199,7 @@ it('cleans prepared highlighter HTML at the same DOM boundary as markdown and ou
 	}
 });
 
-it('keeps navbar new-chat, controls and temporary-save callbacks and permission gating', async () => {
+it('keeps navbar new-chat, tabs and temporary-save callbacks', async () => {
 	mobile.set(true);
 	const element = target(),
 		initNewChat = vi.fn(),
@@ -202,23 +212,20 @@ it('keeps navbar new-chat, controls and temporary-save callbacks and permission 
 			history: { currentId: 'message' },
 			initNewChat,
 			onSaveTempChat,
-			archiveChatHandler: vi.fn(),
-			deleteChatHandler: vi.fn(),
-			moveChatHandler: vi.fn()
+			deleteChatHandler: vi.fn()
 		}
 	});
 	try {
-		element.querySelector<HTMLButtonElement>('#new-chat-button')?.click();
+		expect(element.querySelector('h1')?.textContent?.trim()).toBe('Разговор');
+		element.querySelector<HTMLButtonElement>('nav button[aria-label="New Chat"]')?.click();
 		expect(initNewChat).toHaveBeenCalledTimes(1);
-		element.querySelector<HTMLButtonElement>('button[aria-label="Controls"]')?.click();
+		const toggle = element.querySelector<HTMLButtonElement>('button[aria-label="Tabs"]');
+		expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+		toggle?.click();
 		await tick();
-		let controls = false;
-		const unsubscribe = showControls.subscribe((value) => {
-			controls = value;
-		});
-		unsubscribe();
-		expect(controls).toBe(true);
-		temporaryChatEnabled.set(true);
+		expect(get(showTabs)).toBe(true);
+		expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+		temporaryChat.set(true);
 		await tick();
 		element.querySelector<HTMLButtonElement>('#save-temporary-chat-button')?.click();
 		expect(onSaveTempChat).toHaveBeenCalledTimes(1);
@@ -228,13 +235,50 @@ it('keeps navbar new-chat, controls and temporary-save callbacks and permission 
 						...value,
 						permissions: {
 							...value.permissions,
-							chat: { ...value.permissions.chat, controls: false }
+							chat: { ...value.permissions.chat, temporary: false }
 						}
 					}
 				: value
 		);
 		await tick();
-		expect(element.querySelector('button[aria-label="Controls"]')).toBeNull();
+		expect(element.querySelector('#save-temporary-chat-button')).toBeNull();
+	} finally {
+		await unmount(component);
+		element.remove();
+	}
+});
+
+it('shows Tabs for a selected machine in an empty chat without side-chat permission', async () => {
+	user.update(
+		(value) =>
+			value && {
+				...value,
+				permissions: { ...value.permissions, chat: { ...value.permissions.chat, side_chat: false } }
+			}
+	);
+	const element = target();
+	const component = mount(Navbar, {
+		target: element,
+		context: await context(),
+		props: {
+			chat: null,
+			history: { currentId: null },
+			initNewChat: vi.fn(),
+			onSaveTempChat: vi.fn(),
+			deleteChatHandler: vi.fn()
+		}
+	});
+	try {
+		const toggle = () => element.querySelector<HTMLButtonElement>('button[aria-label="Tabs"]');
+		expect(toggle()).toBeNull();
+		selectedMachineId.set('machine-1');
+		await tick();
+		toggle()?.click();
+		await tick();
+		expect(get(showTabs)).toBe(true);
+		selectedMachineId.set(null);
+		await tick();
+		expect(toggle()).toBeNull();
 	} finally {
 		await unmount(component);
 		element.remove();

@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import { writable } from 'svelte/store';
 import { expect, it, vi } from 'vitest';
 import Collapsible from '../src/lib/components/common/Collapsible.svelte';
+import { loadDayjsLocale } from '$lib/dayjs';
 import russian from '../src/lib/i18n/locales/ru-RU/translation.json';
 
 it.each([
@@ -41,6 +42,7 @@ it.each([
 		});
 		const target = document.createElement('div');
 		document.body.append(target);
+		await loadDayjsLocale(i18n.language);
 		const attributes = Object.freeze({ type: type ?? 'reasoning', done: done ?? 'true', duration });
 		const component = mount(Collapsible, {
 			target,

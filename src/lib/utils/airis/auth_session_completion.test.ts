@@ -22,6 +22,10 @@ const loadHandler = async (socket: { emit: ReturnType<typeof vi.fn> } | null) =>
 	).outputText;
 	const deps = {
 		$socket: socket,
+		window: {},
+		sessionStorage: { getItem: vi.fn(() => null) },
+		mfaChallenge: null,
+		pendingApproval: false,
 		mode: 'signin',
 		trackEvent: vi.fn(),
 		analyticsSource: () => 'test',

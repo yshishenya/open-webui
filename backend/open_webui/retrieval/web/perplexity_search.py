@@ -2,7 +2,7 @@ import logging
 
 import requests
 from open_webui.env import VERSION
-from open_webui.retrieval.web.main import SearchResult
+from open_webui.retrieval.web.main import SearchResult, get_filtered_results
 from open_webui.utils.headers import include_user_info_headers
 
 log = logging.getLogger(__name__)
@@ -52,11 +52,12 @@ def search_perplexity_search(
 
         # Make the API request
         response = requests.request('POST', url, json=payload, headers=headers)
+        response.raise_for_status()
         # Parse the JSON response
         json_response = response.json()
 
         # Extract citations from the response
-        results = json_response.get('results', [])
+        results = get_filtered_results(json_response.get('results', []), filter_list)
 
         return [
             SearchResult(link=result['url'], title=result['title'], snippet=result['snippet']) for result in results
@@ -64,4 +65,4 @@ def search_perplexity_search(
 
     except Exception as e:
         log.error(f'Error searching with Perplexity Search API: {e}')
-        return []
+        raise

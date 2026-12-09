@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { AudioQueue } from '$lib/utils/audio';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+beforeEach(() => {
+	vi.stubGlobal('document', new EventTarget());
+});
 const rig = () => {
 	class Audio extends EventTarget {
 		paused = true;
@@ -24,12 +27,13 @@ const rig = () => {
 	}
 	const audio = new Audio();
 	const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-	const queue = new AudioQueue(audio as unknown as HTMLAudioElement);
+	const queue = new AudioQueue(audio as unknown as HTMLAudioElement, () => true);
 	queue.setId('message');
 	return { audio, queue, revoke };
 };
 afterEach((): void => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 it('releases completed and queued blob URLs on natural end and stop', () => {

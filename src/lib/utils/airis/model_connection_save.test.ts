@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Settings } from '$lib/stores';
 import { getOpenAIConfig, updateOpenAIConfig, verifyOpenAIConnection } from '$lib/apis/openai';
 import { getOllamaConfig, updateOllamaConfig, verifyOllamaConnection } from '$lib/apis/ollama';
+import { normalizeTags } from '$lib/utils/tags';
 import { parseConnectionHeaders } from './model_connection_request';
 
 vi.mock('$lib/constants', () => ({
@@ -16,7 +17,6 @@ vi.mock('$lib/constants', () => ({
 }));
 
 const modalPath = 'src/lib/components/AddConnectionModal.svelte';
-const userPath = 'src/lib/components/chat/Settings/Connections.svelte';
 const adminPath = 'src/lib/components/admin/Settings/Connections.svelte';
 const connection = { url: 'https://fixture.invalid/v1', key: 'fixture', config: { enable: true } };
 const directConfig = () => ({
@@ -71,6 +71,9 @@ const run = <T>(
 		setTimeout,
 		clearTimeout,
 		parseConnectionHeaders,
+		normalizeTags,
+		personalUiSettings: {},
+		mergeUiSettings: (defaults: object, personal: object) => ({ ...defaults, ...personal }),
 		getContext: () => ({}),
 		$i18n: { t: (s: string) => s },
 		onMount: (fn: () => unknown) => mount.push(fn),
@@ -94,15 +97,14 @@ const run = <T>(
 		updateOllamaConfig: vi.fn(async (_token: string, payload: object) => payload),
 		setConnectionsConfig: vi.fn(),
 		updateUserSettings: vi.fn(async () => ({ ui: {} })),
-		getModels: vi.fn(async () => []),
 		getOpenAIModels: vi.fn(),
-		saveSettings: vi.fn(async () => {}),
 		console: { log: vi.fn(), error: vi.fn() },
 		onSubmit: vi.fn<[typeof connection], Promise<boolean | void>>(async () => {}),
 		onDelete: vi.fn<[], Promise<boolean | void>>(async () => {}),
 		show: true,
 		edit: false,
 		ollama: false,
+		responses: false,
 		direct: false,
 		azure: false,
 		connection: null,
@@ -128,13 +130,6 @@ type ModalRig = {
 	close: () => void;
 	state: () => { loading: boolean; show: boolean; url: string; key: string };
 };
-type UserRig = {
-	editConnectionHandler: (idx: number, c: typeof connection) => Promise<boolean>;
-	deleteConnectionHandler: (idx: number) => Promise<boolean>;
-	addConnectionHandler: (c: typeof connection) => Promise<boolean | void>;
-	updateHandler: () => Promise<boolean | void>;
-	state: () => ReturnType<typeof directConfig>;
-};
 type AdminRig = {
 	editOpenAIConnectionHandler: (idx: number, c: typeof connection) => Promise<boolean>;
 	editOllamaConnectionHandler: (idx: number, c: typeof connection) => Promise<boolean>;
@@ -150,11 +145,6 @@ const modal = () =>
 	run<ModalRig>(
 		modalPath,
 		`({submitHandler,deleteHandler,verifyHandler,init,close:()=>{show=false;},setHeaders:s=>{headers=s;},setUrl:s=>{url=s;},state:()=>({loading,show,url,key})})`
-	);
-const user = () =>
-	run<UserRig>(
-		userPath,
-		'({addConnectionHandler,editConnectionHandler,deleteConnectionHandler,updateHandler,state:()=>config})'
 	);
 const admin = () =>
 	run<AdminRig>(
@@ -216,15 +206,21 @@ it('editing legacy connection without config is safe', () => {
 	expect(() => rig.api.init()).not.toThrow();
 	expect(rig.api.state().url).toBe('old');
 });
-it('rejected direct add does not mutate shared settings or local list', async () => {
-	const { api, context, mount } = user();
-	await mount[0]();
-	const before = structuredClone(context.$settings.directConnections);
-	context.saveSettings.mockRejectedValueOnce(new Error('fixture failure'));
-	await api.addConnectionHandler(connection).catch(() => {});
-	expect(context.$settings.directConnections).toEqual(before);
-	expect(api.state()).toEqual(before);
-});
+it.each([true, false])(
+	'refreshes models with stored direct connections only when enabled (%s)',
+	async (enabled) => {
+		const r = run<{ getModels: () => Promise<unknown> }>(adminPath, '({getModels})', {
+			$config: { features: { enable_direct_connections: enabled } }
+		});
+		await r.api.getModels();
+		expect(r.context._getModels).toHaveBeenCalledWith(
+			'fixture',
+			enabled ? directConfig() : null,
+			false,
+			true
+		);
+	}
+);
 it.each(['OpenAI', 'Ollama'])(
 	'rejected admin %s add returns failure and preserves lists',
 	async (provider) => {
@@ -290,22 +286,14 @@ it('destroy aborts verification and prevents late success toast', async () => {
 	expect(context.toast.success).not.toHaveBeenCalled();
 	expect(context.toast.error).not.toHaveBeenCalled();
 });
-it('direct edit/delete persist aligned snapshots; rejected delete preserves list', async () => {
-	const { api, context, mount } = user();
-	await mount[0]();
-	expect(await api.addConnectionHandler(connection)).toBe(true);
-	expect(await api.editConnectionHandler(0, connection)).toBe(true);
-	const before = structuredClone(api.state());
-	context.saveSettings.mockRejectedValueOnce(new Error('fixture'));
-	expect(await api.deleteConnectionHandler(0)).toBe(false);
-	expect(api.state()).toEqual(before);
-	expect(await api.deleteConnectionHandler(0)).toBe(true);
-	expect(api.state()).toMatchObject({
-		OPENAI_API_BASE_URLS: [connection.url],
-		OPENAI_API_KEYS: ['fixture'],
-		OPENAI_API_CONFIGS: { '0': connection.config }
-	});
-	expect(context.$settings.directConnections).toEqual(directConfig());
+it('initializes a new Responses-compatible connection with the selected protocol', () => {
+	const r = run<{ init: () => void; protocol: () => string }>(
+		modalPath,
+		'({init,protocol:()=>apiType})',
+		{ responses: true }
+	);
+	r.api.init();
+	expect(r.api.protocol()).toBe('responses');
 });
 it.each(['OpenAI', 'Ollama'])(
 	'admin %s edit/delete preserve list on failure and reindex after success',
@@ -344,8 +332,7 @@ it.each(['OpenAI', 'Ollama'])(
 );
 it.each([
 	'admin/Settings/Connections/OpenAIConnection',
-	'admin/Settings/Connections/OllamaConnection',
-	'chat/Settings/Connections/Connection'
+	'admin/Settings/Connections/OllamaConnection'
 ])('%s wrapper awaits result before publishing changes', async (path) => {
 	const rig = run<{
 		submitConnection: (c: typeof connection) => Promise<boolean>;
@@ -364,7 +351,7 @@ it.each([
 	expect(await rig.api.submitConnection(connection)).toBe(true);
 	expect(rig.api.state().url).toBe(connection.url);
 });
-it('shared settings persist before publishing and keep success on model refresh failure', async () => {
+it('shared settings publish the confirmed direct connections only after persistence', async () => {
 	const rig = run<{ saveSettings: (s: Partial<Settings>) => Promise<void> }>(
 		'src/lib/components/chat/SettingsModal.svelte',
 		'({saveSettings})',
@@ -376,13 +363,18 @@ it('shared settings persist before publishing and keep success on model refresh 
 		'fixture'
 	);
 	expect(rig.context.settings.set).not.toHaveBeenCalled();
-	expect(rig.context.getModels).not.toHaveBeenCalled();
+	expect(rig.context.$settings.directConnections).toEqual(directConfig());
 	expect(rig.context.console.log).not.toHaveBeenCalled();
-	rig.context.getModels.mockRejectedValueOnce(new Error('fixture refresh'));
-	await expect(
-		rig.api.saveSettings({ directConnections: directConfig() })
-	).resolves.toBeUndefined();
-	expect(rig.context.settings.set).toHaveBeenCalledTimes(1);
+	const draft = directConfig();
+	const confirmed = { ...directConfig(), OPENAI_API_BASE_URLS: ['canonical'] };
+	rig.context.updateUserSettings.mockResolvedValueOnce({ ui: { directConnections: confirmed } });
+	const pending = rig.api.saveSettings({ directConnections: draft });
+	draft.OPENAI_API_BASE_URLS[0] = 'subsequent edit';
+	await pending;
+	expect(rig.context.updateUserSettings).toHaveBeenLastCalledWith('fixture', {
+		ui: { directConnections: directConfig() }
+	});
+	expect(rig.context.settings.set.mock.calls).toEqual([[{ directConnections: confirmed }]]);
 });
 const apiCalls: [string, () => Promise<unknown>][] = [
 	['OpenAI read', () => getOpenAIConfig('fixture')],

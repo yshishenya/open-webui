@@ -1,20 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { config } from '$lib/stores';
 	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 
-	import Functions from '$lib/components/admin/Functions.svelte';
-	let enabled = false;
-
+	// The admin pages moved into Settings.
 	onMount(() => {
-		if (!$config?.features?.enable_plugins) {
-			void goto('/admin', { replaceState: true });
-			return;
-		}
-		enabled = true;
+		goto('/settings/admin/functions', { replaceState: true });
 	});
 </script>
-
-{#if enabled}
-	<Functions />
-{/if}

@@ -1,8 +1,14 @@
-<script>
-	import { getContext, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+<script lang="ts">
 
-	const i18n = getContext('i18n');
+	import { getContext, tick } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { beforeNavigate } from '$app/navigation';
+	import VersionDiff from '$lib/components/workspace/common/VersionDiff.svelte';
+	import FunctionHistory from './FunctionHistory.svelte';
+	import { getFunctionHistoryDiff, type FunctionRecord, type FunctionMeta, type FunctionHistoryEntry, type FunctionSnapshot, type FunctionHistoryDiff } from '$lib/apis/functions';
+	import { getErrorMessage } from '$lib/utils/airis/error_message';
+
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	import { extractFrontmatter, formatSkillName, nameToId } from '$lib/utils';
 	import CodeEditor from '$lib/components/common/CodeEditor.svelte';
@@ -10,38 +16,117 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import ChevronLeft from '$lib/components/icons/ChevronLeft.svelte';
+	import LanguageModeSelect from '$lib/components/common/LanguageModeSelect.svelte';
+	import LocalizedField from '$lib/components/common/LocalizedField.svelte';
+	import PluginTranslations from '$lib/components/workspace/common/PluginTranslations.svelte';
+	import { pruneEmptyLocaleEntries } from '$lib/utils/localizedContent';
+	let locale = '';
+	$: warning = [
+		$i18n.t('Warning:'),
+		$i18n.t('Functions can execute arbitrary code.'),
+		$i18n.t('Only install functions from sources you trust.')
+	].join(' ');
 
-	let formElement = null;
+	let formElement: HTMLFormElement | null = null;
 	let loading = false;
 	let showConfirm = false;
 
-	/** @type {(value: import('$lib/apis/functions').FunctionForm) => void | Promise<void>} */
-	export let onSave = async () => {};
+	export let onSave: (value: import('$lib/apis/functions').FunctionForm) => Promise<boolean | void | import('$lib/apis/functions').FunctionRecord | null> = async () => {};
 
 	export let edit = false;
 	export let clone = false;
 
 	export let id = '';
+	export let version_id: string | null = null;
+	export let onProduction: (resource: FunctionRecord) => Promise<void> = async () => {};
+	export let onBack: () => void = () => {};
+	let selected: (FunctionHistoryEntry & {snapshot: FunctionSnapshot}) | null = null;
+	let selecting = false;
+	let promoting = false;
+	let historyControl: { requestPromotion: () => void };
+	let commitMessage = '';
+	let comparison: FunctionHistoryDiff | null = null;
+	let comparing = false;
+	let comparisonRequest = 0;
+	let comparisonSelection: string | null | undefined = null;
+	$: if (selected?.id !== comparisonSelection) {
+		comparisonSelection = selected?.id;
+		comparison = null;
+		comparing = false;
+		comparisonRequest++;
+	}
+	const compareToCurrent = async () => {
+		if (!selected || !version_id || comparing) return;
+		const request = ++comparisonRequest;
+		comparing = true;
+		try {
+			const result = await getFunctionHistoryDiff(localStorage.token, id, selected.id, version_id);
+			if (request === comparisonRequest) comparison = result;
+		} catch (error) {
+			if (request === comparisonRequest) toast.error(getErrorMessage(error));
+		} finally {
+			if (request === comparisonRequest) comparing = false;
+		}
+	};
+	const applyProduction = async (resource: FunctionRecord) => {
+		name = resource.name;
+		meta = { ...structuredClone(resource.meta), description: resource.meta.description ?? '' };
+		content = resource.content;
+		_content = content;
+		version_id = resource.version_id ?? null;
+		commitMessage = '';
+		comparison = null;
+		savedDraft = draftSnapshot(id, name, meta, content);
+	};
+	const productionHandler = async (resource: FunctionRecord) => {
+		await applyProduction(resource);
+		try {
+			await onProduction(resource);
+		} catch (error) {
+			toast.error(String(error));
+		}
+	};
 	export let name = '';
-	export let meta = {
+	/** @type {{description: string, i18n?: Record<string, Record<string, string>>, manifest?: {translations?: Record<string, Record<string, string>>}}} */
+	export let meta: {
+		description: string;
+		i18n?: Record<string, Record<string, string>>;
+		[key: string]: unknown;
+	} = {
 		description: ''
 	};
 	export let content = '';
 	let _content = '';
+	/** @param {string} id @param {string} name @param {Record<string, any>} meta @param {string} content */
+	const draftSnapshot = (id: string, name: string, meta: Partial<FunctionMeta>, content: string) =>
+		JSON.stringify({
+			id,
+			name,
+			meta: {
+				...meta,
+				manifest: undefined,
+				has_user_valves: undefined,
+				toggle: undefined,
+				i18n: pruneEmptyLocaleEntries(meta.i18n)
+			},
+			content
+		});
+	let savedDraft = draftSnapshot(id, name, meta, content);
+	$: draft = draftSnapshot(id, name, meta, _content);
+	$: changed = draft !== savedDraft;
+	$: dirty = changed || !!commitMessage;
+	const canLeave = () => !dirty || loading || window.confirm($i18n.t('Discard unsaved changes?'));
+	beforeNavigate(({ cancel }) => {
+		if (!canLeave()) cancel();
+	});
 
-	$: if (content) {
-		updateContent();
-	}
-
-	const updateContent = () => {
-		_content = content;
-	};
+	$: _content = content;
 
 	$: if (name && !edit && !clone) {
 		id = nameToId(name);
 	}
 
-	let codeEditor;
+	let codeEditor: CodeEditor;
 	let starterType = 'filter';
 	const filterBoilerplate = `"""
 title: Example Filter
@@ -80,7 +165,7 @@ class Filter:
         self.valves = self.Valves()
         pass
 
-    def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         # Modify the request body or validate it before processing by the chat completion API.
         # This function is the pre-processor for the API where various checks on the input can be performed.
         # It can also modify the request before sending it to the API.
@@ -99,7 +184,15 @@ class Filter:
 
         return body
 
-    def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def request(self, body: dict, __user__: Optional[dict] = None) -> dict:
+        # Modify the request body before each model/provider call.
+        print(f"request:{__name__}")
+        print(f"request:body:{body}")
+        print(f"request:user:{__user__}")
+
+        return body
+
+    async def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         # Modify or analyze the response body after processing by the API.
         # This function is the post-processor for the API, which can be used to modify the response
         # or perform additional checks and analytics.
@@ -142,7 +235,7 @@ class Event:
 	let boilerplate = filterBoilerplate;
 
 	/** @param {'filter' | 'event'} type */
-	const setStarterType = (type) => {
+	const setStarterType = (type: 'filter' | 'event') => {
 		starterType = type;
 		boilerplate = type === 'event' ? eventBoilerplate : filterBoilerplate;
 		content = boilerplate;
@@ -150,26 +243,43 @@ class Event:
 	};
 
 	/** @param {string} value */
-	const selectStarterType = (value) => {
+	const selectStarterType = (value: string) => {
 		setStarterType(value === 'event' ? 'event' : 'filter');
 	};
 
 	const saveHandler = async () => {
+		if (!name.trim() || !meta.description?.trim()) {
+			locale = '';
+			toast.error($i18n.t('Name and description are required'));
+			loading = false;
+			return;
+		}
 		loading = true;
 		try {
-			await onSave({
+			const submittedDraft = draftSnapshot(id, name, meta, content);
+			const saved = await onSave({
+				commit_message: commitMessage || null,
 				id,
 				name,
-				meta,
+				meta: { ...meta, i18n: pruneEmptyLocaleEntries(meta.i18n) },
 				content
 			});
+			if (saved) {
+				if (typeof saved === 'object' && saved.version_id && saved.content !== undefined) await applyProduction(saved);
+				else {
+					savedDraft = submittedDraft;
+					commitMessage = '';
+				}
+			}
 		} finally {
 			loading = false;
 		}
 	};
 
 	const submitHandler = async () => {
+		if (selected || selecting || promoting || loading || (edit && !changed)) return;
 		if (codeEditor) {
+			loading = true;
 			content = _content;
 			await tick();
 
@@ -193,6 +303,7 @@ class Event:
 		bind:this={formElement}
 		class="flex h-full min-h-0 min-w-0 flex-col"
 		on:submit|preventDefault={() => {
+			if (selected) return;
 			if (edit) {
 				submitHandler();
 			} else {
@@ -200,31 +311,67 @@ class Event:
 			}
 		}}
 	>
-		<button
-			class="mb-1 flex h-6 w-fit items-center gap-1 rounded-md text-xs text-gray-400 transition-colors duration-75 hover:text-gray-700 dark:text-gray-600 dark:hover:text-gray-300"
-			type="button"
-			on:click={() => {
-				goto('/admin/functions');
-			}}
-		>
-			<ChevronLeft className="size-3" strokeWidth="2" />
-			<span>{$i18n.t('Back')}</span>
-		</button>
-
-		<div class="flex shrink-0 items-start gap-2 pb-2 px-1">
-			<div class="min-w-0 flex-1">
-				<Tooltip content={$i18n.t('e.g. My Filter')} placement="top-start">
-					<input
-						class="w-full bg-transparent text-sm outline-hidden"
-						type="text"
-						placeholder={$i18n.t('Function Name')}
-						aria-label={$i18n.t('Function Name')}
-						bind:value={name}
-						required
+		<div class="flex shrink-0 items-center justify-between gap-2">
+			<div class="flex min-w-0 items-center gap-3">
+				<button
+					class="flex h-6 w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-md text-xs text-base-400 transition-colors duration-75 hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
+					type="button"
+					on:click={() => {
+						if (canLeave()) onBack();
+					}}
+				>
+					<ChevronLeft className="size-3" strokeWidth="2" />
+					<span>{$i18n.t('Back')}</span>
+				</button>
+				{#if edit && version_id}
+					<FunctionHistory
+						bind:this={historyControl}
+						resource={{ id, version_id }}
+						bind:selected
+						bind:selecting
+						bind:promoting
+						{dirty}
+						disabled={loading}
+						onProduction={productionHandler}
 					/>
+				{/if}
+			</div>
+			<div class="flex shrink-0 items-center gap-1 pe-0.5">
+				<LanguageModeSelect
+					bind:value={locale}
+					translatedLocales={Object.keys(
+						pruneEmptyLocaleEntries(selected ? selected.snapshot.meta.i18n : meta.i18n)
+					)}
+				/>
+			</div>
+		</div>
+
+		<div class="flex shrink-0 flex-col gap-2 pb-2 px-1 sm:flex-row sm:items-start">
+			<div class="min-w-0 w-full flex-1">
+				<Tooltip content={$i18n.t('e.g. My Filter')} placement="top-start">
+					{#if selected}
+						<LocalizedField
+							disabled
+							showControls={false}
+							placeholder={$i18n.t('Function Name')}
+							value={selected.snapshot.name}
+							translations={selected.snapshot.meta.i18n}
+							{locale}
+							required
+						/>
+					{:else}
+						<LocalizedField
+							placeholder={$i18n.t('Function Name')}
+							showControls={false}
+							bind:value={name}
+							bind:translations={meta.i18n}
+							{locale}
+							required
+						/>
+					{/if}
 				</Tooltip>
 
-				<div class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-gray-500">
+				<div class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-base-500">
 					{#if edit}
 						<div class="shrink-0 truncate font-mono" title={id}>
 							{id}
@@ -236,7 +383,7 @@ class Event:
 							placement="top-start"
 						>
 							<input
-								class="w-full bg-transparent font-mono outline-hidden disabled:text-gray-500"
+								class="w-full bg-transparent font-mono outline-hidden disabled:text-base-500"
 								type="text"
 								placeholder={$i18n.t('Function ID')}
 								aria-label={$i18n.t('Function ID')}
@@ -252,14 +399,28 @@ class Event:
 						content={$i18n.t('e.g. A filter to remove profanity from text')}
 						placement="top-start"
 					>
-						<input
-							class="w-full bg-transparent outline-hidden"
-							type="text"
-							placeholder={$i18n.t('Function Description')}
-							aria-label={$i18n.t('Function Description')}
-							bind:value={meta.description}
-							required
-						/>
+						{#if selected}
+							<LocalizedField
+								disabled
+								showControls={false}
+								placeholder={$i18n.t('Function Description')}
+								value={selected.snapshot.meta.description ?? ''}
+								translations={selected.snapshot.meta.i18n}
+								{locale}
+								field="description"
+								required
+							/>
+						{:else}
+							<LocalizedField
+								placeholder={$i18n.t('Function Description')}
+								showControls={false}
+								bind:value={meta.description}
+								bind:translations={meta.i18n}
+								{locale}
+								field="description"
+								required
+							/>
+						{/if}
 					</Tooltip>
 				</div>
 			</div>
@@ -267,7 +428,7 @@ class Event:
 			<div class="flex shrink-0 items-center gap-1">
 				{#if !edit}
 					<select
-						class="h-7 rounded-lg border border-gray-100 bg-transparent px-2 text-xs outline-hidden dark:border-gray-800"
+						class="h-7 rounded-lg border border-base-100 bg-transparent px-2 text-xs outline-hidden dark:border-base-800"
 						bind:value={starterType}
 						on:change={(event) => selectStarterType(event.currentTarget.value)}
 						aria-label={$i18n.t('Function starter')}
@@ -279,54 +440,136 @@ class Event:
 			</div>
 		</div>
 
-		<div class="min-h-0 flex-1 overflow-hidden rounded-lg">
-			<CodeEditor
-				bind:this={codeEditor}
-				value={content}
-				lang="python"
-				{boilerplate}
-				className="text-[11px]"
-				onChange={(e) => {
-					_content = e;
-					if (!edit) {
-						const fm = extractFrontmatter(e);
-						if (fm.title && !name) {
-							name = formatSkillName(fm.title);
-							id = nameToId(fm.title);
+		<div class="min-h-0 flex-1 overflow-hidden rounded-lg flex flex-col">
+			{#if locale && !comparison}
+				{#key selected?.id}
+					{#if selected}
+						<PluginTranslations
+							{id}
+							kind="function"
+							{locale}
+							readOnly
+							translations={selected.snapshot.meta.i18n}
+						/>
+					{:else}
+						<PluginTranslations
+							id={edit ? id : ''}
+							kind="function"
+							{locale}
+							bind:translations={meta.i18n}
+						/>
+					{/if}
+				{/key}
+			{/if}
+
+			{#if comparison}
+				<VersionDiff
+					currentLabel={$i18n.t('Production')}
+					showFileHeaders={false}
+					diff={{
+						fromId: comparison.from_id,
+						toId: comparison.to_id,
+						metadata: comparison.metadata,
+						files:
+							comparison.content_diff || comparison.line_endings_only
+								? [{ path: `${id}.py`, status: 'modified', binary: false }]
+								: []
+					}}
+					loadFileDiff={async () => ({
+						diff: comparison?.content_diff ?? '',
+						line_endings_only: comparison?.line_endings_only ?? false
+					})}
+					onClose={() => {
+						comparison = null;
+					}}
+				/>
+			{/if}
+			{#if selected && !locale && !comparison}
+				<CodeEditor
+					value={selected.snapshot.content}
+					lang="python"
+					readOnly
+					ariaLabel={$i18n.t('Code Editor')}
+					className="text-[0.6875rem]"
+				/>
+			{/if}
+			<div class={locale || comparison || selected ? 'hidden' : 'h-full min-h-0'}>
+				<CodeEditor
+					bind:this={codeEditor}
+					value={content}
+					readOnly={!!selected || selecting || promoting}
+					lang="python"
+					ariaLabel={$i18n.t('Code Editor')}
+					{boilerplate}
+					className="text-[0.6875rem]"
+					onChange={(e: string) => {
+						if (selected) return;
+						content = e;
+						_content = e;
+						if (!edit) {
+							const fm = extractFrontmatter(e) as Record<string, string>;
+							if (fm.title && !name) {
+								name = formatSkillName(fm.title);
+								id = nameToId(fm.title);
+							}
+							if (fm.description && !meta.description) {
+								meta = { ...meta, description: fm.description };
+							}
 						}
-						if (fm.description && !meta.description) {
-							meta = { ...meta, description: fm.description };
+					}}
+					onSave={async () => {
+						if (formElement) {
+							formElement.requestSubmit();
 						}
-					}
-				}}
-				onSave={async () => {
-					if (formElement) {
-						formElement.requestSubmit();
-					}
-				}}
-			/>
+					}}
+				/>
+			</div>
 		</div>
 
-		<div class="shrink-0 py-2 text-xs text-gray-500">
-			<div class="flex items-center justify-between gap-3">
-				<div class="min-w-0">
-					<span class="font-normal dark:text-gray-200">{$i18n.t('Warning:')}</span>
-					{$i18n.t('Functions can execute arbitrary code.')}
-					<span class="font-normal dark:text-gray-400">
-						{$i18n.t('Only install functions from sources you trust.')}
-					</span>
-				</div>
+		<div class="shrink-0 py-2 text-xs text-base-500">
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+				<div class="min-w-[min(14rem,100%)] flex-1">{warning}</div>
 
-				<button
-					class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-gray-900 px-2.5 text-xs text-white transition hover:bg-black disabled:opacity-60 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white"
-					type="submit"
-					disabled={loading}
-				>
-					{$i18n.t(edit ? 'Save' : 'Save & Create')}
-					{#if loading}
-						<Spinner className="size-3" />
+				<div class="ms-auto flex min-w-0 max-w-full shrink-0 items-center gap-3">
+					{#if selected}
+						{#if !comparison}
+							<button
+								type="button"
+								class="flex h-7 shrink-0 items-center gap-1.5 text-xs text-base-500 hover:text-base-900 dark:hover:text-base-100"
+								disabled={comparing || promoting || selecting}
+								on:click={compareToCurrent}
+							>
+								{$i18n.t('Compare to current')}{#if comparing}<Spinner className="size-3" />{/if}
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs text-base-0 disabled:opacity-60 dark:bg-base-100 dark:text-base-900"
+							disabled={promoting || selecting}
+							on:click={() => historyControl?.requestPromotion()}
+						>
+							{$i18n.t('Set as Production')}{#if promoting}<Spinner className="size-3" />{/if}
+						</button>
+					{:else}
+						<input
+							class="w-32 min-w-0 flex-1 border-0 bg-transparent text-xs outline-hidden placeholder:text-base-400"
+							aria-label={$i18n.t('Describe this change')}
+							placeholder={$i18n.t('Describe this change')}
+							bind:value={commitMessage}
+							disabled={loading}
+						/>
+						<button
+							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0"
+							type="submit"
+							disabled={loading || selecting || promoting || (edit && !changed)}
+						>
+							{edit ? $i18n.t('Save') : $i18n.t('Save & Create')}
+							{#if loading}
+								<Spinner className="size-3" />
+							{/if}
+						</button>
 					{/if}
-				</button>
+				</div>
 			</div>
 		</div>
 	</form>
@@ -338,11 +581,11 @@ class Event:
 		submitHandler();
 	}}
 >
-	<div class="text-sm text-gray-500">
+	<div class="text-sm text-base-500">
 		<div class=" bg-yellow-500/20 text-yellow-700 dark:text-yellow-200 rounded-lg px-4 py-3">
 			<div>{$i18n.t('Please carefully review the following warnings:')}</div>
 
-			<ul class=" mt-1 list-disc pl-4 text-xs">
+			<ul class=" mt-1 list-disc ps-4 text-xs">
 				<li>{$i18n.t('Functions allow arbitrary code execution.')}</li>
 				<li>{$i18n.t('Do not install functions from sources you do not fully trust.')}</li>
 			</ul>
