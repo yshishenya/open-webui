@@ -23,14 +23,23 @@ function callback(name: string): string {
 			return node.expression.arguments[0].getText(ast);
 	throw new Error('Missing actual ' + name);
 }
-it.each(['resolve', 'reject'] as const)(
-	'root teardown releases listeners and fetch ownership before a late config %s',
+it.each(['resolve', 'reject', 'pending tether'] as const)(
+	'root teardown releases bootstrap resources with %s',
 	async (mode) => {
 		let resolve!: (value: object) => void, reject!: (error: Error) => void;
 		const waiting = new Promise<object>((yes, no) => {
 			resolve = yes;
 			reject = no;
 		});
+		const stopTether = vi.fn();
+		let finishTether!: (cleanup: () => void) => void;
+		const initializeTether = vi.fn(() =>
+			mode === 'pending tether'
+				? new Promise<() => void>((resolve) => {
+						finishTether = resolve;
+					})
+				: Promise.resolve(stopTether)
+		);
 		const originalFetch = vi.fn(async () => ({ status: 200 }));
 		const window = {
 			fetch: originalFetch,
@@ -59,13 +68,16 @@ it.each(['resolve', 'reject'] as const)(
 			tokenTimer: null,
 			BREAKPOINT: 768,
 			windowMessageEventHandler: vi.fn(),
+			storageEventHandler: vi.fn(),
+			initializeTether,
+			stopTether: () => {},
 			theme: { set },
 			mobile: { set },
 			user: { subscribe: () => unsubscribe },
 			clearDisconnectToastTimer: vi.fn(),
 			initI18n: vi.fn(),
 			isPublicMarketingRoute: () => false,
-			getBackendConfig: () => waiting,
+			getBackendConfig: vi.fn(() => waiting),
 			config: { set },
 			WEBUI_NAME: { set },
 			chatEventHandler: vi.fn(),
@@ -78,12 +90,42 @@ it.each(['resolve', 'reject'] as const)(
 			context
 		) as { mount: () => Promise<void>; destroy: () => void };
 		const pending = api.mount();
+		expect(initializeTether).toHaveBeenCalledOnce();
+		if (mode === 'pending tether') {
+			api.destroy();
+			finishTether(stopTether);
+			await pending;
+			expect(stopTether).toHaveBeenCalledOnce();
+			expect(window.fetch).toBe(originalFetch);
+			expect(window.addEventListener.mock.calls.map(([name]) => name)).toEqual([
+				'vite:preloadError'
+			]);
+			expect(window.removeEventListener.mock.calls).toEqual(window.addEventListener.mock.calls);
+			expect(document.addEventListener).not.toHaveBeenCalled();
+			expect(context.getBackendConfig).not.toHaveBeenCalled();
+			return;
+		}
+		await vi.waitFor(() => expect(context.getBackendConfig).toHaveBeenCalledOnce());
 		expect(window.fetch).not.toBe(originalFetch);
-		expect(window.addEventListener).toHaveBeenCalledTimes(4);
-		expect(document.addEventListener).toHaveBeenCalledTimes(4);
+		expect(window.addEventListener.mock.calls.map(([name]) => name)).toEqual([
+			'vite:preloadError',
+			'message',
+			'storage',
+			'pagehide',
+			'pageshow',
+			'resize',
+			'beforeunload'
+		]);
+		expect(document.addEventListener.mock.calls.map(([name]) => name)).toEqual([
+			'touchstart',
+			'touchmove',
+			'touchend',
+			'visibilitychange'
+		]);
 		api.destroy();
 		expect(window.fetch).toBe(originalFetch);
 		expect(unsubscribe).toHaveBeenCalledOnce();
+		expect(stopTether).toHaveBeenCalledOnce();
 		expect(window.removeEventListener.mock.calls).toEqual(
 			window.addEventListener.mock.calls.toReversed()
 		);

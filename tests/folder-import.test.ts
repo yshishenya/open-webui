@@ -158,6 +158,7 @@ it.each(['sidebar-chats', 'sidebar-pinned-chats'])(
 		const pinned = id === 'sidebar-pinned-chats';
 		const context = {
 			...importContext(),
+			refreshFolderChatLists: vi.fn(),
 			getErrorMessage: (error: unknown) => String(error),
 			getChatById: vi.fn().mockResolvedValue(null),
 			toggleChatPinnedStatusById: vi.fn(),
@@ -168,6 +169,7 @@ it.each(['sidebar-chats', 'sidebar-pinned-chats'])(
 		const drop = evaluate(sidebarDrop(id), context);
 		await drop({ detail: { type: 'chat', id: 'external', item: { chat: {} } } });
 		expect(context.toggleChatPinnedStatusById).toHaveBeenCalledWith('fixture', 'new-chat');
+		expect(context.refreshFolderChatLists).toHaveBeenCalledOnce();
 		context.importChats.mockRejectedValue(Error('Import unavailable'));
 		context.initChatList.mockClear();
 		await expect(

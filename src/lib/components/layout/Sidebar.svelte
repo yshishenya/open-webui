@@ -820,7 +820,7 @@
 
 	const initChatList = async () => {
 		// Mark the chat list as loading while tags, pinned notes, and chats refresh.
-		if (chatListLoading) return;
+		if (chatListLoading || chatListFailed) return;
 		chatListReady = false;
 
 		await Promise.all([
@@ -2548,7 +2548,7 @@
 													<ChatItem
 														className=""
 														id={chat.id}
-														title={chat.title}
+														title={chat.title ?? $i18n.t('Untitled chat')}
 														createdAt={chat.created_at}
 														updatedAt={chat.updated_at}
 														lastReadAt={chat.last_read_at}
@@ -2617,7 +2617,7 @@
 												<ChatItem
 													className=""
 													id={chat.id}
-													title={chat.title}
+													title={chat.title ?? $i18n.t('Untitled chat')}
 													createdAt={chat.created_at}
 													updatedAt={chat.updated_at}
 													lastReadAt={chat.last_read_at}

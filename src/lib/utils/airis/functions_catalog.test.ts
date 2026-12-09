@@ -246,6 +246,9 @@ it.each([
 		update = vi.fn().mockResolvedValue(data);
 	const context = {
 		editor: { edit: action === 'edit', func: data },
+		alive: true,
+		refreshVersion: 0,
+		controller: new AbortController(),
 		data,
 		createNewFunction: create,
 		updateFunctionById: update,

@@ -29,7 +29,9 @@ vi.mock('tippy.js', () => ({
 	}
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach((): void => {
+	vi.unstubAllGlobals();
+});
 
 it('provides a valid cursor rectangle at start and update when TipTap has no geometry', () => {
 	const disconnect = vi.fn();

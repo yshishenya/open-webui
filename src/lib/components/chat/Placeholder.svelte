@@ -4,16 +4,15 @@
 	import type { MachineContext } from '$lib/types';
 	import type { FolderSection } from '$lib/utils/folders';
 	import type { Writable } from 'svelte/store';
-	import { toast } from 'svelte-sonner';
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 
-	import { onMount, getContext, tick, createEventDispatcher } from 'svelte';
-	import { blur, fade } from 'svelte/transition';
+	import { onMount, getContext, createEventDispatcher } from 'svelte';
+	import { fade } from 'svelte/transition';
 
 	const dispatch = createEventDispatcher();
 
-	import { updateFolderById } from '$lib/apis/folders';
+	import { sanitizedHtml } from '$lib/utils/airis/sanitized_html';
 
 	import {
 		config,
@@ -23,14 +22,14 @@
 		activityView,
 		refreshActivity
 	} from '$lib/stores';
-	import { sanitizeResponseContent, extractCurlyBraceWords } from '$lib/utils';
+	import { sanitizeResponseContent } from '$lib/utils';
 	import {
 		resolveLocalizedModelDescription,
 		resolveLocalizedModelName,
 		resolveLocalizedModelPromptSuggestions,
 		resolveLocalizedPromptSuggestions
 	} from '$lib/utils/localizedContent';
-	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
+	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { firstNameOf, getGreeting } from '$lib/utils/greeting';
 
 	import Suggestions from './Suggestions.svelte';
@@ -108,7 +107,7 @@
 		questions: [],
 		allowOther: true,
 		timeoutMs: null,
-		onConfirm: (_value: any) => {},
+		onConfirm: () => {},
 		onCancel: () => {}
 	};
 
@@ -135,6 +134,9 @@
 		$config?.license_metadata?.chat_placeholder_description ||
 		resolveLocalizedModelDescription(selectedModel, $i18n.language);
 
+	$: descriptionHtml = selectedModelDescription && typeof window !== 'undefined'
+		? DOMPurify.sanitize(marked.parse(sanitizeResponseContent(selectedModelDescription).replaceAll('\n', '<br>')))
+		: '';
 	// Time-of-day greeting, unless the model (or license) gives the placeholder a description.
 	$: firstName = firstNameOf($user?.name);
 	$: showGreeting = !!firstName && !selectedModelDescription;
@@ -306,6 +308,7 @@
 											<img
 												src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id}&lang=${$i18n.language}&v=${model?.info?.updated_at}`}
 												class=" size-9 @sm:size-10 rounded-[25%]"
+												alt=""
 												aria-hidden="true"
 												draggable="false"
 												on:error={(e) => {
@@ -349,23 +352,14 @@
 						{#if selectedModelDescription}
 							<Tooltip
 								className=" w-fit"
-								content={DOMPurify.sanitize(
-									marked.parse(
-										sanitizeResponseContent(selectedModelDescription).replaceAll('\n', '<br>')
-									)
-								)}
+								content={descriptionHtml}
 								allowHTML={true}
 								placement="top"
 							>
 								<div
 									class="mt-0.5 px-2 text-sm font-normal text-base-500 dark:text-base-400 line-clamp-2 max-w-xl markdown"
-								>
-									{@html DOMPurify.sanitize(
-										marked.parse(
-											sanitizeResponseContent(selectedModelDescription).replaceAll('\n', '<br>')
-										)
-									)}
-								</div>
+									use:sanitizedHtml={descriptionHtml}
+								></div>
 							</Tooltip>
 
 							{#if author && (!author.community || $config?.features.enable_community_sharing)}

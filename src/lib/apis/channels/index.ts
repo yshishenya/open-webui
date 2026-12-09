@@ -848,7 +848,7 @@ export const updateChannelAccessGrants = async (
 	token: string,
 	id: string,
 	accessGrants: {
-		principal_type: 'user' | 'group' | 'anyone';
+		principal_type: 'user' | 'group' | 'team' | 'anyone';
 		principal_id: string;
 		permission: 'read' | 'write';
 	}[]

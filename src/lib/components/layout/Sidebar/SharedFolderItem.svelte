@@ -125,7 +125,7 @@
 				{#each chats as chat (chat.id)}
 					<ChatItem
 						id={chat.id}
-						title={chat.title}
+						title={chat.title ?? $i18n.t('Untitled chat')}
 						createdAt={chat.created_at}
 						updatedAt={chat.updated_at}
 						lastReadAt={chat.last_read_at}

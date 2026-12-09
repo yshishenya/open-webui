@@ -68,6 +68,7 @@ it('sidebar handles initial and page failures without leaving UI loading active'
 			.mockRejectedValueOnce(new Error('503'))
 			.mockResolvedValueOnce({ accepted: true, allLoaded: false }),
 		initFolders: vi.fn(),
+		markFolderChatsDirty: vi.fn(),
 		folderRegistry: {},
 		toast: { error: vi.fn() }
 	};
@@ -265,6 +266,7 @@ it('mount initialization and immediate subscription share the pending list reque
 		tags: { set: vi.fn() },
 		refreshChatList: vi.fn().mockReturnValue(pending.promise),
 		initFolders: vi.fn(),
+		markFolderChatsDirty: vi.fn(),
 		folderRegistry: {}
 	};
 	const api = runInNewContext(
@@ -294,6 +296,7 @@ it('a stale Sidebar request cannot release the newer request loading or overwrit
 		localStorage: { token: 'test' },
 		refreshChatList: vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise),
 		initFolders: vi.fn(),
+		markFolderChatsDirty: vi.fn(),
 		folderRegistry: {}
 	};
 	const refresh = runInNewContext(

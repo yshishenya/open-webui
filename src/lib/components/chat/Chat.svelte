@@ -1722,7 +1722,16 @@
 
 		try {
 			if (!$tools) tools.set(await getTools(localStorage.token));
-			if (!$functions) functions.set(await getFunctions(localStorage.token));
+			if (!$functions) {
+				try {
+					const catalog = await getFunctions(localStorage.token, signal);
+					if (signal.aborted) return;
+					functions.set(catalog);
+				} catch {
+					if (!signal.aborted) toast.error($i18n.t('Failed to refresh functions. Reload the page.'));
+					return;
+				}
+			}
 			if (!$skills) skills.set(await getSkills(localStorage.token));
 			if ($tools === null || $functions === null || $skills === null) return;
 			if (

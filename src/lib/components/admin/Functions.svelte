@@ -178,10 +178,21 @@
 		if (item) editor = { func: item, edit: true, clone: false };
 	};
 
-	const reloadEditorFunctions = async () => {
-		functions = await getFunctionList(localStorage.token).catch(() => functions);
-		_functions.set(await getFunctions(localStorage.token));
-		models.set(await getModels(localStorage.token, false, true));
+	const reloadEditorFunctions = async (): Promise<void> => {
+		const version = ++refreshVersion;
+		try {
+			const items = await getFunctionList(localStorage.token, controller.signal).catch(() => functions);
+			if (!alive || version !== refreshVersion) return;
+			functions = items;
+			const catalog = await getFunctions(localStorage.token, controller.signal);
+			if (!alive || version !== refreshVersion) return;
+			_functions.set(catalog);
+			const nextModels = await getModels(localStorage.token, false, true);
+			if (alive && version === refreshVersion) models.set(nextModels);
+		} catch {
+			if (alive && version === refreshVersion)
+				toast.error($i18n.t('Failed to refresh functions. Reload the page.'));
+		}
 	};
 
 	const saveHandler = async (data: any) => {

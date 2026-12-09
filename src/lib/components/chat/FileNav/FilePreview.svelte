@@ -8,7 +8,7 @@
 	import MarkdownDocument from './MarkdownDocument.svelte';
 	import { settings, config } from '$lib/stores';
 	import { injectCsp } from '$lib/utils/csp';
-	import { sanitizeSvg } from '$lib/utils';
+	import { sanitizedSvg } from '$lib/utils/airis/sanitized_html';
 	import Spinner from '../../common/Spinner.svelte';
 	import PdfPagesPreview from '../../common/PdfPagesPreview.svelte';
 	import PanzoomContainer from '../../common/PanzoomContainer.svelte';
@@ -23,7 +23,7 @@
 	let fileCodeEditorRef: FileCodeEditor;
 	let markdownEditorRef: MarkdownFileEditor;
 
-	const i18n: any = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let selectedFile: string | null = null;
 	export let fileLoading = false;
@@ -65,7 +65,7 @@
 		showRaw,
 		editor: fileCodeEditorRef?.captureView()
 	});
-	export async function restoreView(view: any) {
+	export async function restoreView(view: ReturnType<typeof captureView> | null | undefined) {
 		if (!view) return;
 		showRaw = view.showRaw;
 		codeValue = view.text;
@@ -139,7 +139,7 @@
 	let previewError = '';
 	let previewPending = false;
 	let previewGeneration = 0;
-	const configurePreview = async (_key: string) => {
+	const configurePreview = async (isHtml: boolean, selectedFile: string | null, target: MachineTarget | null) => {
 		const generation = ++previewGeneration;
 		serveUrl = null;
 		previewError = '';
@@ -162,9 +162,7 @@
 			if (generation === previewGeneration) previewPending = false;
 		}
 	};
-	$: void configurePreview(
-		JSON.stringify([isHtml, selectedFile, target?.baseUrl, target?.context])
-	);
+	$: void configurePreview(isHtml, selectedFile, target);
 	onDestroy(() => previewGeneration++);
 	// Simple CSV parser that handles quoted fields
 	const parseCsv = (text: string, delimiter: string): string[][] => {
@@ -218,7 +216,7 @@
 	$: if (isJson && fileContent !== null) {
 		try {
 			parsedJson = JSON.parse(fileContent);
-		} catch (e) {
+		} catch {
 			parsedJson = undefined;
 		}
 	} else {
@@ -239,7 +237,11 @@
 	}
 
 	export let showRaw = false;
-	$: (selectedFile, (showRaw = false)); // reset to preview mode when switching files
+	let previousFile: string | null | undefined;
+	$: if (selectedFile !== previousFile) {
+		previousFile = selectedFile;
+		showRaw = false;
+	} // reset to preview mode when switching files
 
 	// Auto-switch to raw/editor mode for empty previewable files so the user
 	// can start editing immediately instead of seeing a blank preview.
@@ -392,7 +394,7 @@
 					: ''}{($settings?.iframeSandboxAllowSameOrigin ?? false) ? ' allow-same-origin' : ''}"
 				class="w-full h-full border-none bg-base-0"
 				title={$i18n.t('HTML Preview')}
-			/>
+			></iframe>
 		{:else if isHtml && !showRaw}
 			{#if overlay}
 				<div class="absolute top-0 start-0 end-0 bottom-0 z-10"></div>
@@ -408,7 +410,7 @@
 					: ''}{($settings?.iframeSandboxAllowSameOrigin ?? false) ? ' allow-same-origin' : ''}"
 				class="w-full h-full border-none bg-base-0"
 				title={$i18n.t('HTML Preview')}
-			/>
+			></iframe>
 		{:else if isMarkdown && !showRaw && onSave && !readOnly}
 			{#key selectedFile}
 				<MarkdownFileEditor
@@ -448,12 +450,8 @@
 						{#each csvBody as row, i}
 							<tr>
 								<td class="csv-row-num">{i + 1}</td>
-								{#each row as cell}
+								{#each row.concat(Array(Math.max(0, csvHeader.length - row.length)).fill('')) as cell}
 									<td>{cell}</td>
-								{/each}
-								<!-- Pad missing columns -->
-								{#each Array(Math.max(0, csvHeader.length - row.length)) as _}
-									<td></td>
 								{/each}
 							</tr>
 						{/each}
@@ -476,7 +474,7 @@
 					className="svg-preview w-full h-full flex items-center justify-center p-3"
 					options={{ zoomDoubleClickSpeed: 1 }}
 				>
-					{@html sanitizeSvg(fileContent)}
+					<div class="contents" use:sanitizedSvg={fileContent}></div>
 				</PanzoomContainer>
 			{/key}
 		{:else}
