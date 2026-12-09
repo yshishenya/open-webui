@@ -149,11 +149,11 @@ it.each(['xlsx', 'docx'])('keeps sanitized %s previews and sheet selection', asy
 		await tick();
 		await vi.waitFor(() =>
 			expect(
-				document.querySelector(extension === 'docx' ? '.docx-fallback' : '.office-preview')
+				document.querySelector(extension === 'docx' ? '.docx-fallback' : '.excel-viewport')
 			).not.toBeNull()
 		);
 		const preview = document.querySelector(
-			extension === 'docx' ? '.docx-fallback' : '.office-preview'
+			extension === 'docx' ? '.docx-fallback' : '.excel-viewport'
 		)!;
 		if (extension === 'xlsx') {
 			await vi.waitFor(() => expect(preview.textContent).toContain('First'));
@@ -165,7 +165,7 @@ it.each(['xlsx', 'docx'])('keeps sanitized %s previews and sheet selection', asy
 		}
 		expect(preview.querySelector('script, [onerror], a[href^="javascript:"]')).toBeNull();
 		if (extension === 'xlsx') {
-			[...document.querySelectorAll<HTMLButtonElement>('button')]
+			[...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
 				.find((b) => b.textContent === 'Second')!
 				.click();
 			await tick();

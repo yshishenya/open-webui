@@ -1401,39 +1401,48 @@
 		cancelBrowserInteractions();
 		bridge?.end();
 		noteChatDebug('navigateHandler start');
-		// Mark the outgoing chat as read before loading the new one.
-		// $chatId still holds the previous chat here — loadChat() updates it.
-		if ($chatId && $chatId !== chatIdProp && !$temporaryChat) {
-			noteChatDebug('marking outgoing chat read', { outgoingChatId: $chatId });
-			updateLastReadAt($chatId);
-		}
+		try {
+			// Mark the outgoing chat as read before loading the new one.
+			// $chatId still holds the previous chat here — loadChat() updates it.
+			if ($chatId && $chatId !== chatIdProp && !$temporaryChat) {
+				noteChatDebug('marking outgoing chat read', { outgoingChatId: $chatId });
+				updateLastReadAt($chatId);
+			}
 
-		clearTimeout(saveControlsTimer);
-		await saveControls();
-		if (signal.aborted) return;
-		loading = true;
+			clearTimeout(saveControlsTimer);
+			await saveControls();
+			if (signal.aborted) return;
+			loading = true;
 
-		prompt = '';
-		messageInput?.setText('');
+			prompt = '';
+			messageInput?.setText('');
 
-		files = [];
-		if (embeddedDraft) ({ prompt, files } = embeddedDraft);
-		selectedToolIds = [];
-		selectedSkillIds = [];
-		selectedFilterIds = [];
-		webSearchEnabled = false;
-		imageGenerationEnabled = false;
-		codeInterpreterEnabled = false;
-		selectedImageModelId = '';
-		videoGenerationEnabled = false;
-		selectedVideoModelId = '';
+			files = [];
+			if (embeddedDraft) ({ prompt, files } = embeddedDraft);
+			selectedToolIds = [];
+			selectedSkillIds = [];
+			selectedFilterIds = [];
+			webSearchEnabled = false;
+			imageGenerationEnabled = false;
+			codeInterpreterEnabled = false;
+			selectedImageModelId = '';
+			videoGenerationEnabled = false;
+			selectedVideoModelId = '';
 
-		if (chatIdProp) {
-			await loadChat(signal);
-		} else if (!embedded) {
-			await goto('/');
-		} else {
+			if (chatIdProp) {
+				await loadChat(signal);
+			} else if (!embedded) {
+				await goto('/');
+			} else {
+				loading = false;
+			}
+		} catch (error) {
+			if (signal.aborted) return;
+			console.error('Failed to load chat', error);
+			toast.error($i18n.t('Failed to load chat'));
+			restoreDraft(draftScope(chatIdProp));
 			loading = false;
+			if (!embedded) await goto('/');
 		}
 	};
 
@@ -3598,7 +3607,7 @@
 		preserveTabs = false,
 		preserveInput = false,
 		temporary,
-		url = initialPage || preserveTabs ? undefined : $page.url
+		url = initialPage || preserveTabs ? undefined : new URL(window.location.href)
 	} = {}) => {
 		if (!loading && !$temporaryChat) void saveDraft(getChatInputDraft(), getDraftChatId(), false);
 		const destinationFolder = $selectedFolder
@@ -6387,32 +6396,51 @@
 		}
 	};
 
-	const continueResponse = async (message: ChatHistoryMessage | undefined = history.currentId ? history.messages[history.currentId] : undefined) => {
-		console.log('continueResponse');
-		const _chatId = JSON.parse(JSON.stringify($chatId));
+	const continueResponse = async (message?: ChatHistoryMessage): Promise<void> => {
+		const sourceHistory = history;
+		const sourceChatId = $chatId;
+		const id = message?.id ?? history.currentId;
+		const response = id ? history.messages[id] : undefined;
+		if (!response?.done) return;
+		const model = ($models ?? []).find((m) => m.id === (response.selectedModelId ?? response.model));
+		if (!model) {
+			toast.error($i18n.t('Model not found'));
+			return;
+		}
+		refreshPendingDispatch();
+		if (pendingDispatch) {
+			await recoverPendingDispatch(true);
+			return;
+		}
+		if (dispatchNotice) {
+			toast.error(dispatchNotice);
+			return;
+		}
 
-		if (message && history.messages[message.id]?.done === true) {
-			const responseMessage = history.messages[message.id];
-			const model = ($models ?? [])
-				.filter((m) => m.id === (responseMessage?.selectedModelId ?? responseMessage.model))
-				.at(0);
-
-			if (model) {
-				delete messageStreams[responseMessage.id]?.sequence;
-				responseMessage.done = false;
-				delete responseMessage.error;
-				await tick();
-
-				await sendMessageSocket(
-					model,
-					createMessagesList(history, responseMessage.id),
-					history,
-					responseMessage.id,
-					_chatId,
-					{ continueResponse: true }
-				);
-			} else {
-				toast.error($i18n.t('Model not found'));
+		delete messageStreams[response.id]?.sequence;
+		response.done = false;
+		delete response.error;
+		history = history;
+		let accepted = false;
+		try {
+			await tick();
+			if (history !== sourceHistory || $chatId !== sourceChatId) return;
+			const receipt = await sendMessageSocket(
+				model,
+				createMessagesList(history, response.id),
+				history,
+				response.id,
+				sourceChatId,
+				{ continueResponse: true }
+			);
+			accepted = !!receipt && !receipt.error;
+		} catch (error) {
+			console.error('Failed to continue response', error);
+			if (history === sourceHistory) toast.error($i18n.t('Something went wrong :/'));
+		} finally {
+			if (!accepted) {
+				response.done = true;
+				if (history === sourceHistory) history = history;
 			}
 		}
 	};

@@ -55,9 +55,9 @@
 	} from '$lib/stores/folderStates';
 	import { onMount, getContext, setContext, tick, onDestroy } from 'svelte';
 	import { writable } from 'svelte/store';
-	import type { SidebarFolders, FolderRegistry } from '$lib/utils/airis/frontend-contracts';
+	import type { SidebarFolders } from '$lib/utils/airis/frontend-contracts';
 
-	const i18n: any = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 	// Preserve the former app sidebar label for i18n extraction.
 	// t('App navigation')
@@ -405,7 +405,7 @@
 		}
 	] as const;
 
-	let folders: Record<string, any> = {};
+	let folders: SidebarFolders = {};
 	type SelectedSidebarFolder = { id: string } | null;
 	let folderRegistry: Record<
 		string,
@@ -746,9 +746,10 @@
 		const trim = (path: string) => path.replace(/\/+$/, '');
 		const folder =
 			owned.find(
-				(folder: any) =>
+				(folder) =>
 					folder.machine_id === machineId &&
-					folder.directory &&
+					typeof folder.directory === 'string' &&
+					folder.directory.length > 0 &&
 					trim(folder.directory) === trim(directory)
 			) ??
 			(await createFolder({
@@ -773,9 +774,7 @@
 			return;
 		}
 
-		const res = await getChannels(localStorage.token).catch((error) => {
-			return null;
-		});
+		const res = await getChannels(localStorage.token).catch(() => null);
 
 		if (res) {
 			channels.set(res);
@@ -1240,7 +1239,7 @@
 		const socketInstance = $socket;
 		socketInstance?.on('events', chatActiveEventHandler);
 
-		const unregisterFolderRefreshHandler = registerFolderRefreshHandler(async (folderId, chat) => {
+		const unregisterFolderRefreshHandler = registerFolderRefreshHandler(async (folderId) => {
 			// null refreshes the folder tree; undefined refreshes all folder chat lists.
 			if (folderId === null) {
 				return initFolders();
@@ -1765,9 +1764,7 @@
 											<div class="absolute -bottom-0.5 -end-0.5">
 												<span class="relative flex size-2.5">
 													<span
-														class="relative inline-flex size-2.5 rounded-full {true
-															? 'bg-green-500'
-															: 'bg-base-300 dark:bg-base-700'} border-2 border-base-0 dark:border-base-900"
+														class="relative inline-flex size-2.5 rounded-full bg-green-500 border-2 border-base-0 dark:border-base-900"
 													></span>
 												</span>
 											</div>
@@ -2279,12 +2276,12 @@
 								onFolderUnreadCounts={applyFolderUnreadCounts}
 								onDelete={(folderId) => {
 												for (const childId of Object.keys(folders)) {
-													let parentId = childId;
+													let parentId: string | null | undefined = childId;
 													while (parentId && parentId !== folderId)
 														parentId = folders[parentId]?.parent_id;
 													if (parentId) removeFolderState(childId);
 												}
-												let id = $selectedFolder?.id;
+												let id: string | null | undefined = $selectedFolder?.id;
 									while (id && id !== folderId) id = folders[id]?.parent_id;
 									if (id) selectedFolder.set(null);
 									initChatList();
@@ -2784,6 +2781,8 @@
 		</div>
 
 		{#if !$mobile && visible}
+			<!-- A focusable ARIA window separator handles arrow keys as well as dragging. -->
+			<!-- svelte-ignore a11y_no_noninteractive_element_interactions a11y_no_noninteractive_tabindex -->
 			<div
 				class="relative flex items-center justify-center group border-e border-base-50 dark:border-base-850/30 hover:border-base-200 dark:hover:border-base-800 transition z-20 bg-transparent p-0 appearance-none"
 				id="sidebar-resizer"

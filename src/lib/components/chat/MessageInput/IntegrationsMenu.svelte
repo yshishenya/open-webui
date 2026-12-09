@@ -62,7 +62,7 @@
 		id: string;
 		name: string;
 		description?: string | null;
-		meta?: { description?: string | null; profile_image_url?: string; [key: string]: unknown };
+		meta?: { description?: string | null; profile_image_url?: string | null; [key: string]: unknown };
 		is_active?: boolean;
 		authenticated?: boolean;
 		has_user_valves?: boolean;
@@ -798,7 +798,8 @@
 														selectedToolIds = selectedToolIds.filter((id) => id !== toolId);
 														await init();
 													} catch (err) {
-														toast.error(err instanceof Error ? err.message : String(err ?? $i18n.t('Failed to disconnect')));
+														console.error('OAuth disconnect failed', err);
+														toast.error($i18n.t('Failed to disconnect'));
 													}
 												}}
 											>

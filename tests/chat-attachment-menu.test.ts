@@ -6,7 +6,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import Knowledge from '$lib/components/chat/MessageInput/InputMenu/Knowledge.svelte';
 import Files from '$lib/components/chat/MessageInput/InputMenu/Files.svelte';
 import Chats from '$lib/components/chat/MessageInput/InputMenu/Chats.svelte';
-import { chatId } from '$lib/stores';
 import type { KnowledgeFile, KnowledgeListItem } from '$lib/utils/airis/knowledge-types';
 import type { ChatTitleIdResponse } from '$lib/utils/airis/frontend-contracts';
 
@@ -184,7 +183,6 @@ it('keeps image and file selection data and searches with the existing filename 
 });
 
 it('excludes the current chat and preserves the selected chat and its snippet', async () => {
-	chatId.set('current');
 	const previous: ChatTitleIdResponse = {
 		id: 'previous',
 		title: 'Previous chat',
@@ -198,7 +196,7 @@ it('excludes the current chat and preserves the selected chat and its snippet', 
 	const component = mount(Chats, {
 		target: element,
 		context: await context(),
-		props: { onSelect }
+		props: { onSelect, chatId: 'current' }
 	});
 	try {
 		await vi.waitFor(() => expect(element.textContent).toContain('Previous chat'));
@@ -215,6 +213,5 @@ it('excludes the current chat and preserves the selected chat and its snippet', 
 	} finally {
 		await unmount(component);
 		element.remove();
-		chatId.set('');
 	}
 });

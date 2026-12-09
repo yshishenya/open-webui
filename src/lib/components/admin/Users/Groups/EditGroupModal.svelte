@@ -41,7 +41,7 @@
 	let parent_group_id: string | null = null;
 	// $i18n.t('Direct')
 	let membershipTab = '';
-	let inheritedPermissions: Record<string, any> = {};
+	let inheritedPermissions: PermissionSettingsInput = {};
 	let loadedParent: string | null | undefined = undefined;
 	let inheritanceRequest = 0;
 	async function loadInheritance(parentId: string | null): Promise<void> {

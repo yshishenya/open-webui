@@ -18,7 +18,7 @@
 	} from '$lib/utils/comments/highlights';
 	import type { FileComment, CommentResult } from '$lib/utils/comments/types';
 
-	const i18n: any = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let url: string | null = null;
 	export let data: ArrayBuffer | Uint8Array | null = null;
@@ -55,7 +55,7 @@
 					const content = await page.getTextContent();
 					for (const item of content.items)
 						if ('str' in item) {
-							const [a, b, c, d, x, y] = item.transform;
+							const [, , c, d, x, y] = item.transform;
 							const height = item.height || Math.hypot(c, d);
 							runs.push({ text: item.str, page: number, rect: [x, y, x + item.width, y + height] });
 						}
@@ -868,6 +868,8 @@
 		</div>
 	{/if}
 
+	<!-- The PDF viewport receives keyboard focus for its page and zoom controls. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 	<div
 		class={singlePage ? 'overflow-hidden h-full overscroll-contain' : 'overflow-y-auto h-full'}
 		bind:this={outerContainer}

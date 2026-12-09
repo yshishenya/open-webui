@@ -117,7 +117,7 @@
 		if (res) {
 			removeFolderState(targetFolder.id);
 			toast.success($i18n.t('Folder deleted successfully'));
-			if (!destroyed && folder === targetFolder) onDelete(targetFolder);
+			if (!destroyed) onDelete(targetFolder);
 		}
 	};
 

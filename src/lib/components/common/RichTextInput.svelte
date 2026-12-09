@@ -235,7 +235,7 @@
 				return {
 					dom,
 					contentDOM: contentDOM as HTMLElement,
-					stopEvent: (event) => button.contains(event.target as globalThis.Node)
+					stopEvent: (event) => event.target instanceof Node && button.contains(event.target)
 				};
 			};
 		}
@@ -1580,7 +1580,7 @@
 	bind:this={element}
 	dir="auto"
 	class="relative w-full min-w-full {className} {!editable ? 'cursor-not-allowed' : ''}"
-/>
+></div>
 
 {#if dragHandle && editor && editable}
 	<BlockHandle {editor} />

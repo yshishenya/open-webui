@@ -745,18 +745,71 @@ it.each([
 	expect(c.runIds).toEqual(['task']);
 	expect(c.trackEvent).toHaveBeenCalledTimes(1);
 });
-it.each(['missing', 'reject', 'throw'])(
-	'continue %s never leaves a fake running response',
+it('returns a queued POST receipt without run IDs or a running placeholder', async () => {
+	const { c, send } = socketSetup();
+	c.history.messages.u.meta = { status: 'pending' };
+	const receipt = { status: true, queued: true, chat_id: 'chat1' };
+	c.generateOpenAIChatCompletion.mockResolvedValue(receipt);
+	expect(await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1'))
+		.toStrictEqual(receipt);
+	expect(c.history.messages.a).toBeUndefined();
+	expect(c.pendingDispatch).toBeNull();
+});
+
+it.each([
+	{ queue: true, chatId: 'chat1', restored: true },
+	{ queue: false, chatId: 'chat1', restored: false },
+	{ queue: true, chatId: 'other', restored: false }
+])('recovers a queued receipt only for its queued request and chat: %j', async ({ queue, chatId, restored }) => {
+	const { c, send } = socketSetup();
+	if (queue) c.history.messages.u.meta = { status: 'pending' };
+	c.generateOpenAIChatCompletion.mockRejectedValueOnce(new Error('lost receipt'));
+	await send(c.$models[0], createMessagesList(c.history, 'a'), c.history, 'a', 'chat1');
+	const pending = c.pendingDispatch;
+	expect(pending).not.toBeNull();
+	const saved = { currentId: 'u', messages: { u: { ...c.history.messages.u, childrenIds: [] } } };
+	c.getChatDispatch.mockResolvedValue({
+		state: 'accepted', receipt: { status: true, queued: true, chat_id: chatId }
+	});
+	c.getChatById.mockResolvedValue({ id: 'chat1', chat: { title: 'Saved', history: saved } });
+	expect(await handler<() => Promise<boolean>>('Chat', 'recoverPendingDispatch', c)()).toBe(restored);
+	expect(c.getRunIdsByChatId).not.toHaveBeenCalled();
+	expect(c.generateOpenAIChatCompletion).toHaveBeenCalledOnce();
+	if (restored) {
+		expect(c.history).toEqual(saved);
+		expect(readPendingDispatch(c.localStorage, c.$user.id, 'chat1')).toBeNull();
+	} else {
+		expect(c.getChatById).not.toHaveBeenCalled();
+		expect(readPendingDispatch(c.localStorage, c.$user.id, 'chat1')).toEqual(pending);
+	}
+});
+
+it.each(['missing', 'reject', 'throw', 'accepted'])(
+	'continue reflects the dispatch result: %s',
 	async (mode) => {
 		const c = setup();
 		c.history.messages.a.model = 'model';
 		if (mode === 'missing') c.$models = [];
+		if (mode === 'reject') c.sendMessageSocket.mockResolvedValue(null);
+		if (mode === 'accepted') c.sendMessageSocket.mockResolvedValue({ status: true, run_ids: ['run'] });
 		if (mode === 'throw') c.sendMessageSocket.mockRejectedValue(new Error('failure'));
 		await handler<() => Promise<void>>('Chat', 'continueResponse', c)();
-		expect(c.history.messages.a.done).toBe(true);
+		expect(c.history.messages.a.done).toBe(mode !== 'accepted');
 		if (mode === 'missing') expect(c.sendMessageSocket).not.toHaveBeenCalled();
+		else expect(c.sendMessageSocket).toHaveBeenCalledWith(
+			c.$models[0], expect.any(Array), c.history, 'a', 'chat1', { continueResponse: true }
+		);
 	}
 );
+
+it('does not continue the previous chat after navigation during tick', async () => {
+	const c = setup();
+	c.history.messages.a.model = 'model';
+	c.tick.mockImplementationOnce(async () => { c.$chatId = 'other'; });
+	await handler<() => Promise<void>>('Chat', 'continueResponse', c)();
+	expect(c.sendMessageSocket).not.toHaveBeenCalled();
+	expect(c.history.messages.a.done).toBe(true);
+});
 
 it.each([123, '', 'otherchat'])(
 	'mismatched/malformed chat acknowledgement %j rejects',
