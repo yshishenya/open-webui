@@ -24,7 +24,7 @@
 	export let show = false;
 	export let folder: Partial<
 		Pick<SelectedFolder, 'id' | 'name' | 'parent_id' | 'data' | 'access_grants'>
-	> | null = null;
+	> & { machine_id?: string | null } | null = null;
 
 	let accessGrants: AccessGrant[] = [];
 	let loading = false;

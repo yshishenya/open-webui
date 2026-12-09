@@ -13,7 +13,7 @@
 	import UserSettingRow from './UserSettingRow.svelte';
 	import UserSettingSection from './UserSettingSection.svelte';
 	import SettingsSelect from '$lib/components/common/SettingsSelect.svelte';
-	export let saveSettings: Function;
+	export let saveSettings: (updated: Partial<import('$lib/stores').Settings>) => void | Promise<void>;
 	export let personalSettingsValue: Record<string, any> = {};
 
 	// General
@@ -22,9 +22,10 @@
 
 	// Background and text colour for the current mode; the rest of the palette is mixed from them.
 	let themeColors = getThemeColors();
-	$: mode = ($theme, document.documentElement.classList.contains('dark') ? 'dark' : 'light') as
-		| 'light'
-		| 'dark';
+	let mode: 'light' | 'dark';
+	$: mode = $theme === 'system'
+		? (document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+		: ($theme === 'dark' ? 'dark' : 'light');
 	$: modeColors = themeColors[mode] ?? DEFAULT_THEME_COLORS[mode];
 
 	const setModeColor = (key: 'bg' | 'fg', value: string) => {
@@ -97,7 +98,7 @@
 							{$i18n.t('Reset')}
 						</button>
 					{/if}
-					{#each [{ key: 'bg', label: $i18n.t('settings.personal.general.themeColors.background') }, { key: 'fg', label: $i18n.t('settings.personal.general.themeColors.text') }] as item (item.key)}
+					{#each [{ key: 'bg' as const, label: $i18n.t('settings.personal.general.themeColors.background') }, { key: 'fg' as const, label: $i18n.t('settings.personal.general.themeColors.text') }] as item (item.key)}
 						<input
 							type="color"
 							class="size-5 cursor-pointer appearance-none rounded-full border border-base-200 bg-transparent p-0 dark:border-base-700 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-none"

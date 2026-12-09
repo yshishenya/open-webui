@@ -139,7 +139,7 @@ it('updates the actual autosave baseline once, keeps it on failure and excludes 
 	const context = {
 		$chatId: 'chat',
 		isShared: false,
-		$temporaryChatEnabled: false,
+		$temporaryChat: false,
 		chat: record(),
 		params: { temperature: 0.8 },
 		chatFiles: [{ id: 'next' }],
@@ -166,7 +166,7 @@ it('updates the actual autosave baseline once, keeps it on failure and excludes 
 	expect(context.chat).toEqual(baseline);
 	await save();
 	expect(context.updateChatById).toHaveBeenCalledTimes(3);
-	context.$temporaryChatEnabled = true;
+	context.$temporaryChat = true;
 	context.chatFiles = [{ id: 'temporary-file' }];
 	await save();
 	expect(context.updateChatById).toHaveBeenCalledTimes(3);

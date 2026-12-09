@@ -100,7 +100,7 @@
 		page = 1;
 	};
 
-	$: roleClass = (role) => {
+	$: roleClass = (role: string) => {
 		// Measured from the reference role pill: an indigo label (lighter in dark mode) over an 18%
 		// wash of indigo. Users get the same treatment in green; pending stays quiet.
 		if (role === 'admin') {
@@ -487,7 +487,7 @@
 											// LICENSE covers this Open WebUI fallback logo.
 											// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 											// https://docs.openwebui.com/license.
-											if (!e.currentTarget.src.endsWith('/favicon.png'))
+											if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
 												e.currentTarget.src = '/favicon.png';
 										}}
 									/>
@@ -561,7 +561,7 @@
 
 									<div slot="content">
 										<DropdownMenu className="min-w-[10.625rem] shadow-sm">
-											{#if $config.features.enable_admin_chat_access && user.role !== 'admin'}
+											{#if $config?.features.enable_admin_chat_access && user.role !== 'admin'}
 												<button
 													class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl bg-transparent px-2 text-[0.8125rem] hover:text-base-900 dark:hover:text-base-100"
 													type="button"

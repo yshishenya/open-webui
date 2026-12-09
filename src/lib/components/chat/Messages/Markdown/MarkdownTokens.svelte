@@ -190,7 +190,7 @@
 		// Extract header row text, decode HTML entities, and escape for CSV.
 		const header = token.header.map(
 			(headerCell) =>
-				`"${decode(headerCell.tokens.map((token) => token.text).join('')).replace(/"/g, '""')}"`
+				`"${decode(headerCell.tokens.map((token) => 'text' in token ? token.text : '').join('')).replace(/"/g, '""')}"`
 		);
 
 		// Create an array for rows that will hold the mapped cell text.

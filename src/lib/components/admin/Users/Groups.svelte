@@ -52,11 +52,10 @@
 		localStorage.groupSortKey = sortKey;
 		localStorage.groupSortDirection = sortDirection;
 	}
-	/** @type {HTMLInputElement} */
-	let searchInputElement;
+	let searchInputElement: HTMLInputElement;
 	let filters = { permissions: '', members: '', parent: '', models: '', share: '' };
 	$: searching = !!query || Object.values(filters).some(Boolean);
-	$: matches = (/** @type {any} */ group) =>
+	$: matches = (group: GroupListItem) =>
 		group.path.toLowerCase().includes(query.toLowerCase()) &&
 		(!filters.permissions ||
 			(Object.keys(group.permissions ?? {}).length > 0 ? 'custom' : 'default') ===
@@ -69,8 +68,7 @@
 		(!filters.models ||
 			(group.data?.config?.default_models?.length ? 'custom' : 'inherit') === filters.models) &&
 		(!filters.share || String(group.data?.config?.share ?? 'members') === filters.share);
-	/** @param {keyof typeof filters} key */
-	const setFilter = (key) => (/** @type {string} */ value) =>
+	const setFilter = (key: keyof typeof filters) => (value: string) =>
 		(filters = { ...filters, [key]: value });
 	let collapsed = new Set();
 	/** @type {any} */
@@ -81,12 +79,9 @@
 	const iconButton =
 		'relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0';
 
-	/** @type {any[]} */
-	let filteredGroups = [];
-	/** @type {Record<string, any>} */
-	let groupItems = {};
-	/** @type {HTMLElement} */
-	let listElement;
+	let filteredGroups: GroupListItem[] = [];
+	let groupItems: Record<string, GroupItem> = {};
+	let listElement: HTMLElement;
 	/** @type {Map<string | null, any[]>} */
 	let children = new Map<string | null, GroupListItem[]>();
 	$: {

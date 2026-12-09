@@ -36,7 +36,7 @@
 		name: string;
 		provider: string;
 		endpoint: string;
-		config?: { timeout?: number; db_name?: string; [key: string]: unknown };
+		config?: { timeout?: number; db_name?: string; store_ids?: string[]; access_grants?: KnowledgeAccessGrant[]; [key: string]: unknown };
 		capabilities?: Record<string, unknown>;
 		enabled?: boolean;
 		auth_configured?: boolean;
@@ -1114,12 +1114,12 @@
 							share={true}
 							sharePublic={true}
 							shareUsers={true}
-							onChange={async (grants) => {
+							onChange={async () => {
 								if (editingItem) {
 									const item = editingItem;
 									creating = true;
 									try {
-										const updated = await updateKnowledgeAccessGrants(localStorage.token, item.id, grants);
+										const updated = await updateKnowledgeAccessGrants(localStorage.token, item.id, accessGrants);
 										if (!updated) throw new Error($i18n.t('Failed to save changes'));
 										item.access_grants = structuredClone(updated.access_grants);
 										if (editingItem === item) accessGrants = item.access_grants;

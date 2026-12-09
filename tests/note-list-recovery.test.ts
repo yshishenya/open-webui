@@ -34,9 +34,10 @@ const makePagination = new Function(
 	const localStorage = { token: 'test' };
 	const toast = { error() {} };
 	let query = '', viewOption = null, permission = null, sortKey = 'updated_at', sortDirection = 'desc';
-	let page = 1, total = 3, items = [{ id: 'existing' }], itemsLoading = false, itemsLoadFailed = false, allItemsLoaded = false;
+	let searchController, selectedTags = [], retryNextPage = false, error = '';
+	let page = 1, total = 3, items = [{ id: 'existing' }], itemsLoading = false, allItemsLoaded = false;
 	${code}
-	return { loadMoreItems, state: () => ({ page, total, items, itemsLoading, itemsLoadFailed, allItemsLoaded }) };
+	return { loadMoreItems, state: () => ({ page, total, items, itemsLoading, itemsLoadFailed: Boolean(error), allItemsLoaded }) };
 `
 ) as (search: Search) => {
 	loadMoreItems: () => Promise<void>;

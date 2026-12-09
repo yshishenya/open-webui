@@ -69,7 +69,7 @@
 		}
 	}
 
-	function handleTriggerKeydown(event) {
+	function handleTriggerKeydown(event: KeyboardEvent): void {
 		if (event.target === triggerEl && (event.key === 'Enter' || event.key === ' ')) {
 			event.preventDefault();
 			toggleOpen(true);

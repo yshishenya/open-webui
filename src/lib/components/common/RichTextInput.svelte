@@ -598,10 +598,10 @@
 			if (text.includes('\n')) {
 				// Keep the first line inline and wrap subsequent lines in paragraphs.
 				const lines = text.split('\n');
-				const nodes = lines.map(
+				const nodes = lines.flatMap(
 					(line, index) =>
 						index === 0
-							? state.schema.text(line ? line : []) // First line is plain text
+							? (line ? [state.schema.text(line)] : []) // First line is plain text
 							: state.schema.nodes.paragraph.create({}, line ? state.schema.text(line) : undefined) // Subsequent lines are paragraphs
 				);
 
@@ -627,7 +627,7 @@
 				);
 
 				tr = tr.setSelection(
-					state.selection.constructor.near(tr.doc.resolve(start + text.length + 1))
+					Selection.near(tr.doc.resolve(start + text.length + 1))
 				);
 			}
 		}

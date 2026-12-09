@@ -22,7 +22,7 @@
 	type ConnectionType = 'openai' | 'comfyui';
 	type WorkflowNode = { type: string; key: string; node_ids: string };
 
-	export let onSubmit: Function = () => {};
+	export let onSubmit: (connection: ReturnType<typeof buildConnection>) => void | Promise<void> = () => {};
 	export let onDelete: Function = () => {};
 
 	export let show = false;

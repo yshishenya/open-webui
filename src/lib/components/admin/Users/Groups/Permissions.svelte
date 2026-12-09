@@ -506,11 +506,11 @@
 						{$i18n.t('Automations Sharing')}
 					</div>
 					<Switch
-						bind:state={permissions.sharing.automations}
+						bind:state={permissions.sharing!.automations}
 						ariaLabel={$i18n.t('Automations Sharing')}
 					/>
 				</div>
-				{#if defaultPermissions?.sharing?.automations && !permissions.sharing.automations}
+				{#if defaultPermissions?.sharing?.automations && !permissions.sharing!.automations}
 					<div>
 						<div class="pb-1 text-[0.6875rem] text-base-500 dark:text-base-400">
 							{$i18n.t('This is a default user permission and will remain enabled.')}
@@ -632,11 +632,11 @@
 						{$i18n.t('Allow Sharing With Teams')}
 					</div>
 					<Switch
-						bind:state={permissions.access_grants.allow_teams}
+						bind:state={permissions.access_grants!.allow_teams}
 						ariaLabel={$i18n.t('Allow Sharing With Teams')}
 					/>
 				</div>
-				{#if defaultPermissions?.access_grants?.allow_teams && !permissions.access_grants.allow_teams}
+				{#if defaultPermissions?.access_grants?.allow_teams && !permissions.access_grants!.allow_teams}
 					<div>
 						<div class="pb-1 text-[0.6875rem] text-base-500 dark:text-base-400">
 							{$i18n.t('This is a default user permission and will remain enabled.')}
@@ -1029,9 +1029,9 @@
 				<div class="min-w-0 text-xs text-base-800 dark:text-base-200">
 					{$i18n.t('Allow Side Chat')}
 				</div>
-				<Switch bind:state={permissions.chat.side_chat} ariaLabel={$i18n.t('Allow Side Chat')} />
+				<Switch bind:state={permissions.chat!.side_chat} ariaLabel={$i18n.t('Allow Side Chat')} />
 			</div>
-			{#if defaultPermissions?.chat?.side_chat && !permissions.chat.side_chat}
+			{#if defaultPermissions?.chat?.side_chat && !permissions.chat!.side_chat}
 				<div class="pb-1 text-[0.6875rem] text-base-500 dark:text-base-400">
 					{$i18n.t('This is a default user permission and will remain enabled.')}
 				</div>
@@ -1104,9 +1104,9 @@
 					<div class="min-w-0 text-xs text-base-800 dark:text-base-200">
 						{$i18n.t('Create Teams')}
 					</div>
-					<Switch bind:state={permissions.features.teams} ariaLabel={$i18n.t('Create Teams')} />
+					<Switch bind:state={permissions.features!.teams} ariaLabel={$i18n.t('Create Teams')} />
 				</div>
-				{#if defaultPermissions?.features?.teams && !permissions.features.teams}
+				{#if defaultPermissions?.features?.teams && !permissions.features!.teams}
 					<div>
 						<div class="pb-1 text-[0.6875rem] text-base-500 dark:text-base-400">
 							{$i18n.t('This is a default user permission and will remain enabled.')}
@@ -1260,9 +1260,9 @@
 					<div class="min-w-0 text-xs text-base-800 dark:text-base-200">
 						{$i18n.t('Sub-agents')}
 					</div>
-					<Switch bind:state={permissions.features.subagents} ariaLabel={$i18n.t('Sub-agents')} />
+					<Switch bind:state={permissions.features!.subagents} ariaLabel={$i18n.t('Sub-agents')} />
 				</div>
-				{#if defaultPermissions?.features?.subagents && !permissions.features.subagents}
+				{#if defaultPermissions?.features?.subagents && !permissions.features!.subagents}
 					<div>
 						<div class="pb-1 text-[0.6875rem] text-base-500 dark:text-base-400">
 							{$i18n.t('This is a default user permission and will remain enabled.')}

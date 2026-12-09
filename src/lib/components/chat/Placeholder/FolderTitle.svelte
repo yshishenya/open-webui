@@ -1,7 +1,7 @@
 <script lang="ts">
 	import FolderTaskCount from '$lib/components/tasks/FolderTaskCount.svelte';
 	import { getContext, onDestroy } from 'svelte';
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
@@ -17,6 +17,7 @@
 	} from '$lib/stores/folderStates';
 
 	import {
+		type FolderForm,
 		deleteFolderById,
 		updateFolderById,
 		createNewFolder,
@@ -40,8 +41,8 @@
 	export let folderTabActions: import('svelte').Snippet | undefined = undefined;
 	$: folderTabActions = renderFolderActions;
 
-	export let onUpdate: Function = (folderId) => {};
-	export let onDelete: Function = (folderId) => {};
+	export let onUpdate: (folder?: FolderDetails) => void = () => {};
+	export let onDelete: (folder: FolderDetails) => void = () => {};
 
 	export let showFolderModal = false;
 	let showCreateSubFolderModal = false;
@@ -52,7 +53,7 @@
 	let destroyed = false;
 	onDestroy(() => { destroyed = true; });
 
-	const updateHandler = async ({ name, meta, data }) => {
+	const updateHandler = async ({ name, meta, data }: FolderForm) => {
 		const targetFolder = folder;
 		if (!targetFolder) return;
 		name = name?.trim();
@@ -121,6 +122,7 @@
 	};
 
 	const markAllReadHandler = async () => {
+		if (!folder) return;
 		const res = await markFolderChatsReadById(localStorage.token, folder.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -131,7 +133,9 @@
 	};
 
 	const exportHandler = async () => {
-		const chats = await getChatsByFolderId(localStorage.token, folder.id).catch((error) => {
+		const target = folder;
+		if (!target) return;
+		const chats = await getChatsByFolderId(localStorage.token, target.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -143,10 +147,10 @@
 			type: 'application/json'
 		});
 
-		saveAs(blob, `folder-${folder.name}-export-${Date.now()}.json`);
+		saveAs(blob, `folder-${target.name}-export-${Date.now()}.json`);
 	};
 
-	const createSubFolderHandler = async ({ name, meta, data, parent_id }) => {
+	const createSubFolderHandler = async ({ name, meta, data, parent_id }: FolderForm) => {
 		name = name?.trim();
 		if (!name) {
 			toast.error($i18n.t('Folder name cannot be empty.'));

@@ -79,7 +79,7 @@
 	import { isMachine } from '$lib/utils/machines';
 
 	type ModelAccessGrants = ComponentProps<AccessControlModal>['accessGrants'];
-	type ModelListItem = { id: string; name?: string };
+	type ModelListItem = { id: string; name?: string; owned_by?: string; updated_at?: number };
 	type ModelMutation = ModelListItem & {
 		base_model_id?: string | null;
 		preset?: boolean;
@@ -295,12 +295,15 @@
 	const init = async (resetView = true): Promise<void> => {
 		if (resetView) models = null;
 
-		[modelsConfig, savedModels, allModels] = await Promise.all([
+		const [config, saved, catalog] = await Promise.all([
 			getModelsConfig(localStorage.token),
 			getAllModels(localStorage.token),
 			getModels(localStorage.token)
 		]);
-		_models.set(allModels);
+		modelsConfig = config;
+		savedModels = saved;
+		allModels = catalog;
+		_models.set(catalog);
 
 		modelOrderList = modelsConfig?.MODEL_ORDER_LIST ?? [];
 		defaultModelIds = (modelsConfig?.DEFAULT_MODELS ?? '').split(',').filter((id) => id);
@@ -1146,8 +1149,8 @@
 														// LICENSE covers this Open WebUI fallback logo.
 														// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 														// https://docs.openwebui.com/license.
-														if (!e.target.src.endsWith('/favicon.png'))
-															e.target.src = '/favicon.png';
+														if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
+															e.currentTarget.src = '/favicon.png';
 													}}
 												/>
 											</div>
@@ -1323,7 +1326,6 @@
 
 									<ModelMenu
 										onComment={(request) => (comments = request)}
-										user={$user}
 										{model}
 										deleteLabel={canResetModel(model) ? $i18n.t('Reset') : $i18n.t('Delete')}
 										deleteHandler={() => {

@@ -12,7 +12,7 @@ vi.mock('$lib/apis/analytics', () => ({
 }));
 vi.mock('$lib/stores', async () => {
 	const { readable } = await import('svelte/store');
-	return { config: readable({ features: { enable_admin_chat_access: true } }) };
+	return { settings: readable({}), config: readable({ features: { enable_admin_chat_access: true } }) };
 });
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 vi.mock('focus-trap', () => ({

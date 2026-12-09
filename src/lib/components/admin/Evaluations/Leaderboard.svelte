@@ -55,7 +55,7 @@
 
 			const activeModels = ($models ?? [])
 				.filter((m) => m?.owned_by !== 'router' && !m?.info?.meta?.hidden)
-				.map((model) => {
+				.map((model): RankedModel => {
 					const s = statsMap.get(model.id);
 					return {
 						...model,

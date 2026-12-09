@@ -59,7 +59,6 @@
 		<DropdownMenu className="min-w-[10.625rem]">
 			<CommentButton
 				{onComment}
-				modal
 				menu
 				resource={{ resource_type: 'knowledge', resource_id: resourceId }}
 				onOpen={() => (show = false)}

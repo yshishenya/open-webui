@@ -255,6 +255,7 @@ export const convertMessagesToHistory = <T extends object>(
 };
 
 type RepairableHistoryMessage = {
+	strategy?: string;
 	id?: string;
 	role?: string;
 	parentId?: string | null;
@@ -538,11 +539,11 @@ export const generateInitialsImage = (name: string | null | undefined): string =
 	// Same name, same color, so regenerating it (e.g. on rename checks) stays stable.
 	let hash = 0;
 	for (const char of sanitizedName.toLowerCase()) {
-		hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+		hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
 	}
 	const hex = INITIALS_IMAGE_COLORS[hash % INITIALS_IMAGE_COLORS.length];
 	const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-	const shade = (k) => `rgb(${rgb.map((v) => Math.min(255, Math.round(v * k))).join(',')})`;
+	const shade = (k: number): string => `rgb(${rgb.map((v) => Math.min(255, Math.round(v * k))).join(',')})`;
 
 	// Soft top-light gradient
 	const gradient = ctx.createLinearGradient(0, 0, 0, size);

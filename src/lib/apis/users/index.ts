@@ -10,6 +10,7 @@ import type { GroupMember } from '$lib/utils/airis/group-types';
 import type { GroupDetails } from '$lib/utils/airis/group-types';
 
 export type AdminUser = GroupMember & {
+	team_ids?: string[];
 	profile_image_url: string;
 	created_at: number;
 	updated_at: number;

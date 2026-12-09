@@ -362,7 +362,7 @@ export const getArchivedChatList = async (
 			return null;
 		});
 
-	if (signal?.aborted) return null;
+	if (signal?.aborted) return [];
 
 	if (error) {
 		throw error;
@@ -444,7 +444,7 @@ export const getSharedChatList = async (
 			return null;
 		});
 
-	if (signal?.aborted) return null;
+	if (signal?.aborted) return [];
 
 	if (error) {
 		throw error;

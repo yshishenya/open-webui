@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { ComponentProps } from 'svelte';
+	import type { Model } from '$lib/stores';
 	import type { MachineContext } from '$lib/types';
 	import type { FolderSection } from '$lib/utils/folders';
 	import type { Writable } from 'svelte/store';
@@ -42,42 +44,42 @@
 
 	const { models: _models, temporary } = getChatContext();
 
-	const i18n: any = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
-	export let createMessagePair: Function;
-	export let stopResponse: Function;
+	export let createMessagePair: ComponentProps<typeof MessageInput>['createMessagePair'];
+	export let stopResponse: ComponentProps<typeof MessageInput>['stopResponse'];
 
 	export let autoScroll = false;
 	export let callActive = false;
 	export let callEnabled = true;
 
 	export let atSelectedModel: Model | undefined;
-	export let selectedModels: [''];
+	export let selectedModels: string[];
 	export let onModelSelect: (models: string[]) => void = () => {};
-	export let chatFiles: any[] = [];
-	export let params: Record<string, any> = {};
+	export let chatFiles: NonNullable<ComponentProps<typeof MessageInput>['chatFiles']> = [];
+	export let params: NonNullable<ComponentProps<typeof MessageInput>['params']> = {};
 	export let onParamChange: (key: string, value: unknown) => void = () => {};
 
-	export let history;
+	export let history: ComponentProps<typeof MessageInput>['history'];
 	export let chatId = '';
 	export let onNewFolderChat: () => void = () => {};
 	export let folderTabActions: import('svelte').Snippet | undefined = undefined;
 
 	export let prompt = '';
-	export let files = [];
+	export let files: import('$lib/utils/airis/chat_history').ChatAttachment[] = [];
 	export let machineContext: MachineContext | null = null;
 	export let machineSelectionEnabled = true;
 	export let disabled = false;
 	export let placeholder = '';
 	export let selectedMachineId: Pick<Writable<string | null>, 'subscribe' | 'set'>;
-	export let machineSkills: Writable<any[]>;
-	export let messageInput = null;
+	export let machineSkills: ComponentProps<typeof MessageInput>['machineSkills'];
+	export let messageInput: MessageInput | undefined = undefined;
 	export let autofocus = true;
 
-	export let selectedToolIds = [];
-	export let selectedSkillIds = [];
-	export let selectedFilterIds = [];
-	export let pendingOAuthTools = [];
+	export let selectedToolIds: string[] = [];
+	export let selectedSkillIds: string[] = [];
+	export let selectedFilterIds: string[] = [];
+	export let pendingOAuthTools: NonNullable<ComponentProps<typeof MessageInput>['pendingOAuthTools']> = [];
 
 	export let showCommands = false;
 
@@ -88,20 +90,20 @@
 	export let codeInterpreterEnabled = false;
 	export let webSearchEnabled = false;
 	export let toolApprovalMode = 'full';
-	export let onToolApprovalModeChange: Function = () => {};
-	export let oauthRedirectHandler: Function = () => {};
+	export let onToolApprovalModeChange: ComponentProps<typeof MessageInput>['onToolApprovalModeChange'] = () => {};
+	export let oauthRedirectHandler: ComponentProps<typeof MessageInput>['oauthRedirectHandler'] = () => {};
 
-	export let onUpload: Function = (e) => {};
-	export let onUpdate: (data?: { file?: any }) => void = () => {};
-	export let onSelect = (e) => {};
+	export let onUpload: ComponentProps<typeof MessageInput>['onUpload'] = () => {};
+	export let onUpdate: ComponentProps<typeof MessageInput>['onUpdate'] = () => {};
+	export let onSelect: (event: { type: string; data: string }) => void | Promise<void> = () => {};
 	export let onTemporaryChange: ((value: boolean) => void) | null = null;
-	export let onChange = (e) => {};
-	export let onWebSearchToggle: Function = () => {};
-	export let messageQueue: { id: string; prompt: string; files: any[] }[] = [];
+	export let onChange: ComponentProps<typeof MessageInput>['onChange'] = () => {};
+	export let onWebSearchToggle: ComponentProps<typeof MessageInput>['onWebSearchToggle'] = () => {};
+	export let messageQueue: ComponentProps<typeof MessageInput>['messageQueue'] = [];
 	export let onQueueSendNow: (id: string) => void = () => {};
 	export let onQueueEdit: (id: string) => void = () => {};
 	export let onQueueDelete: (id: string) => void = () => {};
-	export let askUser = {
+	export let askUser: NonNullable<ComponentProps<typeof MessageInput>['askUser']> = {
 		show: false,
 		questions: [],
 		allowOther: true,
@@ -127,6 +129,7 @@
 
 	$: models = selectedModels.map((id) => ($_models ?? []).find((m) => m.id === id));
 	$: selectedModel = atSelectedModel ?? models[selectedModelIdx];
+	$: author = models[selectedModelIdx]?.info?.meta?.user;
 	$: selectedModelName = resolveLocalizedModelName(selectedModel, $i18n.language);
 	$: selectedModelDescription =
 		$config?.license_metadata?.chat_placeholder_description ||
@@ -309,7 +312,7 @@
 													// LICENSE covers this Open WebUI fallback logo.
 													// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 													// https://docs.openwebui.com/license.
-													if (!e.currentTarget.src.endsWith('/favicon.png'))
+													if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png'))
 														e.currentTarget.src = '/favicon.png';
 												}}
 											/>
@@ -365,19 +368,18 @@
 								</div>
 							</Tooltip>
 
-							{#if models[selectedModelIdx]?.info?.meta?.user && (!models[selectedModelIdx]?.info?.meta?.user.community || $config?.features.enable_community_sharing)}
+							{#if author && (!author.community || $config?.features.enable_community_sharing)}
 								<div class="mt-0.5 text-sm font-normal text-base-400 dark:text-base-500">
 									{$i18n.t('By')}
-									{#if models[selectedModelIdx]?.info?.meta?.user.community}
+									{#if author.community}
 										<a
-											href="https://openwebui.com/m/{models[selectedModelIdx]?.info?.meta?.user
-												.username}"
-											>{models[selectedModelIdx]?.info?.meta?.user.name
-												? models[selectedModelIdx]?.info?.meta?.user.name
-												: `@${models[selectedModelIdx]?.info?.meta?.user.username}`}</a
+											href="https://openwebui.com/m/{author.username}"
+											>{author.name
+												? author.name
+												: `@${author.username}`}</a
 										>
 									{:else}
-										{models[selectedModelIdx]?.info?.meta?.user.name}
+										{author.name}
 									{/if}
 								</div>
 							{/if}

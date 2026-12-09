@@ -77,7 +77,7 @@
 			try {
 				const { KokoroTTS } = await import('kokoro-js');
 				if (destroyed || modelGeneration !== generation) return null;
-				const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+				const adapter = await (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu?.requestAdapter().catch(() => null);
 				const model = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
 					dtype,
 					device: adapter ? 'webgpu' : 'wasm',

@@ -1622,7 +1622,11 @@ export interface ModelMeta {
 	builtinTools?: Record<string, unknown> | null;
 	defaultFilterIds?: string[] | null;
 	defaultFeatureIds?: string[] | null;
+	machineId?: string | null;
 	terminalId?: string | null;
+	imageModelId?: string | null;
+	videoModelId?: string | null;
+	subagents?: { model_ids: string[] } | null;
 	description?: string | null;
 	capabilities?:
 		| (Partial<Record<keyof typeof DEFAULT_CAPABILITIES, boolean>> & Record<string, unknown>)

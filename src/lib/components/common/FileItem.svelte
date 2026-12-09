@@ -64,6 +64,7 @@
 	$: displayName = decodeString(name || $i18n.t('File'));
 
 	const openInTab = () => {
+		if (!item) return false;
 		const id = item?.type === 'file' ? item.id : null;
 		const knowledgeId = item?.type === 'collection' ? item.id : null;
 		const content = (typeof item?.file === 'object' && item.file && 'data' in item.file && item.file.data?.content) ?? item?.content ?? '';
@@ -111,11 +112,11 @@
 				showFileNavPath.set(filesystemPath);
 			} else if (item?.type === 'collection' && openInTab()) {
 				// Browsed beside the chat
-			} else if (canOpenKnowledge()) {
+			} else if (item?.id && canOpenKnowledge()) {
 				// Opens beside the chat, so the conversation stays readable
 				appLayout?.openPageTab?.({
 					href: `/workspace/knowledge/${item.id}`,
-					label: name,
+					label: name ?? item.id,
 					inSplit: true
 				});
 			} else if ((typeof item?.file === 'object' && item.file && 'data' in item.file && item.file.data?.content) || item?.type === 'file' || item?.content || modal) {

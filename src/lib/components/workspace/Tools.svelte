@@ -103,7 +103,7 @@
 
 	let showImportModal = false;
 
-	const toggleToolHandler = async (tool) => {
+	const toggleToolHandler = async (tool: ToolUserItem): Promise<void> => {
 		if (updatingTools[tool.id]) return;
 		const previousState = !tool.is_active;
 		updatingTools = { ...updatingTools, [tool.id]: true };
@@ -115,7 +115,7 @@
 		} catch (error) {
 			tool.is_active = previousState;
 			tools = tools;
-			toast.error(`${error?.detail ?? error}`);
+			toast.error(getErrorMessage(error));
 			return;
 		} finally {
 			updatingTools = { ...updatingTools, [tool.id]: false };
@@ -124,7 +124,7 @@
 		try {
 			_tools.set(await getTools(localStorage.token));
 		} catch (error) {
-			toast.error(`${error?.detail ?? error}`);
+			toast.error(getErrorMessage(error));
 		}
 	};
 
@@ -803,7 +803,7 @@
 	<DeleteConfirmDialog
 		bind:show={showDeleteConfirm}
 		title={$i18n.t('Delete tool?')}
-		on:confirm={() => withListFocus(listElement, selectedTool, deleteHandler)}
+		on:confirm={() => selectedTool && withListFocus(listElement, selectedTool, deleteHandler)}
 	>
 		<div class=" text-sm text-base-500 truncate">
 			{$i18n.t('This will delete')}

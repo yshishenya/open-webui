@@ -64,6 +64,9 @@ type RAGConfigForm = Partial<
 		| 'MINERU_FILE_EXTENSIONS'
 		| 'FILE_MAX_SIZE'
 		| 'FILE_MAX_COUNT'
+		| 'KNOWLEDGE_MAX_UPLOAD_COUNT'
+		| 'KNOWLEDGE_MAX_FILE_COUNT'
+		| 'KNOWLEDGE_MAX_FILE_SIZE'
 		| 'FILE_IMAGE_COMPRESSION_WIDTH'
 		| 'FILE_IMAGE_COMPRESSION_HEIGHT'
 	>
@@ -75,6 +78,9 @@ type RAGConfigForm = Partial<
 	MISTRAL_OCR_PARAMS?: Record<string, unknown>;
 	FILE_MAX_SIZE?: number | '' | null;
 	FILE_MAX_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_UPLOAD_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_FILE_COUNT?: number | '' | null;
+	KNOWLEDGE_MAX_FILE_SIZE?: number | '' | null;
 	FILE_IMAGE_COMPRESSION_WIDTH?: number | '' | null;
 	FILE_IMAGE_COMPRESSION_HEIGHT?: number | '' | null;
 	PDF_EXTRACT_IMAGES?: boolean;

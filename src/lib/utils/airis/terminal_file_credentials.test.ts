@@ -7,7 +7,9 @@ vi.mock('$lib/stores', async () => ({
 	config: (await import('svelte/store')).readable({ features: { enable_tool_servers: true } })
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 const machine = { id: 'lab:1', url: 'https://external.invalid' };
 const direct = { url: 'https://direct.invalid', key: 'direct-key' };

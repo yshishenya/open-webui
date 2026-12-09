@@ -57,8 +57,7 @@ function setup() {
 	const error = vi.fn(),
 		success = vi.fn(),
 		refresh = vi.fn(async () => []),
-		set = vi.fn(),
-		actions = vi.fn();
+		set = vi.fn();
 	const list = vi.fn(async () => ({ items: [fixture], total: 1 })),
 		tags = vi.fn(async () => ['fixture-tag']);
 	const update = vi.fn(async () => fixture),
@@ -77,14 +76,15 @@ function setup() {
 		).outputText,
 		{
 			mounted: () => mount(),
-			workspaceCounts: { update: vi.fn() },
+			$user: { role: 'admin' },
+			getPageContext: () => ({ goto: vi.fn() }),
 			structuredClone: (value: unknown) => JSON.parse(JSON.stringify(value)),
 			onDestroy: () => {},
 			onMount: (callback: () => unknown) => {
 				mount = callback;
 			},
 			tick: () => tick.promise,
-			getContext: () => ({}),
+			getContext: (key: string) => key === 'workspace' ? {workspaceCounts: {update: vi.fn()}} : {},
 			dayjs: { extend: vi.fn() },
 			relativeTime: {},
 			fileSaver: { saveAs: save },
@@ -108,7 +108,6 @@ function setup() {
 			getModelById: full,
 			getModels: refresh,
 			_models: { set },
-			workspaceActions: { set: actions },
 			$_models: [],
 			$i18n: { t: (text: string) => text },
 			$settings: {},
@@ -169,7 +168,6 @@ function setup() {
 		success,
 		refresh,
 		set,
-		actions,
 		list,
 		tags,
 		update,
@@ -192,7 +190,7 @@ it('mount returns synchronous cleanup and cancels delayed loading, listeners and
 	await new Promise((yes) => setTimeout(yes, 5));
 	expect(r.api.state().loaded).toBe(false);
 	expect(pending).not.toHaveBeenCalled();
-	expect(r.actions).toHaveBeenCalledWith([]);
+	expect(r.list).not.toHaveBeenCalled();
 });
 it('ready page cleanup removes all keyboard and blur listeners', async () => {
 	const r = setup(),

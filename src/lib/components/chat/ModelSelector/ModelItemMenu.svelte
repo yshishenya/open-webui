@@ -19,11 +19,11 @@
 	const i18n = getContext('i18n');
 
 	export let show = false;
-	export let model: import('$lib/utils/airis/model-types').Model;
+	export let model: import('$lib/stores').Model;
 
 	export let pinModelHandler: (modelId: string) => void = () => {};
 	export let copyLinkHandler: () => void = () => {};
-	export let deleteModelHandler: (model: import('$lib/utils/airis/model-types').Model) => void = () => {};
+	export let deleteModelHandler: (model: import('$lib/stores').Model) => void = () => {};
 	export let onEdit: () => void = () => {};
 
 	export let onClose: () => void = () => {};

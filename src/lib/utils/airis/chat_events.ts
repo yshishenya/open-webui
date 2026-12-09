@@ -10,6 +10,9 @@ export type ChatCompletionEvent = {
 	output?: ChatHistoryMessage['output'];
 	sources?: ChatHistoryMessage['sources'];
 	selected_model_id?: string;
+	strategy?: string | null;
+	sequence?: number;
+	context_breakdown?: ChatHistoryMessage['contextBreakdown'];
 	error?: unknown;
 	usage?: ChatHistoryMessage['usage'];
 };
@@ -39,9 +42,11 @@ type Payloads = {
 	'chat:reload': unknown;
 	'chat:list': unknown;
 	status: ChatStatus;
-	context_compaction: ChatStatus & { checkpoint_message_id?: string; context_summary?: string };
+	context_compaction: ChatStatus & { checkpoint_message_id?: string; context_summary?: string; context_summary_reply_id?: string };
 	'chat:active': { active: boolean };
 	'chat:completion': ChatCompletionEvent;
+	'chat:message:todos': { todos: NonNullable<SavedChat['tasks']> };
+	'chat:runs:cancel': { output?: ChatHistoryMessage['output'] };
 	'chat:tasks:cancel': { output?: ChatHistoryMessage['output'] };
 	'chat:message:delta': { content: string };
 	message: { content: string };
@@ -68,6 +73,10 @@ type Payloads = {
 	'terminal:write_file': { path?: string };
 	'terminal:replace_file_content': { path?: string };
 	'terminal:run_command': unknown;
+	'machine:display_file': { path?: string };
+	'machine:write_file': { path?: string };
+	'machine:replace_file_content': { path?: string };
+	'machine:run_command': unknown;
 };
 
 /** Existing Socket.IO chat event envelopes emitted by the backend. */

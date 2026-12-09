@@ -7,9 +7,7 @@
 	import type { Transaction } from '@tiptap/pm/state';
 	import { Marked } from 'marked';
 	import DOMPurify from 'dompurify';
-	// @ts-expect-error The existing Turndown dependency does not ship declarations.
 	import TurndownService from 'turndown';
-	// @ts-expect-error The existing GFM plugin does not ship declarations.
 	import { gfm } from '@joplin/turndown-plugin-gfm';
 	import { toast } from 'svelte-sonner';
 	import RichTextInput from '$lib/components/common/RichTextInput.svelte';
@@ -46,7 +44,6 @@
 		extensions: [
 			...math.extensions.map((extension) => ({
 				...extension,
-				level: extension.level as 'inline' | 'block',
 				renderer: (token: { raw: string }) => sourceHtml(token.raw, extension.level === 'inline')
 			})),
 			{ name: 'markdownBlock', renderer: (token) => sourceHtml(token.raw, false) }
@@ -148,7 +145,7 @@
 								? mount(KatexRenderer, {
 										target: preview,
 										context,
-										props: { content: token.text, displayMode: token.displayMode }
+										props: { content: token.text ?? '', displayMode: token.displayMode }
 									})
 								: mount(MarkdownDocument, {
 										target: preview,

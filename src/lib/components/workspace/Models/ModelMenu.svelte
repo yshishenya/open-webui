@@ -87,7 +87,6 @@
 			{/if}
 			<CommentButton
 				{onComment}
-				modal
 				menu
 				resource={{ resource_type: 'model', resource_id: model.id }}
 				onOpen={() => (show = false)}

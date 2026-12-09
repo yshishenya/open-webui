@@ -5,6 +5,8 @@
 	import type { WorkspaceModel } from '$lib/apis/models';
 	import type { ModelConfig } from '$lib/apis';
 
+	import CommentButton from '$lib/components/comments/CommentButton.svelte';
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
@@ -30,6 +32,7 @@
 		};
 
 	export let model: MenuModel;
+	export let onComment: (request: CommentsRequest) => void;
 
 	export let exportHandler: () => void | Promise<void>;
 	export let hideHandler: () => void | Promise<void>;
@@ -73,6 +76,12 @@
 
 	<div slot="content">
 		<DropdownMenu className="min-w-[10.625rem]">
+			<CommentButton
+				menu
+				{onComment}
+				resource={{ resource_type: 'model', resource_id: model.id }}
+				onOpen={() => (show = false)}
+			/>
 			<button
 				class="select-none flex w-full gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer hover:bg-base-50/40 dark:hover:bg-base-800/40 rounded-xl"
 				type="button"

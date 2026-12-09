@@ -46,7 +46,7 @@
 			? {
 					interactive: true,
 					appendTo: () => document.body,
-					aria: { expanded: false, content: 'describedby' }
+					aria: { expanded: false, content: 'describedby' as const }
 				}
 			: { interactive: false };
 

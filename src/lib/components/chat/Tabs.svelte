@@ -149,18 +149,18 @@
 	export let chatStreaming = false;
 	export let folderId: string | null = null;
 	export let machineContext: MachineContext | null = null;
-	export let chatUser = null;
+	export let chatUser: import('$lib/apis/users').UserInfoResponse | null = null;
 	export let mainArtifacts: Readable<{ type: string; content: string }[]> = readable([]);
 
 	export let bridge: import('$lib/utils/realtime').RealtimeCall | undefined = undefined;
 	export let callMode = 'current';
 	export let eventTarget = new EventTarget();
-	export let submitPrompt: Function = () => {};
+	export let submitPrompt: import('svelte').ComponentProps<typeof CallPanel>['submitPrompt'] = () => {};
 	export let onAskFile:
 		| ((instruction: string, file: import('$lib/apis/machines').FilesystemFile) => Promise<void>)
 		| null = null;
 	export let onDraftPrompt: ((text: string) => void) | null = null;
-	export let stopResponse: Function = () => {};
+	export let stopResponse: () => void | Promise<void> = () => {};
 	export let showMessage: Function = () => {};
 	export let files: any[] = [];
 	export let modelId: string | null = null;
@@ -966,9 +966,9 @@
 		if (
 			directory &&
 			view &&
-			view.captureView()?.directory?.replace(/\/+$/, '') !== directory.replace(/\/+$/, '')
+			view.captureView?.()?.directory?.replace(/\/+$/, '') !== directory.replace(/\/+$/, '')
 		)
-			void view.browseDirectory(directory);
+			void view.browseDirectory?.(directory);
 	};
 	const openFile = (
 		path: string,
@@ -1106,6 +1106,7 @@
 		openPanel({ id: kind, kind, label: view.label }, inSplit);
 	};
 	const openPreview = () => {
+		if (!$embed) return;
 		const sourceTabId = embedSourceTab?.id;
 		const sourceGroup = tabs.groups.find((group) => group.tabIds.some((id) => id === sourceTabId));
 		// Each cited source has its own tab; citing it again shows the new passages there.
@@ -2372,7 +2373,7 @@
 						bind:files
 						{submitPrompt}
 						{stopResponse}
-						{modelId}
+						modelId={modelId ?? ''}
 						chatId={chatId ?? ''}
 						{eventTarget}
 						on:close={() => closeTab(tab.id)}
@@ -2574,8 +2575,8 @@
 						standalone
 						bind:this={gitViews[tab.id]}
 						initialView={chatView.transient[`git:${tab.id}`]}
-						bind:diffMode={fileGitDiffModes[tab.machineId]}
-						bind:hideWhitespace={fileGitHideWhitespace[tab.machineId]}
+						bind:diffMode={fileGitDiffModes[target.selector]}
+						bind:hideWhitespace={fileGitHideWhitespace[target.selector]}
 						{target}
 						chatId={chatView.chatId}
 						directory={tab.directory ?? '.'}
@@ -2653,9 +2654,9 @@
 							<GitBar
 								bind:this={gitViews[tab.id]}
 								initialView={chatView.transient[`git:${tab.id}`]}
-								bind:status={fileGitStatuses[tab.machineId]}
-								bind:diffMode={fileGitDiffModes[tab.machineId]}
-								bind:hideWhitespace={fileGitHideWhitespace[tab.machineId]}
+								bind:status={fileGitStatuses[fileTarget.selector]}
+								bind:diffMode={fileGitDiffModes[fileTarget.selector]}
+								bind:hideWhitespace={fileGitHideWhitespace[fileTarget.selector]}
 								target={fileTarget}
 								chatId={chatView.chatId}
 								directory={fileContexts[tab.id]?.currentDirectory ??

@@ -3,7 +3,6 @@
 	import { writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
 	import { page } from '$app/stores';
-	// @ts-expect-error The installed SortableJS package has no type declarations.
 	import Sortable from 'sortablejs';
 	import {
 		config,
@@ -306,7 +305,7 @@
 			dataIdAttr: 'data-tab-id',
 			onEnd: async ({ item, from, oldIndex, newIndex }: any) => {
 				if (oldIndex === newIndex) return;
-				const visibleOrder: FolderSection[] = sortable.toArray();
+				const visibleOrder = sortable.toArray().filter((id): id is FolderSection => FOLDER_TABS.some((tab) => tab === id));
 				// Put the node back so Svelte's keyed each does the move.
 				from.insertBefore(item, from.children[oldIndex + (oldIndex < newIndex ? 0 : 1)] ?? null);
 
@@ -525,7 +524,7 @@
 			current?.id === folderId ? { ...current, ...updated } : current
 		);
 		if (!reload) return;
-		const valid = new Set(statusDefs(updated.meta, (key) => key).map((item) => item.id));
+		const valid = new Set(statusDefs({ statuses: updated.meta?.statuses }, (key) => key).map((item) => item.id));
 		statusFilter = statusFilter.filter((id) => valid.has(id));
 		markFolderChatsDirty(folderId);
 		await tick();

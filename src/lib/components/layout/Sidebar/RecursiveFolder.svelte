@@ -123,6 +123,7 @@
 	/** Whether the list lets one folder be placed beside another, e.g. within the same group.
 	 * @type {(id: string, targetId: string) => boolean} */
 	export let canReorder = () => true;
+	/** @type {(counts: Record<string, number>) => void} */
 	export let onFolderUnreadCounts = () => {};
 
 	const lifetime = { active: true };

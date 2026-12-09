@@ -138,7 +138,7 @@
 			if (!overview || !modelData || !userData || !daily || !tokens)
 				throw new Error('Не все данные загрузились. Повторите попытку.');
 			summary = overview;
-			const names = new Map($models.map((model) => [model.id, model.name || model.id]));
+			const names = new Map(($models ?? []).map((model) => [model.id, model.name || model.id]));
 			modelStats = modelData.models.map((entry: Omit<ModelStat, 'name'>) => ({
 				...entry,
 				name: names.get(entry.model_id) || entry.model_id
@@ -199,7 +199,7 @@
 				? (a.name || a.user_id).localeCompare(b.name || b.user_id)
 				: a[userOrderBy] - b[userOrderBy])
 	);
-	$: modelNames = Object.fromEntries($models.map((model) => [model.id, model.name || model.id]));
+	$: modelNames = Object.fromEntries(($models ?? []).map((model) => [model.id, model.name || model.id]));
 	$: sessionScope = {
 		startDate: applied.start,
 		endDate: applied.end,

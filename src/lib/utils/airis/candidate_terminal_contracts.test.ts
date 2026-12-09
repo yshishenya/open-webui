@@ -4,7 +4,9 @@ import { templatesApi } from '$lib/apis/machines';
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 vi.mock('$lib/stores', () => ({ config: null }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 it.each([
 	['/connections', 'GET', undefined],

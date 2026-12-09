@@ -11,7 +11,7 @@
 
 	const i18n = getContext<Readable<I18n>>('i18n');
 
-	let adminDetails: { name: string; email: string } | null = null;
+	let adminDetails: AdminDetails | null = null;
 
 	$: title = ($config?.ui?.pending_user_overlay_title ?? '').trim();
 	$: content = ($config?.ui?.pending_user_overlay_content ?? '').trim();

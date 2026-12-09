@@ -296,7 +296,7 @@
 										bind:permissions
 										defaultPermissions={custom ? inheritedPermissions : defaultPermissions}
 									/>
-				{:else if selectedTab == 'users'}
+				{:else if selectedTab == 'users' && group?.id}
 					{#if membershipTab !== 'inherited'}
 						<Users
 							bind:userCount

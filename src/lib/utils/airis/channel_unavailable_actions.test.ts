@@ -34,6 +34,9 @@ function handler(
 				compilerOptions: { target: ts.ScriptTarget.ES2022 }
 			}).outputText,
 			{
+				onNavigate: vi.fn(),
+		$pageUrl: new URL('https://example.test/channels/a'),
+		getPageContext: () => ({ goto: vi.fn() }),
 				getContext: () => ({}),
 				onMount: vi.fn(),
 				onDestroy: vi.fn(),

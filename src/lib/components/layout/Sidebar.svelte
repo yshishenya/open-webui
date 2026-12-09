@@ -411,7 +411,7 @@
 		string,
 		{
 			setFolderItems?: (append?: boolean, refresh?: boolean) => unknown;
-			setChatActive?: (chatId: string, active: boolean, pendingApproval: boolean) => boolean;
+			setChatActive?: (chatId: string, active: boolean, pendingApproval?: boolean) => boolean;
 			setChatReadAt?: (chatId: string, lastReadAt: number) => boolean;
 			setAllChatsRead?: () => unknown;
 		}
@@ -497,8 +497,8 @@
 	};
 
 	// Reactive so labels re-render on language change: the template calls it untracked.
-	$: getMenuItemMeta = (id) => {
-		const items = {
+	$: getMenuItemMeta = (id: string) => {
+		const items: Record<string, {label: string; href: string; iconType: string}> = {
 			notes: { label: $i18n.t('Notes'), href: '/notes', iconType: 'note' },
 			workspace: { label: $i18n.t('Workspace'), href: '/workspace', iconType: 'workspace' },
 			automations: { label: $i18n.t('Automations'), href: '/automations', iconType: 'automations' },
@@ -601,15 +601,15 @@
 			draggable: '[data-section-id]',
 			dataIdAttr: 'data-section-id',
 			handle: '[data-section-handle]',
-			onEnd: async ({ item, from, oldIndex, newIndex }) => {
-				if (oldIndex === newIndex) return;
-				const visibleOrder = sortable.toArray();
+			onEnd: async ({ item, from, oldIndex, newIndex }: { item: HTMLElement; from: HTMLElement; oldIndex?: number; newIndex?: number }) => {
+				if (oldIndex == null || newIndex == null || oldIndex === newIndex) return;
+				const visibleOrder = Array.from(node.querySelectorAll<HTMLElement>(':scope > [data-section-id]'), (section) => section.dataset.sectionId!);
 				// Put the node back so Svelte's keyed each does the move.
 				from.insertBefore(item, from.children[oldIndex + (oldIndex < newIndex ? 0 : 1)] ?? null);
 
 				// Hidden sections keep their slots; visible ones fill the rest in the new order.
 				const queue = [...visibleOrder];
-				const next = sectionOrder.map((id) => (visibleOrder.includes(id) ? queue.shift() : id));
+				const next = sectionOrder.map((id) => (visibleOrder.includes(id) ? (queue.shift() ?? id) : id));
 				settings.set({ ...$settings, sidebarSectionOrder: next });
 				await updateUserSettings(localStorage.token, { ui: { sidebarSectionOrder: next } });
 			}
@@ -1051,7 +1051,7 @@
 		};
 	};
 
-	const onKeyDown = (e) => {
+	const onKeyDown = (e: KeyboardEvent) => {
 		if (
 			e.key === 'Escape' &&
 			!e.isComposing &&

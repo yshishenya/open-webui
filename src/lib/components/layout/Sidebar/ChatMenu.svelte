@@ -65,8 +65,8 @@
 	}) => void | Promise<void> = () => {};
 
 	const pinHandler = async (): Promise<void> => {
-		await toggleChatPinnedStatusById(localStorage.token, chatId);
-		onPinChange();
+		const chat = await toggleChatPinnedStatusById(localStorage.token, chatId);
+		if (chat) await onPinChange(chat);
 	};
 
 	const checkPinned = async (): Promise<void> => {

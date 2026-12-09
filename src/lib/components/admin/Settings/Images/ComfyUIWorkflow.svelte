@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, onDestroy } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import CodeEditorModal from '$lib/components/common/CodeEditorModal.svelte';
@@ -21,6 +22,28 @@
 
 	let showEditor = false;
 	let fileInputElement: HTMLInputElement;
+	let uploadVersion = 0;
+	onDestroy(() => { uploadVersion++; });
+
+	const uploadWorkflow = async (event: Event): Promise<void> => {
+		const input = event.currentTarget;
+		if (!(input instanceof HTMLInputElement)) return;
+		const file = input.files?.[0];
+		if (!file) return;
+		const version = ++uploadVersion;
+		input.value = '';
+		try {
+			const text = await file.text();
+			if (version !== uploadVersion) return;
+			const parsed: unknown = JSON.parse(text);
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				throw new Error('Invalid workflow');
+			}
+			workflow = text;
+		} catch {
+			if (version === uploadVersion) toast.error($i18n.t('Invalid JSON format for ComfyUI Workflow.'));
+		}
+	};
 </script>
 
 <div class="flex flex-col w-full mt-2">
@@ -29,18 +52,7 @@
 		hidden
 		type="file"
 		accept=".json"
-		on:change={(e) => {
-			const target = e.currentTarget;
-			const file = target.files?.[0];
-			if (!file) return;
-
-			const reader = new FileReader();
-			reader.onload = (event) => {
-				workflow = `${event.target?.result ?? ''}`;
-				target.value = '';
-			};
-			reader.readAsText(file);
-		}}
+		on:change={uploadWorkflow}
 	/>
 
 	<div class="flex justify-between items-center">

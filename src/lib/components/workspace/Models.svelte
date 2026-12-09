@@ -95,7 +95,7 @@
 	let selectedModel: WorkspaceModel | null = null;
 	let updatingModels: Record<string, boolean> = {};
 
-	let tags = [];
+	let tags: string[] = [];
 	let selectedTag = '';
 
 	let query = '';
@@ -530,7 +530,7 @@
 {#if loaded && models !== null && total !== null}
 	<ModelDeleteConfirmDialog
 		bind:show={showModelDeleteConfirm}
-		on:confirm={() => withListFocus(listElement, selectedModel, deleteModelHandler)}
+		on:confirm={() => selectedModel && withListFocus(listElement, selectedModel, deleteModelHandler)}
 	/>
 
 	<input
@@ -796,7 +796,7 @@
 													// LICENSE covers this Open WebUI fallback logo.
 													// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 													// https://docs.openwebui.com/license.
-													if (!e.target.src.endsWith('/favicon.png')) e.target.src = '/favicon.png';
+													if (e.currentTarget instanceof HTMLImageElement && !e.currentTarget.src.endsWith('/favicon.png')) e.currentTarget.src = '/favicon.png';
 											}}
 										/>
 									</div>

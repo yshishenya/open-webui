@@ -798,7 +798,7 @@
 														selectedToolIds = selectedToolIds.filter((id) => id !== toolId);
 														await init();
 													} catch (err) {
-														toast.error(err ?? $i18n.t('Failed to disconnect'));
+														toast.error(err instanceof Error ? err.message : String(err ?? $i18n.t('Failed to disconnect')));
 													}
 												}}
 											>

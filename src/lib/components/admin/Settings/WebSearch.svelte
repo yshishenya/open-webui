@@ -142,7 +142,7 @@
 		WEB_LOADER_CONCURRENT_REQUESTS: number | string | null | undefined;
 		YOUTUBE_LOADER_PROXY_URL: string | null;
 	};
-	let webConfig: WebSearchSettings | null = null;
+	let webConfig: (Omit<WebSearchSettings, 'LINKUP_SEARCH_PARAMS'> & { LINKUP_SEARCH_PARAMS: string }) | null = null;
 
 	let savedConfig: Record<string, any> | null = null;
 
@@ -349,7 +349,13 @@
 		const res = await getRAGConfig(localStorage.token);
 
 		if (res) {
-			webConfig = res.web as WebSearchSettings;
+			const config = res.web as WebSearchSettings;
+			webConfig = {
+				...config,
+				LINKUP_SEARCH_PARAMS: typeof config.LINKUP_SEARCH_PARAMS === 'string'
+					? config.LINKUP_SEARCH_PARAMS
+					: JSON.stringify(config.LINKUP_SEARCH_PARAMS ?? {}, null, 2)
+			};
 
 			// Convert array back to comma-separated string for display
 			if (Array.isArray(webConfig?.WEB_SEARCH_DOMAIN_FILTER_LIST)) {
@@ -378,12 +384,6 @@
 					webConfig!.PLAYWRIGHT_TIMEOUT = parsed;
 				}
 			}
-
-			// Convert Linkup params object to JSON string for textarea display
-			webConfig.LINKUP_SEARCH_PARAMS =
-				typeof webConfig.LINKUP_SEARCH_PARAMS === 'object'
-					? JSON.stringify(webConfig.LINKUP_SEARCH_PARAMS ?? {}, null, 2)
-					: (webConfig.LINKUP_SEARCH_PARAMS ?? '');
 
 			savedConfig = structuredClone(webConfig);
 		}

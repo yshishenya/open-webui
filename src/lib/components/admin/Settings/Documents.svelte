@@ -1669,7 +1669,7 @@
 											RAGConfig.RAG_RERANKING_MODEL = '';
 										} else if ((e.target as HTMLSelectElement).value === '') {
 											RAGConfig.RAG_RERANKING_MODEL = 'BAAI/bge-reranker-v2-m3';
-										} else if (e.target.value === 'decisions') {
+										} else if ((e.target as HTMLSelectElement).value === 'decisions') {
 											RAGConfig.RAG_RERANKING_MODEL = 'gpt-6-luna';
 											RAGConfig.RAG_EXTERNAL_RERANKER_URL ||= 'https://api.openai.com/v1';
 										}

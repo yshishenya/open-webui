@@ -1,3 +1,8 @@
+<script context="module" lang="ts">
+	export type RouterModelRow = { id: string; name: string; meta?: Record<string, unknown> };
+	export type RouterAccessGrants = Parameters<typeof import('$lib/apis/models').updateModelAccessGrants>[3];
+</script>
+
 <script lang="ts">
 	import { resolveLocalizedResource } from '$lib/utils/localizedContent';
 	import { getContext, createEventDispatcher } from 'svelte';
@@ -7,8 +12,8 @@
 	import RouterModelModal from './RouterModelModal.svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { models } from '$lib/stores';
-	export let model;
-	export let onEdit: (model: object, accessGrants: object[]) => Promise<boolean> = async () => true;
+	export let model: RouterModelRow;
+	export let onEdit: (model: RouterModelRow, accessGrants: RouterAccessGrants) => Promise<boolean> = async () => true;
 
 	let showModel = false;
 	export const open = () => (showModel = true);
@@ -32,7 +37,7 @@
 	}}
 >
 	<img
-		src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&v=${$models.find((item) => item.id === model.id)?.info?.updated_at}`}
+		src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&v=${$models?.find((item) => item.id === model.id)?.info?.updated_at}`}
 		alt=""
 		class="size-4 shrink-0 rounded object-cover"
 	/>

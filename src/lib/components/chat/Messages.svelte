@@ -296,7 +296,8 @@
 		}
 	};
 
-	const showPreviousMessage = async (message) => {
+	const showPreviousMessage = async (message: ChatHistoryMessage) => {
+		if (message.parentId !== null && !history.messages[message.parentId]) return;
 		const refocus = document.activeElement?.classList.contains('previous-message-button');
 		let messageId = message.id;
 
@@ -344,7 +345,8 @@
 		}
 	};
 
-	const showNextMessage = async (message) => {
+	const showNextMessage = async (message: ChatHistoryMessage) => {
+		if (message.parentId !== null && !history.messages[message.parentId]) return;
 		const refocus = document.activeElement?.classList.contains('next-message-button');
 		let messageId = message.id;
 

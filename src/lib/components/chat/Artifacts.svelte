@@ -36,53 +36,62 @@
 	}
 
 	let copied = false;
-	let iframeElement: HTMLIFrameElement;
+	let iframeElement: HTMLIFrameElement & {
+		webkitRequestFullscreen?: () => void | Promise<void>;
+		msRequestFullscreen?: () => void | Promise<void>;
+	};
 
-	function navigateContent(direction: 'prev' | 'next') {
+	function navigateContent(direction: 'prev' | 'next'): void {
 		selectedContentIdx =
 			direction === 'prev'
 				? Math.max(selectedContentIdx - 1, 0)
 				: Math.min(selectedContentIdx + 1, contents.length - 1);
 	}
 
-	const iframeLoadHandler = () => {
-		iframeElement.contentWindow.addEventListener(
+	const iframeLoadHandler = (): void => {
+		const frame = iframeElement.contentWindow;
+		// Sandboxed and cross-origin documents cannot be instrumented by the parent.
+		if (!frame || !iframeElement.contentDocument) return;
+		frame.addEventListener(
 			'click',
 			function (e) {
-				const target = e.target.closest('a');
+				const target = (e.target as Element | null)?.closest?.('a');
 				if (target && target.href) {
 					e.preventDefault();
-					const url = new URL(target.href, iframeElement.baseURI);
-					if (url.origin === window.location.origin) {
-						iframeElement.contentWindow.history.pushState(
-							null,
-							'',
-							url.pathname + url.search + url.hash
-						);
-					} else {
-						console.info('External navigation blocked:', url.href);
+					try {
+						const url = new URL(target.href, iframeElement.baseURI);
+						if (url.origin === window.location.origin) {
+							if (target.getAttribute('href')?.startsWith('#')) {
+								// Native fragment navigation uses srcdoc's URL, not its inherited base URL.
+								frame.location.hash = url.hash;
+							} else {
+								frame.history.pushState(null, '', url.pathname + url.search + url.hash);
+							}
+						}
+					} catch {
+						toast.error($i18n.t('Something went wrong :/'));
 					}
 				}
 			},
 			true
 		);
 
-		// Cancel drag when hovering over iframe
-		iframeElement.contentWindow.addEventListener('mouseenter', function (e) {
-			e.preventDefault();
-			iframeElement.contentWindow.addEventListener('dragstart', (event) => {
-				event.preventDefault();
-			});
+		frame.addEventListener('dragstart', (event) => {
+			event.preventDefault();
 		});
 	};
 
-	const showFullScreen = () => {
-		if (iframeElement.requestFullscreen) {
-			iframeElement.requestFullscreen();
-		} else if (iframeElement.webkitRequestFullscreen) {
-			iframeElement.webkitRequestFullscreen();
-		} else if (iframeElement.msRequestFullscreen) {
-			iframeElement.msRequestFullscreen();
+	const showFullScreen = async (): Promise<void> => {
+		try {
+			if (iframeElement.requestFullscreen) {
+				await iframeElement.requestFullscreen();
+			} else if (iframeElement.webkitRequestFullscreen) {
+				await iframeElement.webkitRequestFullscreen();
+			} else if (iframeElement.msRequestFullscreen) {
+				await iframeElement.msRequestFullscreen();
+			}
+		} catch {
+			toast.error($i18n.t('Something went wrong :/'));
 		}
 	};
 

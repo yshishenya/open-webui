@@ -1,6 +1,7 @@
 import type { OutputItem } from '$lib/components/chat/Messages/structuredOutput';
 
 export type ChatAttachment = Record<string, unknown> & {
+	machine_id?: string | null;
 	terminal_id?: string;
 	session_id?: string | null;
 	path?: string;
@@ -94,10 +95,13 @@ export type ChatHistoryMessage = {
 	selectedModelId?: string;
 	operation_id?: string;
 	arena?: boolean;
+	strategy?: string;
 	done?: boolean;
 	merged?: { status?: boolean; content?: string; timestamp?: number };
 	files?: ChatAttachment[];
 	contextSummary?: string;
+	contextBreakdown?: { system: number; tools: number; summary: number };
+	contextSummaryReplyId?: string | null;
 	context_summary?: string;
 	usage?: {
 		input_tokens?: number;

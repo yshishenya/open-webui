@@ -27,7 +27,7 @@ const rig = () => {
 	}
 	const audio = new Audio();
 	const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-	const queue = new AudioQueue(audio as unknown as HTMLAudioElement);
+	const queue = new AudioQueue(audio as unknown as HTMLAudioElement, () => true);
 	queue.setId('message');
 	return { audio, queue, revoke };
 };

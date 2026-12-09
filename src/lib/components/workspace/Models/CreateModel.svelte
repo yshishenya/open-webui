@@ -7,7 +7,7 @@
 	import { baseModels, config, models, settings } from '$lib/stores';
 	import { COMMUNITY_ORIGINS, WEBUI_BASE_URL } from '$lib/constants';
 
-	import { onMount, tick, getContext } from 'svelte';
+	import { onMount, tick, getContext, type ComponentProps } from 'svelte';
 	import { createNewModel, getModelById } from '$lib/apis/models';
 	import { getModels } from '$lib/apis';
 
@@ -15,7 +15,7 @@
 
 	const i18n = getContext<any>('i18n');
 
-	const onSubmit = async (modelInfo) => {
+	const onSubmit = async (modelInfo: Parameters<NonNullable<ComponentProps<ModelEditor>['onSubmit']>>[0]) => {
 		if ($baseModels.find((m) => m.id === modelInfo.id)) {
 			toast.error(
 				$i18n.t(
@@ -65,7 +65,7 @@
 		return false;
 	};
 
-	let model = null;
+	let model: ComponentProps<ModelEditor>['model'] = null;
 
 	onMount(() => {
 		const handleMessageEvent = async (event: MessageEvent) => {

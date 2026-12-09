@@ -485,10 +485,10 @@
 	<DeleteConfirmDialog
 		bind:show={showDeleteConfirm}
 		title={$i18n.t('Delete prompt?')}
-		on:confirm={() => withListFocus(listElement, deletePrompt, deleteHandler)}
+		on:confirm={() => deletePrompt?.id && withListFocus(listElement, deletePrompt.id, () => deleteHandler(deletePrompt))}
 	>
 		<div class=" text-sm text-base-500 truncate">
-			{$i18n.t('This will delete')} <span class="  font-normal">{deletePrompt.command}</span>.
+			{$i18n.t('This will delete')} <span class="  font-normal">{deletePrompt?.command}</span>.
 		</div>
 	</DeleteConfirmDialog>
 
@@ -642,6 +642,7 @@
 
 				<div class="grid gap-y-0.5">
 					{#each prompts as prompt (prompt.id)}
+						{@const timestamp = prompt.updated_at ?? prompt.created_at}
 						<div
 							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
 							role="presentation"
@@ -700,18 +701,22 @@
 									</span>
 								</ProfilePreview>
 							</div>
+							{#if timestamp != null}
 							<Tooltip
-								content={dayjs((prompt.updated_at ?? prompt.created_at) * 1000)
+								content={dayjs(timestamp * 1000)
 									.locale($i18n.language)
 									.format('LLLL')}
 								className="@max-[36rem]:hidden min-w-0"
 							>
 								<div class="shrink-0 truncate text-xs leading-5 text-base-500 dark:text-base-400">
-									{dayjs((prompt.updated_at ?? prompt.created_at) * 1000)
+									{dayjs(timestamp * 1000)
 										.locale($i18n.language)
 										.fromNow()}
 								</div>
 							</Tooltip>
+							{:else}
+								<span></span>
+							{/if}
 							<div class="flex min-w-0 items-center justify-end gap-1.5">
 								<div class="flex shrink-0 flex-row items-center gap-1.5 self-center">
 								{#if shiftKey}
@@ -751,18 +756,20 @@
 										</button>
 									</Tooltip>
 
+											{#if prompt.id}
 											<CommentsDropdown
 												bind:view={comments}
 												showResource
 												className="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												resource={{ resource_type: 'prompt', resource_id: prompt.id }}
 											/>
+											{/if}
 										<PromptMenu
 												onComment={(request) => (comments = request)}
-												resourceId={prompt.id}
+												resourceId={prompt.id ?? undefined}
 												accessHandler={$user?.permissions?.sharing?.prompts ||
 												$user?.role === 'admin'
-													? () => accessModal.open(prompt.id)
+													? () => { if (prompt.id) accessModal.open(prompt.id); }
 												: null}
 											writeAccess={prompt.write_access ?? false}
 											show={openPromptMenuId === prompt.id}

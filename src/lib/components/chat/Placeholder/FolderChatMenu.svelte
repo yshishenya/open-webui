@@ -133,8 +133,8 @@
 		showDelete = true;
 	}}
 	markUnreadHandler={markUnread}
-	onOpen={() => (open = true)}
-	onClose={() => (open = false)}
+	onOpen={() => { open = true; }}
+	onClose={() => { open = false; }}
 	onPinChange={() => onChange()}
 >
 	<button

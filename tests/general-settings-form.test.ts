@@ -10,7 +10,7 @@ import type { GenerationParams } from '$lib/utils/airis/frontend-contracts';
 type FormParams = Omit<GenerationParams, 'stop'> & { stop: string | null };
 
 const loadForm = (saved: Settings) => {
-	const source = readFileSync('src/lib/components/chat/Settings/General.svelte', 'utf8');
+	const source = readFileSync('src/lib/components/chat/Settings/Account.svelte', 'utf8');
 	const instance = parse(source).instance;
 	if (!instance) throw new Error('Missing component script');
 	const ast = ts.createSourceFile(
@@ -25,10 +25,10 @@ const loadForm = (saved: Settings) => {
 		.join('\n');
 	const mounts: (() => Promise<void>)[] = [];
 	const persist = vi.fn<[Partial<Settings>], Promise<void>>(async () => {});
-	const dispatch = vi.fn();
+
 	const code = ts.transpileModule(
 		`(() => { ${script}; saveSettings = persist;
-		return { values: () => ({ system, params }), edit: (patch) => Object.assign(params, patch), save: saveHandler }; })()`,
+		return { values: () => ({ system, params }), edit: (patch) => Object.assign(params, patch), save: saveAdvancedSettings }; })()`,
 		{ compilerOptions: { target: ts.ScriptTarget.ES2022 } }
 	).outputText;
 	const form = runInNewContext(code, {
@@ -39,7 +39,8 @@ const loadForm = (saved: Settings) => {
 		allowSystemPrompt: () => true,
 		canEditParameters: () => true,
 		$user: { role: 'admin' },
-		createEventDispatcher: () => dispatch,
+		getSessionUser: async () => null,
+		getUserVariables: async () => ({ variables: {} }),
 		onMount: (callback: () => Promise<void>) => mounts.push(callback),
 		getLanguages: async () => [],
 		localStorage: {},
@@ -47,9 +48,9 @@ const loadForm = (saved: Settings) => {
 	}) as {
 		values: () => { system: string; params: FormParams };
 		edit: (patch: Partial<FormParams>) => void;
-		save: () => Promise<void>;
+		save: () => Promise<boolean>;
 	};
-	return { form, persist, dispatch, initialize: () => Promise.all(mounts.map((mount) => mount())) };
+	return { form, persist, initialize: () => Promise.all(mounts.map((mount) => mount())) };
 };
 
 it.each([undefined, null, [], ['END', '', 'STOP']])(
@@ -60,10 +61,10 @@ it.each([undefined, null, [], ['END', '', 'STOP']])(
 			params: { stop, temperature: 0.4, stream_response: false, custom_params: { extra: 'value' } }
 		};
 		const before = structuredClone(saved);
-		const { form, persist, dispatch, initialize } = loadForm(saved);
+		const { form, persist, initialize } = loadForm(saved);
 		await initialize();
 		expect(form.values().params.stop).toBe(stop ? stop.join(',') : null);
-		await form.save();
+		expect(await form.save()).toBe(true);
 		const updated = persist.mock.calls[0][0];
 		expect(updated.system).toBe('Краткий ответ');
 		expect(updated.params).toMatchObject({
@@ -74,7 +75,6 @@ it.each([undefined, null, [], ['END', '', 'STOP']])(
 		expect(updated.params?.stop).toEqual(stop?.length ? stop.filter((value) => value) : undefined);
 		expect(saved).toEqual(before);
 		expect(persist).toHaveBeenCalledTimes(1);
-		expect(dispatch).toHaveBeenCalledWith('save');
 	}
 );
 
@@ -82,7 +82,7 @@ it('saves edited form values using the existing settings payload', async () => {
 	const { form, persist, initialize } = loadForm({});
 	await initialize();
 	form.edit({ stop: 'END,,STOP', temperature: 0, stream_response: true, seed: 42 });
-	await form.save();
+	expect(await form.save()).toBe(true);
 	const updated = persist.mock.calls[0][0];
 	expect(updated.system).toBeNull();
 	expect(updated.params).toMatchObject({

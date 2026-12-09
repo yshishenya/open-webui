@@ -78,7 +78,6 @@
 			</button>
 			<CommentButton
 				{onComment}
-				modal
 				menu
 				resource={{ resource_type: 'prompt', resource_id: resourceId }}
 				onOpen={() => (show = false)}

@@ -19,6 +19,7 @@ export type DocumentSettings = {
 	DATALAB_MARKER_STRIP_EXISTING_OCR: boolean;
 	DATALAB_MARKER_USE_LLM: boolean;
 	DOCLING_API_KEY: string;
+	DOCLING_API_TIMEOUT: number | null | undefined;
 	DOCLING_PARAMS: string;
 	DOCLING_SERVER_URL: string;
 	DOCUMENT_INTELLIGENCE_ENDPOINT: string;
@@ -37,6 +38,9 @@ export type DocumentSettings = {
 	FILE_MAX_COUNT: number | null | undefined;
 	FILE_MAX_SIZE: number | null | undefined;
 	HYBRID_BM25_WEIGHT: number | null | undefined;
+	KNOWLEDGE_MAX_UPLOAD_COUNT: number | null | undefined;
+	KNOWLEDGE_MAX_FILE_COUNT: number | null | undefined;
+	KNOWLEDGE_MAX_FILE_SIZE: number | null | undefined;
 	MINERU_API_KEY: string;
 	MINERU_API_MODE: string;
 	MINERU_API_TIMEOUT: number | null | undefined;
@@ -54,6 +58,8 @@ export type DocumentSettings = {
 	RAG_EXTERNAL_RERANKER_API_KEY: string;
 	RAG_EXTERNAL_RERANKER_URL: string;
 	RAG_FULL_CONTEXT: boolean;
+	RAG_FULL_TEXT_THRESHOLD: number | null | undefined;
+	RAG_FULL_TEXT_THRESHOLD_TYPE: string;
 	RAG_RERANKING_BATCH_SIZE: number | null | undefined;
 	RAG_RERANKING_ENGINE: string;
 	RAG_RERANKING_MODEL: string;

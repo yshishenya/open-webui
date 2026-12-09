@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { GenerationParams } from '$lib/utils/airis/frontend-contracts';
 	import ProductEmailPreference from '$lib/components/airis/ProductEmailPreference.svelte';
 	import {
 		canEditParameters,
@@ -44,7 +45,7 @@
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
 	import ModelSettingsSection from '$lib/components/workspace/Models/ModelSettingsSection.svelte';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
 	export let saveHandler: () => void | Promise<void>;
 	export let saveSettings: Function;
@@ -171,7 +172,7 @@
 	let system = '';
 	const systemPromptTextareaClass =
 		'w-full resize-y rounded-lg border border-base-100/50 bg-base-50/40 px-2 py-1.5 text-xs text-base-700 outline-hidden transition-colors placeholder:text-base-300 focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:placeholder:text-base-700 dark:focus:border-blue-500';
-	let params = {
+	let params: Omit<GenerationParams, 'stop'> & { stop: string | null } = {
 		// Advanced
 		stream_response: null,
 		stream_delta_chunk_size: null,
@@ -339,8 +340,7 @@
 
 	onMount(async () => {
 		system = $settings.system ?? '';
-		params = { ...params, ...$settings.params };
-		params.stop = $settings?.params?.stop ? ($settings?.params?.stop ?? []).join(',') : null;
+		params = { ...params, ...$settings.params, stop: $settings.params?.stop?.join(',') ?? null };
 
 		const user = await getSessionUser(localStorage.token).catch((error) => {
 			toast.error(`${error}`);
@@ -494,7 +494,7 @@
 							<Textarea
 								bind:value={system}
 								className={systemPromptTextareaClass}
-								rows="4"
+								rows={4}
 								placeholder={$i18n.t('Enter system prompt here')}
 							/>
 						</ModelSettingsSection>

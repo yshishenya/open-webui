@@ -1255,7 +1255,6 @@
 			{:else if selectedTab === 'admin:integrations'}
 				{#await import('$lib/components/admin/Settings/Integrations.svelte') then { default: AdminIntegrations }}
 					<AdminIntegrations
-						{saveSettings}
 						addMachine={typeof tabState?.addMachine === 'string' ? tabState.addMachine : ''}
 					/>
 				{/await}
@@ -1309,11 +1308,7 @@
 				{/await}
 			{:else if selectedTab === 'admin:db'}
 				{#await import('$lib/components/admin/Settings/Database.svelte') then { default: AdminDatabase }}
-					<AdminDatabase
-						saveHandler={() => {
-							toast.success($i18n.t('Settings saved successfully!'));
-						}}
-					/>
+					<AdminDatabase />
 				{/await}
 			{/if}
 		</div>

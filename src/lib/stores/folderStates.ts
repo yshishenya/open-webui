@@ -22,7 +22,7 @@ export type FolderDetails = {
 	data?: {
 		machine_id?: string;
 		working_directory?: string;
-		model_ids?: string[];
+		model_ids?: string[] | null;
 		[key: string]: any;
 	} | null;
 	meta?: Record<string, any> | null;

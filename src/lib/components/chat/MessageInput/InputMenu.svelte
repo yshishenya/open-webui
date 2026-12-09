@@ -48,7 +48,7 @@
 		authorityType: 'personal' | 'organizations'
 	) => void | Promise<void>;
 
-	export let onUpload: (event: {type: string; data: unknown}) => void | Promise<void>;
+	export let onUpload: (event: { type: 'web'; data: string[] }) => void | Promise<void>;
 	export let onClose: () => void;
 	export let onCompare: (() => void) | null = null;
 	export let toolApprovalMode = 'full';

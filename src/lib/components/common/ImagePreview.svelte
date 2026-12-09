@@ -97,7 +97,8 @@
 					on:click={() => {
 						if (src.startsWith('data:image/')) {
 							const base64Data = src.split(',')[1];
-							const mimeType = src.match(/^data:([^;,]+)/)[1];
+							const mimeType = src.match(/^data:([^;,]+)/)?.[1];
+							if (!mimeType) return;
 							const blob = new Blob([Uint8Array.from(atob(base64Data), (c) => c.charCodeAt(0))], {
 								type: mimeType
 							});

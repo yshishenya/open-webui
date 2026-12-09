@@ -10,8 +10,7 @@
 	import { getAttachmentSource } from '$lib/utils/airis/attachment_source';
 	import type {
 		ChatAttachment,
-		ChatHistory,
-		ChatHistoryMessage
+		ChatHistory
 	} from '$lib/utils/airis/chat_history';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
@@ -25,24 +24,19 @@
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import DOMPurify from 'dompurify';
+	import { sanitizedHtml } from '$lib/utils/airis/sanitized_html';
 	import { toast } from 'svelte-sonner';
 
 	import { marked } from 'marked';
 	import { DOMParser, type Node as ProseMirrorNode } from 'prosemirror-model';
 	import { Selection } from 'prosemirror-state';
 	import { v4 as uuidv4 } from 'uuid';
-	import dayjs from '$lib/dayjs';
-	import duration from 'dayjs/plugin/duration';
-	import relativeTime from 'dayjs/plugin/relativeTime';
 
-	dayjs.extend(duration);
-	dayjs.extend(relativeTime);
 
 	import { onMount, onDestroy, tick, getContext, createEventDispatcher, type ComponentProps } from 'svelte';
 	import { writable } from 'svelte/store';
 
-	import { createNoteHandler } from '../notes/utils';
-	import { createPicker } from '$lib/utils/google-drive-picker';
+	import { createPicker, type GoogleDriveFile } from '$lib/utils/google-drive-picker';
 	import { pickAndDownloadFiles } from '$lib/utils/onedrive-file-picker';
 	import { KokoroWorker } from '$lib/workers/KokoroWorker';
 
@@ -137,7 +131,6 @@
 	import CodeBrackets from '../icons/CodeBrackets.svelte';
 	import ValvesModal from '../workspace/common/ValvesModal.svelte';
 	import AskUserCard from './AskUserCard.svelte';
-	import { goto } from '$app/navigation';
 	import InputModal from '../common/InputModal.svelte';
 	import Skeleton from './Messages/Skeleton.svelte';
 	import Expand from '../icons/Expand.svelte';
@@ -151,7 +144,7 @@
 
 	const i18n = getContext<Writable<I18n>>('i18n');
 	export let selectedMachineId: Pick<Writable<string | null>, 'subscribe' | 'set'>;
-	export let machineSkills: Writable<any[]>;
+	export let machineSkills: Writable<import('$lib/apis/machines').MachineSkill[]>;
 
 	type AskUserPrompt = {
 		id?: string;
@@ -163,7 +156,8 @@
 		onCancel: () => void;
 	};
 
-	export let onUpload: (event: { type: string; data: unknown }) => void | Promise<void> = () => {};
+	type ChatUpload = CommandUpload | { type: 'web'; data: string[] } | { type: 'google-drive'; data: GoogleDriveFile };
+	export let onUpload: (event: ChatUpload) => void | Promise<void> = () => {};
 	export let onChange: (draft: Record<string, unknown>) => void | Promise<void> = () => {};
 	export let onWebSearchToggle: (enabled: boolean) => void = () => {};
 	export let typingUsers: { id: string; name: string }[] = [];
@@ -173,11 +167,11 @@
 		if (input.isContentEditable) dispatch('typing', Boolean(input.textContent?.trim()));
 	};
 
-	export let createMessagePair: Function;
-	export let stopResponse: Function;
-	export let compactHandler: Function = () => {};
-	export let statusHandler: Function = () => {};
-	export let forkHandler: Function | null = null;
+	export let createMessagePair: (prompt: string) => void | Promise<void>;
+	export let stopResponse: () => void | Promise<void>;
+	export let compactHandler: () => void | Promise<void> = () => {};
+	export let statusHandler: () => void = () => {};
+	export let forkHandler: (() => void | Promise<void>) | null = null;
 	export let chatId = '';
 	export let inputId = 'chat-input';
 	export let messagesContainerId = 'messages-container';
@@ -185,7 +179,7 @@
 	export let machineContext: MachineContext | null = null;
 	export let machineSelectionEnabled = true;
 	export let disabled = false;
-	export let contextUsage = null;
+	export let contextUsage: ContextUsage | null = null;
 	export let contextCompactionEnabled = false;
 	export let embedded = false;
 	export let autofocus = true;
@@ -201,8 +195,8 @@
 	export let selectedModels: string[];
 	export let multipleModels = true;
 	export let onModelSelect: (models: string[]) => void = () => {};
-	export let chatFiles: any[] = [];
-	export let params: Record<string, any> = {};
+	export let chatFiles: ChatAttachment[] = [];
+	export let params: import('$lib/apis').ModelParams = {};
 	export let onParamChange: (key: string, value: unknown) => void = () => {};
 
 	let selectedModelIds: string[] = [];
@@ -231,7 +225,6 @@
 			generating);
 	const isActiveStore = writable(false);
 	$: isActiveStore.set(isActive);
-	$: canCompact = !!history?.currentId;
 	$: canSide =
 		($_user?.role === 'admin' ||
 			($_user?.role === 'user' && ($_user.permissions?.chat?.side_chat ?? false))) &&
@@ -335,7 +328,7 @@
 	export let onQueueEdit: (id: string) => void = () => {};
 	export let onQueueDelete: (id: string) => void = () => {};
 	export let onUpdate: (data?: { file?: ChatAttachment }) => void = () => {};
-	export let chatTodos = [];
+	export let chatTodos: NonNullable<ComponentProps<typeof TodoList>['todos']> = [];
 
 	let inputContent: RichTextContent | null = null;
 
@@ -425,7 +418,7 @@
 			let clipboardText: string;
 			try {
 				clipboardText = await navigator.clipboard.readText();
-			} catch (error) {
+			} catch {
 				toast.error($i18n.t('Failed to read clipboard contents'));
 				clipboardText = '{{CLIPBOARD}}';
 			}
@@ -604,7 +597,7 @@
 		focus({ preventScroll: true });
 	};
 
-	const getLocalContextUsage = (chatHistory: typeof history, system: string) => {
+	const getLocalContextUsage = (chatHistory: typeof history, system: string): ContextUsage | null => {
 		if (!chatHistory?.currentId) {
 			return null;
 		}
@@ -626,7 +619,7 @@
 		};
 	};
 
-	const statusContextUsage = writable<any>(null);
+	const statusContextUsage = writable<ContextUsage | null>(null);
 	$: statusContextUsage.set(contextUsage ?? getLocalContextUsage(history, $settings?.system ?? ''));
 	const getCommand = () => {
 		const chatInput = document.getElementById(inputId);
@@ -639,7 +632,7 @@
 		return word;
 	};
 
-	const replaceCommandWithText = (text) => {
+	const replaceCommandWithText = (text: string) => {
 		const chatInput = document.getElementById(inputId);
 		if (!chatInput) return;
 
@@ -922,9 +915,11 @@
 	);
 
 	let toggleFilters = [];
-	$: toggleFilters = (atSelectedModel?.id ? [atSelectedModel.id] : selectedModels)
-		.map((id) => (($models ?? []).find((model) => model.id === id) || {})?.filters ?? [])
-		.reduce((acc, filters) => acc.filter((f1) => filters.some((f2) => f2.id === f1.id)));
+	$: toggleFilters = atSelectedModel?.id || selectedModels.length
+		? (atSelectedModel?.id ? [atSelectedModel.id] : selectedModels)
+				.map((id) => ($models ?? []).find((model) => model.id === id)?.filters ?? [])
+				.reduce((acc, filters) => acc.filter((f1) => filters.some((f2) => f2.id === f1.id)))
+		: [];
 
 	$: showInputSelections = $settings?.showInputSelections ?? false;
 
@@ -963,8 +958,8 @@
 	let showVideoGenerationButton = false;
 	$: showVideoGenerationButton =
 		selectedModelIds.length === videoGenerationCapableModels.length &&
-		$config?.features?.enable_video_generation &&
-		($_user.role === 'admin' || $_user?.permissions?.features?.video_generation);
+		!!$config?.features?.enable_video_generation &&
+		($_user?.role === 'admin' || !!$_user?.permissions?.features?.video_generation);
 
 	let showCodeInterpreterButton = false;
 	$: showCodeInterpreterButton =
@@ -1050,37 +1045,39 @@
 
 	const getFilesystemUploadMachine = (
 		selectedId = $selectedMachineId,
-		servers: any[] | null = $machines
+		servers = $machines
 	) => {
 		if (!selectedId) return null;
 		return (
 			(servers ?? []).find(
-				(t: any) => t.id && t.id === selectedId && t.config?.chat_uploads === 'filesystem'
+				(t) => t.id && t.id === selectedId && t.config?.chat_uploads === 'filesystem'
 			) ?? null
 		);
 	};
 
-	const uploadMachineFile = async (fileItem, sessionId: string | null) => {
+	const uploadMachineFile = async (fileItem: ChatAttachment, sessionId: string | null) => {
 		fileItem.status = 'uploading';
 		fileItem.error = '';
 		files = files;
 		try {
-			const server = getFilesystemUploadMachine(machineIdOf(fileItem));
+			const machineId = machineIdOf(fileItem);
+			if (!machineId || !(fileItem.file instanceof File)) throw new Error('Invalid machine attachment');
+			const server = getFilesystemUploadMachine(machineId);
 			const machine = server
-				? resolveMachineTarget(machineIdOf(fileItem), $machines ?? [], localStorage.token, {
+				? resolveMachineTarget(machineId, $machines ?? [], localStorage.token, {
 						chatId: sessionId,
 						modelId: selectedModels[0] ?? null
 					})
 				: null;
-			if (!machine) throw new Error('The attached file’s machine is unavailable.');
+			if (!server || !machine) throw new Error('The attached file’s machine is unavailable.');
 			if (fileItem.session_id && fileItem.session_id !== sessionId)
 				throw new Error('Attached files must belong to this chat.');
 			if (server.scope === 'chat' && !isSavedChatId(sessionId))
 				throw new Error('A saved chat is required for this machine');
 
 			const cwd =
-				getCurrentDirectory?.(machineIdOf(fileItem)) ||
-				(machineContext?.machineId === machineIdOf(fileItem)
+				getCurrentDirectory?.(machineId) ||
+				(machineContext?.machineId === machineId
 					? machineContext?.currentDirectory
 					: null) ||
 				(await getCwd(machine))?.cwd;
@@ -1131,7 +1128,7 @@
 	const recordActions = {
 		record: async () => {
 			try {
-				let stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch((err) => {
+				const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch((err) => {
 					toast.error(
 						$i18n.t(`Permission denied when accessing microphone: {{error}}`, { error: err })
 					);
@@ -1142,7 +1139,6 @@
 					audioRecordingDisplayMedia = false;
 					audioRecording = true;
 				}
-				stream = null;
 			} catch {
 				toast.error($i18n.t('Permission denied when accessing microphone'));
 			}
@@ -1154,14 +1150,14 @@
 	};
 
 	// A file's tab offers its context only while the file is still here to be sent
-	const attachedFiles = writable<any[]>([]);
+	const attachedFiles = writable<ChatAttachment[]>([]);
 	$: attachedFiles.set(files);
 	onDestroy(() => {
 		attachedFiles.set([]);
 		if ($embed?.file?.attachedFiles === attachedFiles) embed.set(null);
 	});
 
-	const uploadFileHandler = async (file, process = true, itemData = {}) => {
+	const uploadFileHandler = async (file: File, process = true, itemData = {}) => {
 		if ($_user?.role !== 'admin' && !($_user?.permissions?.chat?.file_upload ?? true)) {
 			toast.error($i18n.t('You do not have permission to upload files.'));
 			return null;
@@ -1424,25 +1420,6 @@
 				uploadFileHandler(file);
 			}
 		});
-	};
-
-	const createNote = async () => {
-		if (inputContent?.md.trim() === '' && inputContent?.html.trim() === '') {
-			toast.error($i18n.t('Cannot create an empty note.'));
-			return;
-		}
-
-		const res = await createNoteHandler(
-			dayjs().locale($i18n.language).format('YYYY-MM-DD'),
-			inputContent?.md,
-			inputContent?.html
-		);
-
-		if (res) {
-			// The draft has become a note; session storage can stop keeping a spare.
-			sessionStorage.removeItem('chat-input');
-			goto(`/notes/${res.id}`);
-		}
 	};
 
 	const isAttachmentDrop = (event: DragEvent) => {
@@ -1895,7 +1872,7 @@
 					i18n,
 					selectedMachineId,
 					machineSkills,
-					onSelect: (e) => {
+					onSelect: () => {
 						focus({ preventScroll: true });
 					},
 
@@ -1920,7 +1897,7 @@
 					i18n,
 					selectedMachineId,
 					machineSkills,
-					onSelect: (e) => {
+					onSelect: () => {
 						focus({ preventScroll: true });
 					},
 
@@ -1995,8 +1972,8 @@
 <ConnectorsModal
 	bind:show={showTools}
 	{selectedToolIds}
-	onConnect={(id) =>
-		oauthRedirectHandler({ id, serverId: id.split(':').at(-1), authType: 'mcp' }, chatInputDraft)}
+	onConnect={(id: string) =>
+		oauthRedirectHandler({ id, serverId: id.slice(id.lastIndexOf(':') + 1), authType: 'mcp' }, chatInputDraft)}
 />
 <SkillsModal bind:show={showSkills} {selectedSkillIds} {machineSkills} />
 
@@ -2025,7 +2002,7 @@
 	oninput={handleTypingInput}
 	bind:value={prompt}
 	bind:inputContent
-	onChange={(content) => {
+	onChange={(content: RichTextContent) => {
 		chatInputElement?.setContent(content?.json ?? null);
 	}}
 	onClose={async () => {
@@ -2128,8 +2105,7 @@
 									await tick();
 									focus({ preventScroll: true });
 								}}
-								onConfirm={async (data) => {
-									const { text, filename } = data;
+								onConfirm={async ({ text }: { text: string }) => {
 
 									recording = false;
 
@@ -2155,7 +2131,7 @@
 								onCancel={() => {
 									audioRecording = false;
 								}}
-								onConfirm={async (data) => {
+								onConfirm={async (data: { file?: File }) => {
 									audioRecording = false;
 									if (data?.file) await recordedAudioHandler(data.file);
 								}}
@@ -2176,7 +2152,7 @@
 							aria-label={$i18n.t('Generate message pair')}
 							class="hidden generate-message-pair-button"
 							on:click={() => createMessagePair(prompt)}
-						/>
+						></button>
 
 						{#if askUser?.show}
 							<div class="mx-1">
@@ -2275,7 +2251,7 @@
 											<img
 												alt={$i18n.t('model profile')}
 												class="size-3.5 max-w-[1.75rem] object-cover rounded"
-												src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${($models ?? []).find((model) => model.id === atSelectedModel.id).id}&lang=${$i18n.language}&v=${($models ?? []).find((model) => model.id === atSelectedModel.id)?.info?.updated_at}`}
+												src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${atSelectedModel.id}&lang=${$i18n.language}&v=${atSelectedModel.info?.updated_at}`}
 											/>
 											<div class="translate-y-[0.5px]">
 												<span class="">{atSelectedModelName}</span>
@@ -2373,7 +2349,7 @@
 												dismissible={true}
 												edit={true}
 												small={true}
-												modal={['file', 'collection'].includes(file?.type)}
+												modal={['file', 'collection'].includes(file.type ?? '')}
 												chatId={embedded && !chatId ? null : chatId}
 												tabOptions={{
 													attachedFiles,
@@ -2425,7 +2401,7 @@
 													bind:this={chatInputElement}
 													id={inputId}
 													editable={!showInputModal}
-													onChange={(content) => {
+													onChange={(content: RichTextContent) => {
 														prompt = content.md;
 														inputContent = content;
 														command = getCommand();
@@ -2434,9 +2410,9 @@
 													richText={$settings?.richTextInput ?? true}
 													messageInput={true}
 													{autofocus}
-													followUpSuggestion={!generating &&
-													history?.messages?.[history?.currentId]?.role === 'assistant' &&
-													history?.messages?.[history?.currentId]?.done
+													followUpSuggestion={!generating && !!history?.currentId &&
+													history.messages[history.currentId]?.role === 'assistant' &&
+													history.messages[history.currentId]?.done
 														? (history.messages[history.currentId].followUps?.[0] ?? '')
 														: ''}
 													showFormattingToolbar={$settings?.showFormattingToolbar ?? false}
@@ -2446,25 +2422,25 @@
 														!$mobile &&
 														!(
 															'ontouchstart' in window ||
-															navigator.maxTouchPoints > 0 ||
-															navigator.msMaxTouchPoints > 0
+															navigator.maxTouchPoints > 0
 														)}
 													placeholder={placeholder ? placeholder : $i18n.t('Send a Message')}
 													largeTextAsFile={($settings?.largeTextAsFile ?? false) && !shiftKey}
 													autocomplete={$config?.features?.enable_autocomplete_generation &&
 														($settings?.promptAutocomplete ?? false)}
-													generateAutoCompletion={async (text) => {
-														if (selectedModelIds.length === 0 || !selectedModelIds.at(0)) {
+													generateAutoCompletion={async (text: string) => {
+														const modelId = selectedModelIds[0];
+														if (!modelId) {
 															return null;
 														}
 
 														const res = await generateAutoCompletion(
 															localStorage.token,
-															selectedModelIds.at(0),
+															modelId,
 															text,
 															history?.currentId
 																? createMessagesList(history, history.currentId)
-																: null,
+																: undefined,
 															'general'
 														).catch((error) => {
 															console.log(error);
@@ -2477,12 +2453,12 @@
 													}}
 													{suggestions}
 													oncompositionstart={() => (isComposing = true)}
-													oncompositionend={(e) => {
+													oncompositionend={(e: CompositionEvent) => {
 														compositionEndedAt = e.timeStamp;
 														isComposing = false;
 													}}
-													on:keydown={async (e) => {
-														e = e.detail.event;
+													on:keydown={async (event: CustomEvent<{ event: KeyboardEvent }>) => {
+														const e = event.detail.event;
 														if (e.isComposing || e.keyCode === 229) return;
 
 														const isCtrlPressed = e.ctrlKey || e.metaKey; // metaKey is for Cmd key on Mac
@@ -2510,7 +2486,7 @@
 																	)
 																]?.at(-1);
 
-																editButton?.click();
+																if (editButton instanceof HTMLElement) editButton.click();
 															}
 														}
 
@@ -2519,8 +2495,7 @@
 																!$mobile ||
 																!(
 																	'ontouchstart' in window ||
-																	navigator.maxTouchPoints > 0 ||
-																	navigator.msMaxTouchPoints > 0
+																	navigator.maxTouchPoints > 0
 																)
 															) {
 																if (inOrNearComposition(e)) {
@@ -2562,11 +2537,11 @@
 															codeInterpreterEnabled = false;
 														}
 													}}
-													on:paste={async (e) => {
-														e = e.detail.event;
+													on:paste={async (event: CustomEvent<{ event: ClipboardEvent }>) => {
+														const e = event.detail.event;
 														console.log(e);
 
-														const clipboardData = e.clipboardData || window.clipboardData;
+														const clipboardData = e.clipboardData;
 
 														if (clipboardData && clipboardData.items) {
 															for (const item of clipboardData.items) {
@@ -2649,12 +2624,12 @@
 												console.error('Google Drive Error:', error);
 												toast.error(
 													$i18n.t('Error accessing Google Drive: {{error}}', {
-														error: error.message
+														error: error instanceof Error ? error.message : String(error)
 													})
 												);
 											}
 										}}
-										uploadOneDriveHandler={async (authorityType) => {
+										uploadOneDriveHandler={async (authorityType: Parameters<typeof pickAndDownloadFiles>[0]) => {
 											try {
 												const maxCount = $config?.file?.max_count ?? null;
 												const filesData = await pickAndDownloadFiles(
@@ -2673,7 +2648,7 @@
 												console.error('OneDrive Error:', error);
 												toast.error(
 													$i18n.t('Error accessing OneDrive: {{error}}', {
-														error: error.message
+														error: error instanceof Error ? error.message : String(error)
 													})
 												);
 											}
@@ -3056,7 +3031,7 @@
 										{onParamChange}
 									/>
 
-									{#if isActive && (history.messages[history.currentId]?.user_id ?? $_user?.id) === $_user?.id && prompt === '' && files.length === 0}
+									{#if isActive && ((history.currentId && history.messages[history.currentId]?.user_id) ?? $_user?.id) === $_user?.id && prompt === '' && files.length === 0}
 										<div class=" flex items-center">
 											<Tooltip content={$i18n.t('Stop')}>
 												<button
@@ -3113,7 +3088,6 @@
 																	const tracks = stream.getTracks();
 																	tracks.forEach((track) => track.stop());
 																}
-																stream = null;
 															} catch {
 																toast.error($i18n.t('Permission denied when accessing microphone'));
 															}
@@ -3156,7 +3130,7 @@
 
 															// check if user has access to getUserMedia
 															try {
-																let stream = await navigator.mediaDevices.getUserMedia({
+																const stream = await navigator.mediaDevices.getUserMedia({
 																	audio: true
 																});
 																// If the user grants the permission, proceed to show the call overlay
@@ -3166,24 +3140,18 @@
 																	tracks.forEach((track) => track.stop());
 																}
 
-																stream = null;
-
 																if ($settings.audio?.tts?.engine === 'browser-kokoro') {
 																	// If the user has not initialized the TTS worker, initialize it
 																	if (!$TTSWorker) {
-																		await TTSWorker.set(
-																			new KokoroWorker({
-																				dtype: $settings.audio?.tts?.engineConfig?.dtype ?? 'fp32'
-																			})
-																		);
-
-																		await $TTSWorker.init();
+																		const worker = new KokoroWorker($settings.audio?.tts?.engineConfig?.dtype ?? 'fp32');
+																		TTSWorker.set(worker);
+																		await worker.init();
 																	}
 																}
 
 																voiceCall.set(true);
 																showTabs.set(true);
-															} catch (err) {
+															} catch {
 																// If the user denies the permission or an error occurs, show an error message
 																toast.error(
 																	$i18n.t('Permission denied when accessing media devices')
@@ -3235,11 +3203,11 @@
 						</div>
 
 						{#if $config?.license_metadata?.input_footer}
-							<div class=" text-xs text-base-500 text-center line-clamp-1 marked">
-								{@html DOMPurify.sanitize(marked($config?.license_metadata?.input_footer))}
-							</div>
+							<div class="text-xs text-base-500 text-center line-clamp-1 marked"
+								use:sanitizedHtml={marked($config.license_metadata.input_footer)}
+							></div>
 						{:else}
-							<div class="mb-0.5" />
+							<div class="mb-0.5"></div>
 						{/if}
 					</form>
 				</div>

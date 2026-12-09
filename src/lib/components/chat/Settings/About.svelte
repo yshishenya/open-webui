@@ -24,8 +24,8 @@
 			!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	};
 
-	let updateAvailable = null;
-	let version = {
+	let updateAvailable: boolean | null = null;
+	let version: { current: string; latest: string | null } = {
 		current: '',
 		latest: ''
 	};

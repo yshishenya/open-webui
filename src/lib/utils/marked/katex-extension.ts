@@ -117,10 +117,10 @@ export const tokenizeDisplayMath = (
 	return validators.every((v) => v()) ? { type, raw, text, displayMode: true } : undefined;
 };
 
-export default function (options: Record<string, unknown> = {}): MarkedExtension {
+export default function (options: Record<string, unknown> = {}) {
 	return {
 		extensions: [inlineKatex(options), blockKatex(options)]
-	};
+	} satisfies MarkedExtension;
 }
 
 function katexStart(src: string, displayMode: boolean): number | undefined {
@@ -184,7 +184,7 @@ function katexTokenizer(src: string, tokens: Token[], displayMode: boolean): Mat
 	}
 }
 
-function inlineKatex(options: Record<string, unknown>): TokenizerExtension & RendererExtension {
+function inlineKatex(options: Record<string, unknown>) {
 	void options;
 	return {
 		name: 'inlineKatex',
@@ -192,16 +192,16 @@ function inlineKatex(options: Record<string, unknown>): TokenizerExtension & Ren
 		start(src) {
 			return katexStart(src, false);
 		},
-		tokenizer(src, tokens) {
+		tokenizer(this: void, src, tokens) {
 			return katexTokenizer(src, tokens, false);
 		},
 		renderer(token) {
 			return `${token?.text ?? ''}`;
 		}
-	};
+	} satisfies TokenizerExtension & RendererExtension;
 }
 
-function blockKatex(options: Record<string, unknown>): TokenizerExtension & RendererExtension {
+function blockKatex(options: Record<string, unknown>) {
 	void options;
 	return {
 		name: 'blockKatex',
@@ -209,11 +209,11 @@ function blockKatex(options: Record<string, unknown>): TokenizerExtension & Rend
 		start(src) {
 			return katexStart(src, true);
 		},
-		tokenizer(src, tokens) {
+		tokenizer(this: void, src, tokens) {
 			return katexTokenizer(src, tokens, true);
 		},
 		renderer(token) {
 			return `${token?.text ?? ''}`;
 		}
-	};
+	} satisfies TokenizerExtension & RendererExtension;
 }

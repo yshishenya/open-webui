@@ -13,7 +13,7 @@ const helpers = source.statements
 	.filter(ts.isVariableStatement)
 	.flatMap((statement) => statement.declarationList.declarations)
 	.filter((node) =>
-		['canvasPixelTest', 'generateInitialsImage'].includes(node.name.getText(source))
+		['INITIALS_IMAGE_COLORS', 'canvasPixelTest', 'generateInitialsImage'].includes(node.name.getText(source))
 	)
 	.map((node) => `const ${node.getText(source)};`)
 	.join('\n');
@@ -28,6 +28,8 @@ const probe = (contexts: boolean[], mismatch = false) => {
 		getImageData: () => ({
 			data: mismatch ? Uint8ClampedArray.from(pixels, (p) => p ^ 1) : pixels
 		}),
+		createLinearGradient: () => ({ addColorStop() {} }),
+		measureText: (text: string) => ({ width: text.length * 10 }),
 		fillRect: (): void => {},
 		fillText: (initials: string): void => {
 			text.push(initials);

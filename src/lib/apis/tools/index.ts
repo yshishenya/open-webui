@@ -16,6 +16,7 @@ export type ToolAccessGrantInput = {
 	permission: 'read' | 'write';
 };
 export type ToolUserItem = ToolListItem & {
+	is_active?: boolean;
 	user?: { id: string; name: string; email: string; username?: string } | null;
 	write_access?: boolean | null;
 };

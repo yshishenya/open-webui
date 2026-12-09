@@ -74,7 +74,6 @@
 			</button>
 			<CommentButton
 				{onComment}
-				modal
 				menu
 				resource={{ resource_type: 'tool', resource_id: resourceId }}
 				onOpen={() => (show = false)}

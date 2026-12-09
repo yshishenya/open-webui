@@ -54,6 +54,7 @@ const variants = [
 function editor(component: string, name: string, structured: boolean) {
 	const request = deferred<boolean>();
 	const context = {
+		canBranch: true,
 		edit: true,
 		saving: false,
 		chatId: 'chat1',
@@ -206,7 +207,7 @@ function parent(role: string = 'assistant') {
 		createMessagesList,
 		getOutputText,
 		selectedModels: ['model'],
-		$temporaryChatEnabled: false,
+		$temporary: false,
 		pendingCopyIds: new Map<string, string>(),
 		savingMessageIds: new Set<string>(),
 		messages: [history.messages.p1, message],
@@ -315,7 +316,7 @@ it('structured save preserves empty content and saved output; null API is reject
 it('temporary copy makes no API call and preserves the source', async () => {
 	const s = parent(),
 		before = structuredClone(s.context.history.messages.m1);
-	s.context.$temporaryChatEnabled = true;
+	s.context.$temporary = true;
 	expect(await s.edit('m1', { content: 'copy' }, true)).toBe(true);
 	expect(s.context.history.messages.m1).toEqual(before);
 	expect(s.context.history.messages.copy1.content).toBe('copy');

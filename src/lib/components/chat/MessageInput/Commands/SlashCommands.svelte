@@ -66,7 +66,7 @@
 
 	$: commandItems = [
 		...(canSide && ['side', 'btw'].some((name) => name.startsWith(query.toLowerCase()))
-			? [{ type: 'command', data: { id: 'side' } }]
+			? [{ type: 'command' as const, data: { id: 'side' } }]
 			: []),
 		...(canTemporary && 'temporary'.startsWith(query.toLowerCase())
 			? [{ type: 'command' as const, data: { id: 'temporary' } }]
@@ -81,10 +81,10 @@
 			? [{ type: 'command' as const, data: { id: 'status' } }]
 			: []),
 		...(canComments && 'comments'.startsWith(query.toLowerCase())
-			? [{ type: 'command', data: { id: 'comments' } }]
+			? [{ type: 'command' as const, data: { id: 'comments' } }]
 			: []),
 		...(canRecord && 'record'.startsWith(query.toLowerCase())
-			? [{ type: 'command', data: { id: 'record' } }]
+			? [{ type: 'command' as const, data: { id: 'record' } }]
 			: []),
 		...($visibleControls['chat.model_command'] && 'model'.startsWith(query.toLowerCase())
 			? [{ type: 'command' as const, data: { id: 'model' } }]

@@ -184,7 +184,7 @@
 		value = content;
 		flush();
 	};
-	const fileDrawer = () => ({ destroy: flush });
+	const fileDrawer = (_node: HTMLElement) => ({ destroy: flush });
 	$: if (!$mobile) showFileDrawer = false;
 	$: if (loadedPath && value !== loadedValue && !readOnly) {
 		dirty = true;

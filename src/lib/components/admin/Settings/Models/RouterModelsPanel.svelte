@@ -11,14 +11,14 @@
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
 	import ModelSettingsLabel from '$lib/components/workspace/Models/ModelSettingsLabel.svelte';
-	import RouterModel from './RouterModel.svelte';
+	import RouterModel, {type RouterModelRow, type RouterAccessGrants} from './RouterModel.svelte';
 	import RouterModelModal from './RouterModelModal.svelte';
 
 	const i18n = getContext('i18n');
 
 	export let initHandler = async () => {};
 
-	let routerModelsConfig = null;
+	let routerModelsConfig: { ROUTER_MODELS: RouterModelRow[] } | null = null;
 	let expanded = false;
 	let rows: Record<string, RouterModel> = {};
 
@@ -33,13 +33,14 @@
 	// Access lives on the model row, like any model, so it's saved through the model API.
 	const submitHandler = async (
 		nextConfig = routerModelsConfig,
-		model = null,
-		accessGrants = null
+		model: RouterModelRow | null = null,
+		accessGrants: RouterAccessGrants | null = null
 	) => {
+		if (!nextConfig) return false;
 		const result = await setRouterModelsConfig(localStorage.token, nextConfig).catch((err) => {
 			toast.error(
 				Array.isArray(err?.detail)
-					? err.detail.map((entry) => entry.msg).join('\n')
+					? err.detail.map((entry: {msg: string}) => entry.msg).join('\n')
 					: `${err?.detail ?? err}`
 			);
 			return null;
@@ -59,7 +60,8 @@
 		return !!result;
 	};
 
-	const addModelHandler = async (model, accessGrants) => {
+	const addModelHandler = async (model: RouterModelRow, accessGrants: RouterAccessGrants) => {
+		if (!routerModelsConfig) return false;
 		return submitHandler(
 			{
 				...routerModelsConfig,
@@ -70,7 +72,8 @@
 		);
 	};
 
-	const editModelHandler = async (model, modelIdx, accessGrants) => {
+	const editModelHandler = async (model: RouterModelRow, modelIdx: number, accessGrants: RouterAccessGrants) => {
+		if (!routerModelsConfig) return false;
 		return submitHandler(
 			{
 				...routerModelsConfig,
@@ -83,7 +86,8 @@
 		);
 	};
 
-	const deleteModelHandler = async (modelIdx) => {
+	const deleteModelHandler = async (modelIdx: number) => {
+		if (!routerModelsConfig) return false;
 		return submitHandler({
 			...routerModelsConfig,
 			ROUTER_MODELS: routerModelsConfig.ROUTER_MODELS.filter((_, idx) => idx !== modelIdx)

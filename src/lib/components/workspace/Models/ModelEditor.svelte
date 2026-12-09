@@ -273,10 +273,10 @@
 	let defaultFilterIds: string[] = [];
 
 	let capabilities = { ...DEFAULT_CAPABILITIES };
-	let defaultFeatureIds = [];
+	let defaultFeatureIds: string[] = [];
 	let builtinTools: Record<string, boolean> = {};
 
-	let actionIds = [];
+	let actionIds: string[] = [];
 	let accessGrants: any[] = [];
 	let machineId = '';
 	let imageModelId = '';
@@ -700,6 +700,7 @@
 					false,
 					false
 				);
+				if (!uploaded) throw new Error($i18n.t('Failed to upload image'));
 				info.meta.profile_image_url = `/api/v1/files/${uploaded.id}/content`;
 			}
 			if (avatarFile && info.meta.voice_avatar) {
@@ -783,7 +784,7 @@
 					.filter(
 						(m) =>
 							!isMachine(m.owned_by) &&
-							((!m?.preset && !(m?.router ?? false)) || (edit && m.id === model.base_model_id))
+							((!m?.preset && !(m?.router ?? false)) || (edit && m.id === model?.base_model_id))
 					)
 					.find((m) => [model?.base_model_id, `${model?.base_model_id}:latest`].includes(m.id));
 
@@ -1719,9 +1720,7 @@
 											>
 												{#each Object.entries(fields) as [key, original] (key)}
 													<div
-														class="rounded-xl px-2 py-1.5 focus-within:bg-base-50 dark:focus-within:bg-base-850 {info.meta.i18n?.[
-															editingLocale
-														]?.[key]?.trim()
+														class="rounded-xl px-2 py-1.5 focus-within:bg-base-50 dark:focus-within:bg-base-850 {localizedField(key).trim()
 															? ''
 															: 'opacity-60 focus-within:opacity-100'}"
 													>
@@ -1879,7 +1878,7 @@
 													.map((model) => ({
 														id: model.id,
 														name: model.name,
-														meta: model.info?.meta
+														description: model.info?.meta?.description
 													}))}
 												selectedIds={subagents.model_ids}
 												disabled={readOnly}

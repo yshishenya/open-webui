@@ -33,7 +33,7 @@
 
 	function mount(node: HTMLDivElement) {
 		const parent = editor.view.dom.parentElement!;
-		const surface = parent.closest('[role="tabpanel"]') ?? parent.parentElement!;
+		const surface = parent.closest<HTMLElement>('[role="tabpanel"]') ?? parent.parentElement!;
 		parent.appendChild(node);
 		const dragging = () => listPointerDragKey.getState(editor.state)?.dragging;
 		const hover = (event: MouseEvent) => {

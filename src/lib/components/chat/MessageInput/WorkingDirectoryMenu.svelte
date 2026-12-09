@@ -82,7 +82,7 @@
 				machineId: target.selector,
 				currentDirectory:
 					machineIdOf($selectedFolder?.data) === target.selector
-						? ($selectedFolder.data.working_directory ?? '')
+						? ($selectedFolder?.data?.working_directory ?? '')
 						: ''
 			};
 		}

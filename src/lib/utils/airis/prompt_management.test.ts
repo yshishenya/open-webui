@@ -80,16 +80,17 @@ const editor = () => {
 	const history = vi.fn<unknown[], Promise<(typeof entry)[]>>(async () => [{ ...entry }]);
 	const context = {
 		structuredClone,
-		workspaceCounts: { update: vi.fn() },
-		AbortController,
+				AbortController,
 		Error,
 		DOMException,
 		setTimeout,
 		clearTimeout,
 		dayjs: Object.assign(() => ({ format: () => '' }), { extend: () => undefined }),
 		localizedFormat: {},
+		onTabLeave: vi.fn(),
 		beforeNavigate: () => {},
-		getContext: () => ({}),
+		getPageContext: () => ({ goto: vi.fn() }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: { t: (s: string) => s },
 		$user: {},
 		localStorage: { token: 'fixture' },
@@ -353,8 +354,7 @@ const manager = () => {
 	const remove = vi.fn<unknown[], Promise<boolean>>(async () => true);
 	const context = {
 		structuredClone,
-		workspaceCounts: { update: vi.fn() },
-		FileReader: class {
+				FileReader: class {
 			onload!: (e: { target: { result: string } }) => Promise<void> | void;
 			readAsText(file: { text: () => Promise<string> }): void {
 				const job = file.text().then((result) => this.onload({ target: { result } }));
@@ -372,7 +372,8 @@ const manager = () => {
 		relativeTime: {},
 		fileSaver: { saveAs: vi.fn() },
 		beforeNavigate: () => {},
-		getContext: () => ({}),
+		getPageContext: () => ({ goto: context.goto }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: {
 			t: (s: string, v?: { count: number }) => (v ? s.replace('{{count}}', String(v.count)) : s)
 		},
@@ -537,7 +538,7 @@ it('manager ignores late file and list completion after destroy', async () => {
 it('manager removes owned listeners on destroy', () => {
 	const r = manager();
 	r.mount();
-	expect([...r.listeners.values()].reduce((n, s) => n + s.size, 0)).toBe(4);
+	expect([...r.listeners.keys()].sort()).toEqual(['blur', 'focusin', 'keydown', 'keyup', 'message']);
 	r.destroy();
 	expect([...r.listeners.values()].reduce((n, s) => n + s.size, 0)).toBe(0);
 });

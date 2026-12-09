@@ -37,7 +37,7 @@
 
 	export let show = false;
 	/** Returns true once saved; otherwise the form stays open. */
-	export let onSubmit: Function = (e) => {};
+	export let onSubmit: Function = () => {};
 
 	export let folderId: string | null = null;
 	export let parentId: string | null = null;
@@ -67,7 +67,7 @@
 	let showAccessModal = false;
 	let showAdvanced = false;
 	let showDirectoryPicker = false;
-	let machineModels = [];
+	let machineModels: Awaited<ReturnType<typeof getModels>> = [];
 	let modelsLoading = false;
 	let modelRequest = 0;
 	let modelTimer: ReturnType<typeof setTimeout>;
@@ -351,8 +351,8 @@
 				<form
 					id="folder-form"
 					class="flex flex-col w-full"
-					inert={initializing}
-					aria-busy={initializing}
+					inert={initializing || loading}
+					aria-busy={initializing || loading}
 					on:submit|preventDefault={() => {
 						submitHandler();
 					}}

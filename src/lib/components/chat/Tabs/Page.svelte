@@ -134,7 +134,7 @@
 		(parts[1] !== 'playground' || $user?.role === 'admin') &&
 		(parts[1] !== 'workspace' ||
 			!parts[2] ||
-			(($user?.role === 'admin' || $user?.permissions?.workspace?.[parts[2]]) &&
+			(($user?.role === 'admin' || Object.entries($user?.permissions?.workspace ?? {}).some(([key, enabled]) => key === parts[2] && enabled)) &&
 				(parts[2] !== 'tools' || $config?.features?.enable_tools)));
 </script>
 

@@ -24,6 +24,7 @@ export type FunctionListItem = {
 	type: string;
 	name: string;
 	meta: {
+		profile_image_url?: string | null;
 		description: string | null;
 		manifest: Record<string, unknown> | null;
 		toggle?: boolean;
@@ -37,6 +38,7 @@ export type FunctionListItem = {
 
 // GET /tools/ ToolUserResponse and GET /skills/ SkillUserResponse.
 export type ToolListItem = {
+	auth_type?: string | null;
 	version_id?: string | null;
 	id: string;
 	user_id: string | null;
@@ -404,6 +406,8 @@ export type ContextUsage = {
 	estimated_tokens: number;
 	threshold: number | null;
 	percent: number | null;
+	breakdown?: (NonNullable<ChatHistoryMessage['contextBreakdown']> & { conversation: number }) | null;
+	context_window?: number | null;
 	source: 'estimated';
 };
 

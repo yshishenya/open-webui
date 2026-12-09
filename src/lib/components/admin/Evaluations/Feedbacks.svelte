@@ -277,7 +277,7 @@
 					]}
 				/>
 
-				{#if total > 0}
+				{#if (total ?? 0) > 0}
 					<Dropdown closeOnSelect align="end">
 						<button
 							class="relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0"

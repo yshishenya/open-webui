@@ -256,7 +256,7 @@
 	// Preserve the former embed close label for i18n extraction.
 	// t('Close embed')
 
-	const getSrcUrl = (url: string, chatId?: string, messageId?: string, sourceId: string) => {
+	const getSrcUrl = (url: string, chatId?: string, messageId?: string, sourceId?: string) => {
 		try {
 			const parsed = new URL(url);
 

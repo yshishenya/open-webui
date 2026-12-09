@@ -105,8 +105,8 @@
 
 	export let className = '';
 
-	export let id;
-	export let title;
+	export let id: string;
+	export let title: string;
 	/** The folder the chat is in, when it is listed under one. */
 	export let folderId: string | null = null;
 	export let createdAt: number | null = null;
@@ -349,7 +349,7 @@
 		let target = removed
 			? neighbors.map((id) => document.getElementById(id)).find(Boolean)
 			: document.getElementById(`sidebar-chat-menu-${id}`);
-		const folderList: { id: string; parent_id: string | null }[] = $folders;
+		const folderList = $folders;
 		while (!target && folderId) {
 			target = document.getElementById(`folder-${folderId}-expand-button`);
 			folderId = folderList.find((folder) => folder.id === folderId)?.parent_id ?? null;

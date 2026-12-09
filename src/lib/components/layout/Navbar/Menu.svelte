@@ -212,7 +212,7 @@
 				<hr class="border-base-50/30 dark:border-base-800/30 mx-1 my-0.5" />
 			{/if}
 
-			{#if !readOnly && !isTemporary && ($user?.role === 'admin' || ($user.permissions?.chat?.share ?? true))}
+			{#if !readOnly && !isTemporary && ($user?.role === 'admin' || ($user?.permissions?.chat?.share ?? true))}
 				<button
 					draggable="false"
 					class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2 text-[0.8125rem] cursor-pointer select-none hover:bg-base-50/40 dark:hover:bg-base-800/40"
@@ -390,7 +390,7 @@
 						>
 							<Tag className="size-3.5" strokeWidth="1.5" />
 							<div class="flex flex-1 items-center">{$i18n.t('Tags')}</div>
-							{#if chat?.meta?.tags?.length}<span class="text-xs tabular-nums text-base-400"
+							{#if Array.isArray(chat?.meta?.tags) && chat.meta.tags.length}<span class="text-xs tabular-nums text-base-400"
 									>{chat.meta.tags.length}</span
 								>{/if}
 							<ChevronRight className="size-3.5 shrink-0 text-base-400 rtl:rotate-180" />

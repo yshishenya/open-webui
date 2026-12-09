@@ -50,8 +50,7 @@ const rig = () => {
 		toggle = vi.fn<[], Promise<typeof item | null>>(async () => ({ ...item, is_active: false }));
 	const context = {
 		structuredClone,
-		workspaceCounts: { update: vi.fn() },
-		parseSkillImport,
+				parseSkillImport,
 		uuidv4: () => 'fixture-clone',
 		skillError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 		cloneSkill: get,
@@ -63,7 +62,8 @@ const rig = () => {
 		clearTimeout,
 		dayjs: { extend: () => undefined },
 		relativeTime: {},
-		getContext: () => ({}),
+		getPageContext: () => ({ goto: context.goto }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: {
 			t: (s: string, v?: { count: number }) => (v ? s.replace('{{count}}', String(v.count)) : s)
 		},

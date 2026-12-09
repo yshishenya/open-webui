@@ -76,24 +76,11 @@
 	type DirectoryFileEntry = { path: string; filename: string; file: File };
 	type DirectoryManifestEntry = DirectoryFileEntry & { checksum: string; size: number };
 
-	type Knowledge = {
-		id: string;
-		user_id: string;
-		name: string;
-		description: string;
-		data: {
-			file_ids: string[];
-		};
-		files: any[];
-		access_grants?: any[];
-		write_access?: boolean;
-		meta?: any;
-	};
 
 	export let id = '';
 	let collection: HTMLDivElement;
 	let fileInput: HTMLInputElement;
-	let knowledge: Knowledge | null = null;
+	let knowledge: KnowledgeEditable | null = null;
 	let isExternalKnowledge = false;
 
 	let inputFiles: FileList | null = null;
@@ -173,7 +160,7 @@
 		}
 	};
 
-	const uploadWeb = async (urls) => {
+	const uploadWeb = async (urls: string | string[]) => {
 		const targetDirectoryId = currentDirectoryId;
 		if (!knowledge) {
 			toast.error($i18n.t('Knowledge base not found.'));
@@ -877,10 +864,7 @@
 
 		if (!alive) return;
 		if (res) {
-			knowledge = res;
-			if (!Array.isArray(knowledge?.access_grants)) {
-				knowledge.access_grants = [];
-			}
+			knowledge = { ...res, access_grants: res.access_grants ?? [] };
 		} else {
 			goto('/workspace/knowledge');
 		}

@@ -58,7 +58,7 @@
 	export let onSaveTempChat: () => {};
 	export let deleteChatHandler: (id: string) => void;
 
-	let closedBannerIds = [];
+	let closedBannerIds: string[] = [];
 
 	const getDismissedBannerIds = (): string[] => {
 		try {
@@ -267,7 +267,7 @@
 	{/if}
 
 	<div class="absolute top-full start-0 end-0 h-fit">
-		{#if !$selectedFolder && !history.currentId && !$chatId && ($banners.length > 0 || ($config?.license_metadata?.type ?? null) === 'trial' || (($config?.license_metadata?.seats ?? null) !== null && ($config?.user_count ?? 0) > $config?.license_metadata?.seats))}
+		{#if !$selectedFolder && !history.currentId && !$chatId && ($banners.length > 0 || ($config?.license_metadata?.type ?? null) === 'trial' || (typeof $config?.license_metadata?.seats === 'number' && ($config?.user_count ?? 0) > $config?.license_metadata?.seats))}
 			<div class=" w-full z-30">
 				<div
 					class=" flex flex-col gap-1 w-full max-h-28 overflow-y-auto overscroll-contain md:max-h-none md:overflow-visible"
@@ -285,7 +285,7 @@
 						/>
 					{/if}
 
-					{#if ($config?.license_metadata?.seats ?? null) !== null && ($config?.user_count ?? 0) > $config?.license_metadata?.seats}
+					{#if typeof $config?.license_metadata?.seats === 'number' && ($config?.user_count ?? 0) > $config?.license_metadata?.seats}
 						<Banner
 							className="px-[11px] rounded-lg"
 							banner={{
@@ -304,18 +304,21 @@
 							{banner}
 							on:dismiss={(e) => {
 								const bannerId = e.detail;
+								closedBannerIds = [...closedBannerIds, bannerId];
 
 								if (banner.dismissible) {
-									localStorage.setItem(
-										'dismissedBannerIds',
-										JSON.stringify(
-											[bannerId, ...getDismissedBannerIds()].filter((id) =>
-												$banners.find((b) => b.id === id)
+									try {
+										localStorage.setItem(
+											'dismissedBannerIds',
+											JSON.stringify(
+												[bannerId, ...getDismissedBannerIds()].filter((id) =>
+													$banners.find((b) => b.id === id)
+												)
 											)
-										)
-									);
-								} else {
-									closedBannerIds = [...closedBannerIds, bannerId];
+										);
+									} catch {
+										console.warn('Unable to persist dismissed banner');
+									}
 								}
 							}}
 						/>

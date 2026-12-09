@@ -49,15 +49,15 @@ const rig = () => {
 		get = vi.fn(async () => ({ ...item }));
 	const context = {
 		structuredClone,
-		workspaceCounts: { update: vi.fn() },
-		AbortController,
+				AbortController,
 		Error,
 		Blob,
 		setTimeout,
 		clearTimeout,
 		dayjs: { extend: () => undefined },
 		relativeTime: {},
-		getContext: () => ({}),
+		getPageContext: () => ({ goto: context.goto }),
+		getContext: (key: string) => key === 'workspace' ? { workspaceCounts: { update: vi.fn() } } : {},
 		$i18n: {
 			t: (s: string, v?: { count: number }) => (v ? s.replace('{{count}}', String(v.count)) : s)
 		},
@@ -354,7 +354,7 @@ it.each(['refused', 'null', 'accepted'])(
 	'only confirms an accepted permission update: %s',
 	async (mode) => {
 		const source = readFileSync(
-			process.env.TOOLKIT_SOURCE ?? 'src/lib/components/workspace/Tools/ToolkitEditor.svelte',
+			process.env.TOOLKIT_SOURCE ?? 'src/lib/components/workspace/Tools/ToolEditor.svelte',
 			'utf8'
 		);
 		const fn = source.match(/onChange=\{(async \(\) => \{[\s\S]*?)\}\n\/>/)![1];

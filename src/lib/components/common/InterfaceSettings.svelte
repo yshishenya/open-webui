@@ -2006,7 +2006,7 @@
 	{/if}
 	</InterfaceSettingsSection>
 
-	{#if ['settings.detect_artifacts', 'settings.iframe_sandbox_allow_scripts', 'settings.iframe_sandbox_allow_same_origin', 'settings.iframe_sandbox_allow_forms', 'settings.iframe_sandbox_allow_downloads'].some((id) => $visibleControls[id])}
+	{#if $visibleControls['settings.detect_artifacts'] || $visibleControls['settings.iframe_sandbox_allow_scripts'] || $visibleControls['settings.iframe_sandbox_allow_same_origin'] || $visibleControls['settings.iframe_sandbox_allow_forms'] || $visibleControls['settings.iframe_sandbox_allow_downloads']}
 		<InterfaceSettingsSection
 			title={$i18n.t('settings.personal.interface.sections.artifacts.title')}
 			headingClass={sectionHeadingClass}

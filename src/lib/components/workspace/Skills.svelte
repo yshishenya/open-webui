@@ -374,7 +374,7 @@
 				: null;
 		};
 
-		const onKeyDown = (event) => {
+		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === 'Shift' && document.activeElement !== keyboardFocusedElement) {
 				shiftKey = true;
 			}
@@ -792,7 +792,7 @@
 	<DeleteConfirmDialog
 		bind:show={showDeleteConfirm}
 		title={$i18n.t('Delete skill?')}
-		on:confirm={() => withListFocus(listElement, selectedSkill, deleteHandler)}
+		on:confirm={() => selectedSkill && withListFocus(listElement, selectedSkill, deleteHandler)}
 	>
 		<div class=" text-sm text-base-500 truncate">
 			{$i18n.t('This will delete')}

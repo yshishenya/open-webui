@@ -71,7 +71,7 @@
 	let shiftKey = false;
 
 	let functionsImportInputElement: HTMLInputElement;
-	let importFiles;
+	let importFiles: FileList | null = null;
 
 	let viewOption = '';
 	let sortKey = 'updated_at';
@@ -90,13 +90,13 @@
 
 	let showManifestModal = false;
 	let showValvesModal = false;
-	let selectedFunction = null;
+	let selectedFunction: FunctionUserItem | null = null;
 
 	let showDeleteConfirm = false;
 
 	let loaded = false;
 	let functions: FunctionUserItem[] = [];
-	let filteredItems = [];
+	let filteredItems: FunctionUserItem[] = [];
 
 	const handleSearchInput = () => {
 		clearTimeout(searchDebounceTimer);
@@ -242,7 +242,7 @@
 	const shouldIgnoreRowClick = (target: EventTarget | null) => {
 		return target instanceof Element && !!target.closest('button, a, input, [role="menu"]');
 	};
-	const shareHandler = async (func) => {
+	const shareHandler = async (func: FunctionUserItem) => {
 		const item = await getFunctionById(localStorage.token, func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -255,10 +255,11 @@
 
 		const url = 'https://openwebui.com';
 
-		const tab = await window.open(`${url}/functions/create`, '_blank');
+		const tab = window.open(`${url}/functions/create`, '_blank');
+		if (!tab) return;
 
 		// Define the event handler function
-		const messageHandler = (event) => {
+		const messageHandler = (event: MessageEvent) => {
 			if (event.origin !== url) return;
 			if (event.data === 'loaded') {
 				tab.postMessage(JSON.stringify(item), '*');
@@ -272,7 +273,7 @@
 		console.log(item);
 	};
 
-	const cloneHandler = async (func) => {
+	const cloneHandler = async (func: FunctionUserItem) => {
 		const _function = await getFunctionById(localStorage.token, func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -291,7 +292,7 @@
 		}
 	};
 
-	const exportHandler = async (func) => {
+	const exportHandler = async (func: FunctionUserItem) => {
 		const _function = await getFunctionById(localStorage.token, func.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -473,13 +474,13 @@
 		};
 		void initialize();
 
-		const onKeyDown = (event) => {
+		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === 'Shift') {
 				shiftKey = true;
 			}
 		};
 
-		const onKeyUp = (event) => {
+		const onKeyUp = (event: KeyboardEvent) => {
 			if (event.key === 'Shift') {
 				shiftKey = false;
 			}
@@ -913,7 +914,7 @@
 	<DeleteConfirmDialog
 		bind:show={showDeleteConfirm}
 		title={$i18n.t('Delete function?')}
-		on:confirm={() => withListFocus(listElement, selectedFunction, deleteHandler)}
+		on:confirm={() => selectedFunction && withListFocus(listElement, selectedFunction, deleteHandler)}
 	>
 		<div class=" text-sm text-base-500 truncate">
 			{$i18n.t('This will delete')}

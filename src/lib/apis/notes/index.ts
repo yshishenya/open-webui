@@ -25,6 +25,7 @@ export type NotePage = {
 	inherit_note_title?: boolean;
 	title: string;
 	content: NoteContent;
+	versions?: NoteContent[];
 	revision: number;
 	generation: number;
 };

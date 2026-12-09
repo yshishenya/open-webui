@@ -8,18 +8,18 @@
 
 	const i18n = getContext('i18n');
 
-	import { getPromptById, updatePromptById } from '$lib/apis/prompts';
+	import { getPromptById, updatePromptById, type PromptForm } from '$lib/apis/prompts';
 	export let id = '';
 
 	import PromptEditor from '$lib/components/workspace/Prompts/PromptEditor.svelte';
 
-	let prompt = null;
+	let prompt: (Omit<PromptForm, 'id'> & { id: string | null }) | null = null;
 	let disabled = false;
 
 	// Get prompt ID from route params
 	$: promptId = id;
 
-	const onSubmit = async (_prompt) => {
+	const onSubmit = async (_prompt: PromptForm) => {
 		const updatedPrompt = await updatePromptById(localStorage.token, _prompt);
 		if (updatedPrompt) {
 			toast.success($i18n.t('Prompt updated successfully'));
@@ -46,7 +46,7 @@
 			});
 
 			if (_prompt) {
-				disabled = !_prompt.write_access ?? true;
+				disabled = !_prompt.write_access;
 				prompt = {
 					id: _prompt.id,
 					name: _prompt.name,
