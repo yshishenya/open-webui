@@ -3730,7 +3730,7 @@
 		}
 		await voiceCall.set(false);
 
-		if (!embedded && !preserveTabs && $page.url.pathname.includes('/c/')) {
+		if (!embedded && !preserveTabs && window.location.pathname.startsWith('/c/')) {
 			window.history.replaceState(window.history.state, '', `/`);
 		}
 

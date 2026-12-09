@@ -28,7 +28,8 @@ afterEach(() => {
 
 it.each(calls)(
 	'%s rejects transport, abort, parse and HTTP failures without fabricating success',
-	async (_name, call) => {
+	async (name, call) => {
+		const carriesStatus = name === 'get' || name === 'shared chats';
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		for (const error of [
 			new TypeError('Failed to fetch'),
@@ -41,9 +42,10 @@ it.each(calls)(
 		for (const ok of [true, false]) {
 			vi.stubGlobal(
 				'fetch',
-				vi.fn().mockResolvedValue({ ok, json: () => Promise.reject(parseError) })
+				vi.fn().mockResolvedValue({ ok, status: ok ? 200 : 403, json: () => Promise.reject(parseError) })
 			);
 			await expect(call()).rejects.toBe(parseError);
+			if (!ok && carriesStatus) expect(parseError).toHaveProperty('status', 403);
 		}
 		for (const payload of [
 			{ detail: 'Access prohibited' },
@@ -53,11 +55,16 @@ it.each(calls)(
 		]) {
 			vi.stubGlobal(
 				'fetch',
-				vi.fn().mockResolvedValue({ ok: false, json: () => Promise.resolve(payload) })
+				vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden', json: () => Promise.resolve(payload) })
 			);
-			await expect(call()).rejects.toEqual(
-				'detail' in payload ? (payload.detail ?? payload) : payload
-			);
+			if (carriesStatus) {
+				await expect(call()).rejects.toMatchObject({
+					status: 403,
+					message: ('detail' in payload ? payload.detail : payload.message) ?? 'Forbidden'
+				});
+			} else {
+				await expect(call()).rejects.toEqual('detail' in payload ? (payload.detail ?? payload) : payload);
+			}
 		}
 		const result = { extension: { preserved: true } };
 		vi.stubGlobal(

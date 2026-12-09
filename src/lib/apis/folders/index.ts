@@ -12,6 +12,17 @@ const rethrowFolderError = (error: unknown): never => {
 	throw error;
 };
 
+// The folder cache uses the HTTP status to invalidate inaccessible resources.
+const readFolderResponse = async (res: Response) => {
+	if (res.ok) return res.json();
+	const body = await res.json().catch((error: Error) => {
+		throw Object.assign(error, { status: res.status });
+	});
+	throw Object.assign(new Error(body?.detail ?? body?.message ?? res.statusText), {
+		status: res.status
+	});
+};
+
 export type FolderAccessGrant = {
 	id?: string;
 	principal_type: 'user' | 'group';
@@ -120,13 +131,7 @@ export const getFolderById = async (token: string, id: string): Promise<FolderRe
 			authorization: `Bearer ${token}`
 		}
 	})
-		.then(async (res) => {
-			if (!res.ok) {
-				const body = await res.json().catch(() => ({}));
-				throw Object.assign(new Error(body.detail ?? res.statusText), { status: res.status });
-			}
-			return res.json();
-		})
+		.then(readFolderResponse)
 		.then((json) => {
 			return json;
 		})
@@ -352,13 +357,7 @@ export const getSharedFolderChats = async (
 			}
 		}
 	)
-		.then(async (res) => {
-			if (!res.ok) {
-				const body = await res.json().catch(() => ({}));
-				throw Object.assign(new Error(body.detail ?? res.statusText), { status: res.status });
-			}
-			return res.json();
-		})
+		.then(readFolderResponse)
 		.catch(rethrowFolderError);
 
 	return res;
