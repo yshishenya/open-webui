@@ -57,8 +57,6 @@
 	let listElement: HTMLElement;
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
-	import type { Readable } from 'svelte/store';
-	import type { i18n as I18n } from 'i18next';
 	import type { FunctionUserItem } from '$lib/apis/functions';
 	import { parseFunctionImport } from '$lib/utils/airis/function_import';
 	import { getErrorMessage } from '$lib/utils/airis/error_message';
@@ -253,37 +251,6 @@
 	const shouldIgnoreRowClick = (target: EventTarget | null) => {
 		return target instanceof Element && !!target.closest('button, a, input, [role="menu"]');
 	};
-	const shareHandler = async (func: FunctionUserItem) => {
-		const item = await getFunctionById(localStorage.token, func.id).catch((error) => {
-			toast.error(`${error}`);
-			return null;
-		});
-
-		// LICENSE covers this Open WebUI Community wordmark.
-		// Do not alter, remove, obscure, or replace it except as LICENSE permits:
-		// https://docs.openwebui.com/license.
-		toast.success($i18n.t('Redirecting you to Open WebUI Community'));
-
-		const url = 'https://openwebui.com';
-
-		const tab = window.open(`${url}/functions/create`, '_blank');
-		if (!tab) return;
-
-		// Define the event handler function
-		const messageHandler = (event: MessageEvent) => {
-			if (event.origin !== url) return;
-			if (event.data === 'loaded') {
-				tab.postMessage(JSON.stringify(item), '*');
-
-				// Remove the event listener after handling the message
-				window.removeEventListener('message', messageHandler);
-			}
-		};
-
-		window.addEventListener('message', messageHandler, false);
-		console.log(item);
-	};
-
 	const cloneHandler = async (func: FunctionUserItem) => {
 		const _function = await getFunctionById(localStorage.token, func.id).catch((error) => {
 			toast.error(`${error}`);

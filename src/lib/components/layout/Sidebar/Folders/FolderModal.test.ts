@@ -122,6 +122,23 @@ describe('FolderModal loading', () => {
 			parent_id: undefined
 		});
 	});
+	it.each([
+		[{ terminal_id: 'old' }, 'old', '/project'],
+		[{ terminal_id: 'old', machine_id: 'current' }, 'current', '/project'],
+		[{ terminal_id: 'old', machine_id: null }, null, null]
+	] as const)('preserves the effective machine when saving folder data %j', async (ids, machine, directory) => {
+		const existing = folder('Existing');
+		api.load.mockResolvedValueOnce({
+			...existing,
+			data: { ...existing.data, ...ids, working_directory: '/project' }
+		});
+		mount({ folderId: 'a', edit: true });
+		await vi.waitFor(() => expect(input().value).toBe('Existing'));
+		await submit();
+		expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({
+			data: expect.objectContaining({ machine_id: machine, working_directory: directory })
+		}));
+	});
 	it('ignores an earlier response after the selected folder changes', async () => {
 		const old = deferred();
 		api.load.mockReturnValueOnce(old.promise);

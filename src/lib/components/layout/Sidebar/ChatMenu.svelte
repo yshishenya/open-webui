@@ -19,9 +19,7 @@
 		toggleChatPinnedStatusById
 	} from '$lib/apis/chats';
 	import { chats, config, folders, settings, theme, user, visibleControls } from '$lib/stores';
-	import { createMessagesList, removeAllDetails } from '$lib/utils';
 	import { saveChatPdf, saveTextPdf } from '$lib/utils/pdf';
-	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
 	import ArchiveBoxIcon from '$lib/components/icons/ArchiveBox.svelte';
 	import CopyIcon from './icons/Copy.svelte';
 	import DownloadIcon from './icons/Download.svelte';
@@ -34,7 +32,7 @@
 	import TrashIcon from './icons/Trash.svelte';
 	import ChatCheckIcon from '$lib/components/icons/ChatCheck.svelte';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<Writable<I18n>>('i18n');
 	setContext('exporting', true);
 
 	export let shareHandler: () => void | Promise<void>;

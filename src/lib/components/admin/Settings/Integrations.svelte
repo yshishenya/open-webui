@@ -1,15 +1,14 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { onDestroy, onMount, getContext, tick } from 'svelte';
-	import { getBackendConfig, getModels as _getModels } from '$lib/apis';
+	import { onDestroy, onMount, getContext } from 'svelte';
+	import { getBackendConfig } from '$lib/apis';
 	import { catalogLogoImage } from '$lib/utils';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
 
-	import { config, terminalServers, models, settings, user, machines, socket, tools } from '$lib/stores';
-	import { getTools } from '$lib/apis/tools';
+	import { config, terminalServers, machines, socket } from '$lib/stores';
 	import { getMachines, templatesApi } from '$lib/apis/machines';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 

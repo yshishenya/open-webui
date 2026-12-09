@@ -7,7 +7,7 @@
 	import { baseModels, config, models, settings } from '$lib/stores';
 	import { COMMUNITY_ORIGINS, WEBUI_BASE_URL } from '$lib/constants';
 
-	import { onMount, tick, getContext, type ComponentProps } from 'svelte';
+	import { onMount, getContext, type ComponentProps } from 'svelte';
 	import { createNewModel, getModelById } from '$lib/apis/models';
 	import { getModels } from '$lib/apis';
 

@@ -9,9 +9,8 @@
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
-	import { copyToClipboard, createMessagesList, removeAllDetails } from '$lib/utils';
+	import { copyToClipboard } from '$lib/utils';
 	import { saveChatPdf, saveTextPdf } from '$lib/utils/pdf';
-	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
 
 	import {
 		mobile,

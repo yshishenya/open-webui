@@ -3,6 +3,7 @@
 	const { active } = getPageContext();
 	import { v4 as uuidv4 } from 'uuid';
 	import { onDestroy, getContext, tick, type Snippet } from 'svelte';
+	import type { Action } from 'svelte/action';
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils';
 	import { mobile } from '$lib/stores';
@@ -184,7 +185,7 @@
 		value = content;
 		flush();
 	};
-	const fileDrawer = (_node: HTMLElement) => ({ destroy: flush });
+	const fileDrawer: Action<HTMLElement> = () => ({ destroy: flush });
 	$: if (!$mobile) showFileDrawer = false;
 	$: if (loadedPath && value !== loadedValue && !readOnly) {
 		dirty = true;

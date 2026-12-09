@@ -31,13 +31,13 @@
 
 	import Textarea from '$lib/components/common/Textarea.svelte';
 	import Knowledge from '$lib/components/workspace/Models/Knowledge.svelte';
-	import { getFolderById } from '$lib/apis/folders';
+	import { getFolderById, type FolderForm } from '$lib/apis/folders';
 	import { machineIdOf } from '$lib/utils/machines';
 	const i18n = getContext<Writable<I18n>>('i18n');
 
 	export let show = false;
-	/** Returns true once saved; otherwise the form stays open. */
-	export let onSubmit: Function = () => {};
+	/** Returning false keeps the form open for a retry. */
+	export let onSubmit: (folder: FolderForm) => unknown = () => {};
 
 	export let folderId: string | null = null;
 	export let parentId: string | null = null;
@@ -188,7 +188,15 @@
 				folder = loadedFolder;
 				name = folder.name;
 				meta = { background_image_url: null, icon: '', ...folder.meta };
-				data = { machine_id: '', working_directory: '', description: '', system_prompt: '', files: [], ...folder.data, model_ids: folder.data?.model_ids ?? [] };
+				data = {
+					system_prompt: '',
+					files: [],
+					...folder.data,
+					description: folder.data?.description ?? '',
+					model_ids: folder.data?.model_ids ?? [],
+					machine_id: machineIdOf(folder.data) ?? '',
+					working_directory: folder.data?.working_directory ?? ''
+				};
 			}
 			initializing = false;
 			await tick();

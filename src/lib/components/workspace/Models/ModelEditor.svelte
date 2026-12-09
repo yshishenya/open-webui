@@ -17,13 +17,12 @@
 	import { onMount, onDestroy, getContext, tick, type ComponentProps } from 'svelte';
 	import type { ModelConfig, ModelMeta, ModelParams } from '$lib/apis';
 	import type { SkillListItem } from '$lib/utils/airis/frontend-contracts';
-	import { baseModels, config, models, tools, functions, user, settings, visibleControls, imageModels, videoModels } from '$lib/stores';
+	import { baseModels, config, machines, models, tools, functions, user, settings, visibleControls, imageModels, videoModels } from '$lib/stores';
 	import type { Model } from '$lib/stores';
 	import type { InputVariable } from '$lib/utils/airis/input_variables';
 	import { WEBUI_BASE_URL, DEFAULT_CAPABILITIES } from '$lib/constants';
 	import { getImageModels } from '$lib/apis/images';
 	import { getVideoModels } from '$lib/apis/videos';
-	import { getMachines, type MachineServer } from '$lib/apis/machines';
 
 	import { getTools } from '$lib/apis/tools';
 	import { getSkills } from '$lib/apis/skills';
@@ -282,11 +281,10 @@
 	let imageModelId = '';
 	let videoModelId = '';
 	$: hasMachine = $config?.features?.enable_machines || $config?.features?.tether;
-	let machines: MachineServer[] = [];
 
 	$: showMachine = capabilities.terminal && hasMachine;
 	$: machineSummary = machineId
-		? (machines.find((t) => t.id === machineId)?.name ?? machineId)
+		? ($machines?.find((t) => t.id === machineId)?.name ?? machineId)
 		: $i18n.t('None');
 
 	const mediaModelName = (list: any[] | null, id: string) => {

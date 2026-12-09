@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { config, models, settings, type Model } from '$lib/stores';
+	import { models, type Model } from '$lib/stores';
 	import type { ValveValues, ValveSpec } from '$lib/utils/airis/userValves';
 	import { getContext, onMount, tick } from 'svelte';
 	import type { Writable } from 'svelte/store';

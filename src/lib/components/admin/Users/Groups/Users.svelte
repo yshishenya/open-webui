@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { GroupDetails, GroupMember, GroupUserList } from '$lib/utils/airis/group-types';
+	import type { GroupDetails, GroupMember } from '$lib/utils/airis/group-types';
 	import { getContext, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';

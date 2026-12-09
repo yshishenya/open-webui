@@ -57,7 +57,6 @@
 
 	let query = '';
 	let searchDebounceTimer: ReturnType<typeof setTimeout>;
-	let searchController: AbortController;
 	let orderBy = 'created_at'; // default sort key
 	let direction = 'asc'; // default sort order
 

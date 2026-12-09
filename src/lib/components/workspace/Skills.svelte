@@ -23,7 +23,7 @@
 
 	dayjs.extend(relativeTime);
 
-	import { onMount, getContext, tick, onDestroy } from 'svelte';
+	import { onMount, getContext, onDestroy } from 'svelte';
 	const i18n = getContext<Readable<I18n>>('i18n');
 	import type { Readable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
