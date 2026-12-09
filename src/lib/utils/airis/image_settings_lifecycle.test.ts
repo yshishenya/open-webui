@@ -62,8 +62,8 @@ function settings() {
 		$i18n: { t: (s: string) => s },
 		localStorage: { token: 'fixture' },
 		getConfig: vi.fn(async () => configuration()),
-		updateConfig: vi.fn(
-			async (_token: string, config: ImageConfig, _signal: AbortSignal) => config
+		updateConfig: vi.fn<[string, ImageConfig, AbortSignal], Promise<ImageConfig>>(
+			async (_token, config) => config
 		),
 		getImageConnectionModels: vi.fn(async () => [{ id: 'fixture' }]),
 		imageModels: { set: vi.fn() },

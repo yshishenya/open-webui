@@ -20,7 +20,7 @@ it.each([
 	['/template%3Alab%3Ax/restart', 'POST', { user_id: 'user' }]
 ] as const)('uses the machine template API for %s %s', async (path, method, payload) => {
 	vi.stubGlobal('localStorage', { token: 'fixture' });
-	const fetcher = vi.fn(async (_url: string, _opts: RequestInit) => Response.json({ ok: true }));
+	const fetcher = vi.fn<[string, RequestInit], Promise<Response>>(async () => Response.json({ ok: true }));
 	vi.stubGlobal('fetch', fetcher);
 	expect(await templatesApi(path, method, payload)).toEqual({ ok: true });
 	const [url, options] = fetcher.mock.calls[0];

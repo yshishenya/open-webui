@@ -120,7 +120,7 @@ it('does not write a replacement list after a failed config load', async () => {
 });
 
 it('loads, saves and verifies through v0.14 endpoints for existing callers', async () => {
-	const fetcher = vi.fn(async (url: string, _opts: RequestInit) =>
+	const fetcher = vi.fn<[string, RequestInit], Promise<Response>>(async (url) =>
 		Response.json(
 			url.endsWith('/verify')
 				? { status: true, type: 'terminal' }

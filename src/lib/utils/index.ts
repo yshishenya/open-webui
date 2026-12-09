@@ -17,7 +17,6 @@ import type {
 import { v4 as uuidv4 } from 'uuid';
 import { sha256 } from 'js-sha256';
 import DOMPurify, { type UponSanitizeAttributeHookEvent } from 'dompurify';
-import { parse as parseYaml } from 'yaml';
 import { WEBUI_BASE_URL } from '$lib/constants';
 import type { FileNavOpenRequest } from '$lib/stores';
 import { normalizeDocumentTargetPage } from '$lib/utils/documentPreview';

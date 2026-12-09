@@ -128,8 +128,8 @@ export type TerminalProcessOutput = TerminalProcess & {
 
 export const resolveTerminalConnection = (
 	selector: string | null,
-	servers: any[],
-	directServers: any[],
+	servers: ReadonlyArray<{ id: string }>,
+	directServers: ReadonlyArray<{ url: string; key?: string | null }>,
 	token: string
 ): TerminalConnection | null => {
 	if (!get(config)?.features?.enable_tool_servers || !selector) return null;
@@ -426,7 +426,7 @@ export const listTerminalSkills = async (
 ): Promise<TerminalSkill[]> => {
 	if (!connection) return [];
 
-	const skills = await terminalRequest<TerminalSkill[]>(
+	const skills = await terminalRequest<(TerminalSkill & { location?: string; scope?: TerminalSkill['terminal_scope'] })[]>(
 		connection,
 		chatId ?? null,
 		'/skills'
@@ -436,8 +436,8 @@ export const listTerminalSkills = async (
 		...skill,
 		is_active: true,
 		source: 'terminal',
-		terminal_path: skill.terminal_path ?? (skill as any).location ?? '',
-		terminal_scope: skill.terminal_scope ?? (skill as any).scope ?? 'global',
+		terminal_path: skill.terminal_path ?? skill.location ?? '',
+		terminal_scope: skill.terminal_scope ?? skill.scope ?? 'global',
 		terminal_selector: connection.selector,
 		terminal_name: connection.selector
 	}));

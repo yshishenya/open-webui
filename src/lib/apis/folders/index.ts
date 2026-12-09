@@ -466,7 +466,6 @@ export const updateFolderChatPriority = async (
 	chatId: string,
 	priority: string | null
 ) => {
-	let error = null;
 
 	const res = await fetch(
 		`${WEBUI_API_BASE_URL}/folders/${encodeURIComponent(folderId)}/chats/${encodeURIComponent(chatId)}/priority`,

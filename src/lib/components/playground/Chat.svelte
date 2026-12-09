@@ -16,7 +16,7 @@
 	import type { GenerationParams } from '$lib/utils/airis/frontend-contracts';
 
 	import { WEBUI_BASE_URL } from '$lib/constants';
-	import { baseModels, config, user, models, settings } from '$lib/stores';
+	import { baseModels, config, user, settings } from '$lib/stores';
 
 	import { chatCompletion } from '$lib/apis/openai';
 

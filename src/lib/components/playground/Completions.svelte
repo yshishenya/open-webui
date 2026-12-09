@@ -9,7 +9,7 @@
 	import type { i18n as I18n } from 'i18next';
 
 	import { WEBUI_BASE_URL } from '$lib/constants';
-	import { config, user, models, settings, baseModels } from '$lib/stores';
+	import { config, user, settings, baseModels } from '$lib/stores';
 	import { chatCompletion } from '$lib/apis/openai';
 
 	import { splitStream, resolveDefaultModelIds } from '$lib/utils';

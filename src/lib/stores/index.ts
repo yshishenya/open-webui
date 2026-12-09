@@ -9,7 +9,7 @@ import {
 	type ControlId
 } from '$lib/utils/ui-visibility';
 import { APP_NAME } from '$lib/constants';
-import { type Readable, type Writable, derived, get, writable } from 'svelte/store';
+import { type Readable, type Writable, derived, writable } from 'svelte/store';
 import type { CommentTarget } from '$lib/apis/comments';
 import type { Team } from '$lib/apis/teams';
 import type { Banner } from '$lib/types';
