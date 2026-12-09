@@ -2033,10 +2033,12 @@ async def _fetch_url(url: str, max_size_mb: int | str | None) -> dict:
 
     headers = {'Accept-Encoding': 'identity'} | ({'User-Agent': USER_AGENT} if USER_AGENT else {})
 
-    async with get_ssrf_safe_session() as session:
+    async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
         async with session.get(
             url, headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL, allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS
         ) as response:
+            if 300 <= response.status < 400:
+                raise ValueError('Unexpected redirect while fetching URL')
             response.raise_for_status()
             assert_identity_encoding(response.headers.getall('Content-Encoding', ()))
 

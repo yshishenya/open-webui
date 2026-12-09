@@ -977,7 +977,7 @@ async def get_models(request: Request, url_idx: int | None = None, user=Depends(
 
                     response_data = await r.json(loads=JSONCodec.loads)
 
-                    if 'api.openai.com' in url:
+                    if urlparse(url).hostname == 'api.openai.com':
                         response_data['data'] = [
                             model
                             for model in response_data.get('data', [])
@@ -1662,7 +1662,7 @@ async def generate_chat_completion(  # noqa: C901
     # Check if model is a reasoning model that needs special handling
     if is_openai_new_model(payload['model']):
         payload = openai_reasoning_model_handler(payload)
-    elif 'api.openai.com' not in url:
+    elif urlparse(url).hostname != 'api.openai.com':
         # Remove "max_completion_tokens" from the payload for backward compatibility
         if 'max_completion_tokens' in payload:
             payload['max_tokens'] = payload['max_completion_tokens']

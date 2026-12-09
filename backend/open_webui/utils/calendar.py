@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from dateutil.rrule import rrulestr
 from open_webui.utils.recurrence import _resolve_tz
+from yarl import URL
 
 log = logging.getLogger(__name__)
 
@@ -354,12 +355,14 @@ async def fetch_ics(url: str, etag: Optional[str] = None, last_modified: Optiona
         headers['If-None-Match'] = etag
     if last_modified:
         headers['If-Modified-Since'] = last_modified
-    async with get_ssrf_safe_session() as session:
+    async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
         async with session.get(
             url, ssl=AIOHTTP_CLIENT_SESSION_SSL, allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS, headers=headers
         ) as response:
             if response.status == 304:
                 return None, {}
+            if 300 <= response.status < 400:
+                raise ValueError('Unexpected redirect from calendar server')
             response.raise_for_status()
             return await _read_body(response, max_bytes), {
                 'etag': response.headers.get('ETag'),
@@ -475,33 +478,49 @@ def _decrypt_password(password: str) -> str:
         raise ValueError('The saved password can no longer be read. Enter it again.') from None
 
 
+def _caldav_href(base: str, href: str) -> str:
+    target = URL(base).join(URL(href))
+    if target.user is not None or target.password is not None or target.origin() != URL(base).origin():
+        raise ValueError('CalDAV address must belong to the configured server')
+    return str(target)
+
+
 async def _dav(method: str, url: str, auth: tuple[str, str], body: Optional[bytes] = None, **headers):
     """One request to a CalDAV server. Returns (status, headers, body, final url)."""
     from open_webui.env import AIOHTTP_CLIENT_ALLOW_REDIRECTS, AIOHTTP_CLIENT_SESSION_SSL
     from open_webui.retrieval.web.utils import get_ssrf_safe_session, validate_url
 
-    await asyncio.to_thread(validate_url, url)
     headers = {'Accept-Encoding': 'identity', **{k.replace('_', '-'): v for k, v in headers.items()}}
     if body is not None:
         headers.setdefault('Content-Type', 'application/xml; charset=utf-8')
-    async with get_ssrf_safe_session(store_cookies=False) as session:
-        async with session.request(
-            method,
-            url,
-            data=body,
-            headers=headers,
-            auth=aiohttp.BasicAuth(*auth),
-            ssl=AIOHTTP_CLIENT_SESSION_SSL,
-            allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS,
-        ) as response:
-            if response.status == 401:
-                raise ValueError('The calendar server did not accept the username or password')
-            return (
-                response.status,
-                response.headers,
-                await _read_body(response, await ics_max_bytes()),
-                str(response.url),
-            )
+    async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
+        for _ in range(6):
+            await asyncio.to_thread(validate_url, url)
+            async with session.request(
+                method,
+                url,
+                data=body,
+                headers=headers,
+                auth=aiohttp.BasicAuth(*auth),
+                ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                allow_redirects=False,
+            ) as response:
+                if (
+                    AIOHTTP_CLIENT_ALLOW_REDIRECTS
+                    and response.status in (301, 302, 307, 308)
+                    and response.headers.get('Location')
+                ):
+                    url = _caldav_href(url, response.headers['Location'])
+                    continue
+                if response.status == 401:
+                    raise ValueError('The calendar server did not accept the username or password')
+                return (
+                    response.status,
+                    response.headers,
+                    await _read_body(response, await ics_max_bytes()),
+                    str(response.url),
+                )
+        raise ValueError('Too many CalDAV redirects')
 
 
 def _multistatus(body: bytes, base: str) -> dict[str, dict]:
@@ -518,7 +537,7 @@ def _multistatus(body: bytes, base: str) -> dict[str, dict]:
             prop = propstat.find(_q('d:prop'))
             if prop is not None:
                 props.update({child.tag: child for child in prop})
-        found[urljoin(base, href)] = props
+        found[_caldav_href(base, href)] = props
     return found
 
 
@@ -530,7 +549,7 @@ def _text(props: dict, name: str) -> Optional[str]:
 def _href(props: dict, name: str, base: str) -> Optional[str]:
     element = props.get(_q(name))
     href = element.findtext(_q('d:href')) if element is not None else None
-    return urljoin(base, href.strip()) if href else None
+    return _caldav_href(base, href.strip()) if href else None
 
 
 async def _propfind(url: str, auth, names, depth: int) -> tuple[dict[str, dict], str]:
@@ -679,7 +698,12 @@ async def _caldav_put(cal, url: str, auth, content: bytes, etag: Optional[str] =
     """Save one event's iCalendar. Without an ETag it must be new; with one, unchanged since it was read."""
     condition = {'If_Match': etag} if etag else {'If_None_Match': '*'}
     status, headers, _, _ = await _dav(
-        'PUT', url, auth, content, Content_Type='text/calendar; charset=utf-8', **condition
+        'PUT',
+        _caldav_href(cal.data['source']['url'], url),
+        auth,
+        content,
+        Content_Type='text/calendar; charset=utf-8',
+        **condition,
     )
     if status == 412:
         asyncio.create_task(refresh_subscribed_calendar(cal.id))
@@ -691,7 +715,7 @@ async def _caldav_put(cal, url: str, auth, content: bytes, etag: Optional[str] =
 
 async def _caldav_read(cal, href: str, key: str, auth):
     """The event's resource and its VEVENT for *key* (UID, or UID/RECURRENCE-ID)."""
-    status, headers, body, _ = await _dav('GET', href, auth)
+    status, headers, body, _ = await _dav('GET', _caldav_href(cal.data['source']['url'], href), auth)
     if status != 200:
         asyncio.create_task(refresh_subscribed_calendar(cal.id))
         raise ValueError(CALDAV_CONFLICT)
@@ -827,7 +851,10 @@ async def caldav_delete_event(event) -> None:
         return
 
     status, _, _, _ = await _dav(
-        'DELETE', data['href'], auth, **({'If_Match': data['etag']} if data.get('etag') else {})
+        'DELETE',
+        _caldav_href(cal.data['source']['url'], data['href']),
+        auth,
+        **({'If_Match': data['etag']} if data.get('etag') else {}),
     )
     if status == 412:
         asyncio.create_task(refresh_subscribed_calendar(cal.id))

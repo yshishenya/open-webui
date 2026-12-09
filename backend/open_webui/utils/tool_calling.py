@@ -85,16 +85,25 @@ def add_tool_call_metadata(tools, *, labels=False, approval=False, language='Eng
             }
 
 
-_TOOL_APPROVAL_PROMPT_RE = re.compile(r'\n?<tool_approval_policy>\n.*?</tool_approval_policy>', re.DOTALL)
-
-
-def strip_tool_approval_prompt(prompt):
-    """Remove request-specific approval instructions before rebuilding or reusing a prompt."""
+def strip_tool_approval_prompt(prompt: str | None) -> str | None:
+    """Remove complete request-specific approval blocks, including their preceding newline."""
     if not prompt:
         return prompt
-    # Text after the last closing tag can never match, so skipping it avoids quadratic rescans.
-    head, tag, tail = prompt.rpartition('</tool_approval_policy>')
-    return _TOOL_APPROVAL_PROMPT_RE.sub('', head + tag) + tail
+    opening = '<tool_approval_policy>\n'
+    closing = '</tool_approval_policy>'
+    kept: list[str] = []
+    cursor = 0
+    while (start := prompt.find(opening, cursor)) != -1:
+        end = prompt.find(closing, start + len(opening))
+        if end == -1:
+            break
+        keep_end = start - 1 if start > cursor and prompt[start - 1] == '\n' else start
+        kept.append(prompt[cursor:keep_end])
+        cursor = end + len(closing)
+    if not kept:
+        return prompt
+    kept.append(prompt[cursor:])
+    return ''.join(kept)
 
 
 def set_tool_call_metadata(item, tools):

@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getFunctions } from '$lib/apis/functions';
@@ -70,8 +71,14 @@ const modelEditor = 'src/lib/components/workspace/Models/ModelEditor.svelte';
 const consumers = [modelEditor, 'src/lib/components/chat/Controls/Valves.svelte'];
 const componentScript = (file: string): ts.SourceFile => {
 	const source = readFileSync(`${process.env.CATALOG_SOURCE_ROOT ?? '.'}/${file}`, 'utf8');
-	const script = source.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1];
-	return ts.createSourceFile('consumer.ts', script, ts.ScriptTarget.Latest, true);
+	const script = parse(source).instance?.content;
+	if (!script) throw new Error(`Missing instance script: ${file}`);
+	return ts.createSourceFile(
+		'consumer.ts',
+		source.slice(script.start, script.end),
+		ts.ScriptTarget.Latest,
+		true
+	);
 };
 const statement = (file: string): string => {
 	const ast = componentScript(file);

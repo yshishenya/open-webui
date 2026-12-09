@@ -70,7 +70,7 @@ async def store_oauth_state(state: str, provider: str, expiry_seconds: int = 300
             return True
         return False
     except Exception as e:
-        log.error(f'Failed to store OAuth state: {e}')
+        log.error('Failed to store OAuth state (%s)', type(e).__name__)
         return False
 
 
@@ -87,7 +87,7 @@ async def validate_oauth_state(state: str, expected_provider: str) -> bool:
                 return True
         return False
     except Exception as e:
-        log.error(f'Failed to validate OAuth state: {e}')
+        log.error('Failed to validate OAuth state (%s)', type(e).__name__)
         return False
 
 
@@ -165,7 +165,7 @@ async def vkid_callback(
     except HTTPException:
         raise
     except Exception as e:
-        log.error(f'VK ID callback error: {e}')
+        log.error('VK ID callback error (%s)', type(e).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='VK ID authentication failed')
 
 
@@ -221,7 +221,7 @@ async def vk_oauth_callback(
 
     # Handle authorization errors
     if error:
-        log.error(f'VK OAuth error: {error} - {error_description}')
+        log.warning('VK OAuth authorization was unsuccessful')
         error_msg = {'access_denied': 'Вы отклонили доступ'}.get(error, 'Ошибка авторизации VK')
         return RedirectResponse(url=f'/auth?error=oauth_error&message={error_msg}')
 
@@ -251,7 +251,7 @@ async def vk_oauth_callback(
     except HTTPException:
         raise
     except Exception as e:
-        log.error(f'VK OAuth callback error: {e}')
+        log.error('VK OAuth callback error (%s)', type(e).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='VK authentication failed')
 
 
@@ -318,7 +318,7 @@ def verify_telegram_auth(auth_data: dict, bot_token: str) -> bool:
         return True
 
     except Exception as e:
-        log.error(f'Telegram auth verification error: {e}')
+        log.error('Telegram auth verification error (%s)', type(e).__name__)
         return False
 
 
@@ -384,7 +384,7 @@ async def telegram_oauth_callback(
     except HTTPException:
         raise
     except Exception as e:
-        log.error(f'Telegram OAuth callback error: {e}')
+        log.error('Telegram OAuth callback error (%s)', type(e).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='Telegram authentication failed')
 
 
@@ -454,7 +454,7 @@ async def telegram_complete_profile(
 
             # Billing: lead magnet applies by default; no free plan assignment.
 
-            log.info(f'Created new user {user.id} via Telegram OAuth')
+            log.info('Created new user via Telegram OAuth')
 
         if user:
             await record_legal_acceptances(
@@ -473,7 +473,7 @@ async def telegram_complete_profile(
     except HTTPException:
         raise
     except Exception as e:
-        log.error(f'Telegram profile completion error: {e}')
+        log.error('Telegram profile completion error (%s)', type(e).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='Failed to complete profile')
 
 
@@ -643,6 +643,6 @@ async def _send_telegram_address_verification(user: UserModel) -> None:
                 await email_service.send_verification_email(
                     to_email=user.email, name=user.name, verification_token=token_record.token
                 )
-                log.info(f'Verification email sent to new Telegram user {user.email}')
+                log.info('Verification email sent to new Telegram user')
         except Exception as e:
-            log.error(f'Failed to send verification email to {user.email}: {e}')
+            log.error('Failed to send verification email (%s)', type(e).__name__)

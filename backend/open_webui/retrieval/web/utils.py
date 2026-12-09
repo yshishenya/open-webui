@@ -364,10 +364,9 @@ def verify_ssl_cert(url: str) -> bool:
             if isinstance(AIOHTTP_CLIENT_SESSION_SSL, ssl.SSLContext)
             else ssl.create_default_context(cafile=certifi.where())
         )
-        with context.wrap_socket(ssl.socket(), server_hostname=hostname) as s:
-            s.settimeout(10)
-            s.connect((hostname, parsed_url.port or 443))
-        return True
+        with socket.create_connection((hostname, parsed_url.port or 443), timeout=10) as connection:
+            with context.wrap_socket(connection, server_hostname=hostname):
+                return True
     except ssl.SSLError:
         return False
     except Exception as e:

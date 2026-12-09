@@ -68,6 +68,7 @@ from open_webui.utils.session_pool import get_session
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
+from yarl import URL
 
 log = logging.getLogger(__name__)
 
@@ -445,25 +446,17 @@ async def raise_for_provider_status(r: aiohttp.ClientResponse) -> None:
 
 
 def _is_same_origin(url: str, base_url: str) -> bool:
-    """Compare scheme + hostname + port of two URLs.
-
-    Pure string-prefix matching (``startswith``) is vulnerable to
-    userinfo injection (``http://host:port@evil.com/``) and suffix
-    confusion (``http://host:portevil.com/``).  Parsing both URLs
-    and comparing the three origin components eliminates those
-    attack vectors.
-    """
-
-    def _default_port(scheme: str) -> int:
-        return 443 if scheme == 'https' else 80
-
-    parsed = urlparse(url)
-    trusted = urlparse(base_url)
-    return (
-        parsed.scheme == trusted.scheme
-        and parsed.hostname == trusted.hostname
-        and (parsed.port or _default_port(parsed.scheme)) == (trusted.port or _default_port(trusted.scheme))
-    )
+    """Compare origins using aiohttp's URL parser before forwarding provider credentials."""
+    try:
+        target, configured = URL(url), URL(base_url)
+        return (
+            target.scheme in ('http', 'https')
+            and target.user is None
+            and target.password is None
+            and target.origin() == configured.origin()
+        )
+    except ValueError:
+        return False
 
 
 async def get_image_data(data: str, headers=None, trusted_base_url: str | None = None):
@@ -476,20 +469,23 @@ async def get_image_data(data: str, headers=None, trusted_base_url: str | None =
             # as the admin-configured base.  This avoids both the global
             # ENABLE_LOCAL_WEB_FETCH hammer and a blanket trust flag
             # that would follow arbitrary redirects.
-            if trusted_base_url and _is_same_origin(data, trusted_base_url):
-                log.debug('Skipping URL validation for trusted backend: %s', data)
+            trusted = bool(trusted_base_url and _is_same_origin(data, trusted_base_url))
+            if trusted:
                 session_context = nullcontext(await get_session())
             else:
                 await asyncio.to_thread(validate_url, data)
-                session_context = get_ssrf_safe_session()
+                session_context = get_ssrf_safe_session(trust_env=False, store_cookies=False)
             async with (
                 session_context as session,
                 session.get(
                     data,
-                    headers=headers,
+                    headers=headers if trusted else None,
+                    allow_redirects=False if trusted else AIOHTTP_CLIENT_ALLOW_REDIRECTS,
                     ssl=AIOHTTP_CLIENT_SESSION_SSL,
                 ) as r,
             ):
+                if 300 <= r.status < 400:
+                    raise ValueError('Unexpected redirect from image server')
                 r.raise_for_status()
                 content_type = r.headers.get('content-type', '')
                 if content_type.split('/')[0] == 'image':
@@ -709,9 +705,8 @@ async def image_generations(
                 if image_url := image.get('url', None):
                     image_data, content_type = await get_image_data(
                         image_url,
-                        {k: v for k, v in headers.items() if k != 'Content-Type'}
-                        if _is_same_origin(image_url, connection['url'])
-                        else None,
+                        {k: v for k, v in headers.items() if k != 'Content-Type'},
+                        trusted_base_url=connection['url'],
                     )
                 else:
                     image_data, content_type = await get_image_data(image['b64_json'])
@@ -902,20 +897,18 @@ async def load_url_image(data: str, user) -> str:
             return await load_url_image(parsed.path, user)
 
         # Validate URL to prevent SSRF attacks against local/private networks.
-        # allow_redirects=False prevents redirect-based SSRF: validate_url() is
-        # called only on the originally-submitted URL; following 3xx redirects
-        # without re-validation would let an attacker reach private IPs via a
-        # public host that redirects internally (e.g. cloud-metadata exfil).
         await asyncio.to_thread(validate_url, data)
         # SSRF-safe session: re-checks the connect-time IP so a rebinding DNS answer
         # that passed validate_url cannot reach an internal address.
-        async with get_ssrf_safe_session() as session:
+        async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
             async with session.get(
                 data,
                 ssl=AIOHTTP_CLIENT_SESSION_SSL,
                 allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS,
                 headers={'Accept-Encoding': 'identity'},
             ) as r:
+                if 300 <= r.status < 400:
+                    raise ValueError('Unexpected redirect from image server')
                 r.raise_for_status()
                 assert_identity_encoding(r.headers.getall('Content-Encoding', ()))
 
@@ -1128,9 +1121,8 @@ async def image_edits(
                 if image_url := image.get('url', None):
                     image_data, content_type = await get_image_data(
                         image_url,
-                        {k: v for k, v in headers.items() if k != 'Content-Type'}
-                        if _is_same_origin(image_url, connection['url'])
-                        else None,
+                        {k: v for k, v in headers.items() if k != 'Content-Type'},
+                        trusted_base_url=connection['url'],
                     )
                 else:
                     image_data, content_type = await get_image_data(image['b64_json'])

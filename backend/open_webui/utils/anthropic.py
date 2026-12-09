@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import urlparse
 
 import aiohttp
 from open_webui.env import (
@@ -35,7 +36,8 @@ ANTHROPIC_CONVERTED_REQUEST_PARAMS = {
 
 def is_anthropic_url(url: str) -> bool:
     """Check if the URL is an Anthropic API endpoint."""
-    return 'api.anthropic.com' in url
+    parsed = urlparse(url)
+    return parsed.scheme == 'https' and parsed.hostname == 'api.anthropic.com'
 
 
 async def get_anthropic_models(url: str, key: str, user: UserModel = None) -> dict:

@@ -7,13 +7,12 @@ import time
 from pathlib import Path
 from typing import Literal, Optional
 
-import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from open_webui.config import BYPASS_ADMIN_ACCESS_CONTROL, CACHE_DIR, IFRAME_CSP
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import (
     AIOHTTP_CLIENT_SESSION_SSL,
-    AIOHTTP_CLIENT_TIMEOUT,
+    AIOHTTP_CLIENT_ALLOW_REDIRECTS,
     ENABLE_TOOL_SERVERS,
     ENABLE_TOOLS,
 )
@@ -40,6 +39,7 @@ from open_webui.utils.access_control import (
     has_permission,
     validate_access_grants,
 )
+from open_webui.retrieval.web.utils import get_ssrf_safe_session, validate_url
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.mcp.apps import app_csp, ui_resource_uri, verify_app_binding
 from open_webui.utils.mcp.client import tool_visible_to
@@ -477,9 +477,8 @@ def github_url_to_raw_url(url: str) -> str:
 
 @router.post('/load/url', response_model=dict | None)
 async def load_tool_from_url(request: Request, form_data: LoadUrlForm, user=Depends(get_admin_user)):
-    # NOTE: This is NOT a SSRF vulnerability:
-    # This endpoint is admin-only (see get_admin_user), meant for *trusted* internal use,
-    # and does NOT accept untrusted user input. Access is enforced by authentication.
+    if not ENABLE_TOOLS:
+        raise HTTPException(status_code=403, detail='Tools are disabled')
 
     url = str(form_data.url)
     if not url:
@@ -498,14 +497,16 @@ async def load_tool_from_url(request: Request, form_data: LoadUrlForm, user=Depe
     )
 
     try:
-        async with aiohttp.ClientSession(
-            trust_env=True, timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
-        ) as session:
+        await asyncio.to_thread(validate_url, url)
+        async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
             async with session.get(
-                url, headers={'Content-Type': 'application/json'}, ssl=AIOHTTP_CLIENT_SESSION_SSL
+                url, ssl=AIOHTTP_CLIENT_SESSION_SSL, allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS
             ) as resp:
                 if resp.status != 200:
-                    raise HTTPException(status_code=resp.status, detail='Failed to fetch the tool')
+                    raise HTTPException(
+                        status_code=502 if 300 <= resp.status < 400 else resp.status,
+                        detail='Failed to fetch the tool',
+                    )
                 data = await resp.text()
                 if not data:
                     raise HTTPException(status_code=400, detail='No data received from the URL')
@@ -513,6 +514,8 @@ async def load_tool_from_url(request: Request, form_data: LoadUrlForm, user=Depe
             'name': tool_name,
             'content': data,
         }
+    except ValueError:
+        raise HTTPException(status_code=400, detail='Invalid import URL') from None
     except HTTPException:
         raise
     except Exception as e:

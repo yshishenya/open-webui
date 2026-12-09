@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
 
@@ -24,9 +25,11 @@ const skill: PreviewItem = { id: 'skill', name: 'Skill', expected_version_id: 'v
 
 const rig = () => {
 	const source = readFileSync('src/lib/components/workspace/Skills/SkillImport.svelte', 'utf8');
+	const script = parse(source).instance?.content;
+	if (!script) throw new Error('Missing SkillImport instance script');
 	const ast = ts.createSourceFile(
 		'SkillImport.ts',
-		source.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1],
+		source.slice(script.start, script.end),
 		ts.ScriptTarget.Latest,
 		true
 	);

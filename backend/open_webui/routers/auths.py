@@ -70,6 +70,7 @@ from open_webui.utils.airis.legal_acceptance import record_legal_acceptances
 from open_webui.utils.airis.oauth_yandex import normalize_yandex_userinfo
 from open_webui.utils.airis.social_account import ensure_verification_link, require_active_social_account
 from open_webui.utils.auth import (
+    bearer_security,
     create_api_key,
     create_signin_response,
     create_token,
@@ -214,17 +215,16 @@ async def get_session_user(
     user=Depends(get_human_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    token = None
-    auth_header = request.headers.get('Authorization')
-    if auth_header:
-        auth_token = get_http_authorization_cred(auth_header)
-        if auth_token is not None:
-            token = auth_token.credentials
+    # Match the credential selected by get_human_user when both a cookie and a header exist.
+    auth_token = await bearer_security(request)
+    token = auth_token.credentials if auth_token is not None else None
     if token is None:
         token = request.cookies.get('token')
     if token is None and getattr(request.state, 'token', None):
         token = request.state.token.credentials
     data = decode_token(token) if token else None
+    if token is not None and (not data or data.get('id') != user.id or data.get('typ', 'session') != 'session'):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.INVALID_TOKEN)
 
     expires_at = None
 
@@ -701,7 +701,7 @@ async def _sync_trusted_role(request: Request, user: UserModel, db: AsyncSession
                 )
                 return updated_user
     elif trusted_role:
-        log.warning(f'Ignoring invalid trusted role header value: {trusted_role}')
+        log.warning('Ignoring invalid trusted role header')
     return user
 
 

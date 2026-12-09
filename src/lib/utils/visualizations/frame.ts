@@ -93,10 +93,19 @@ export function repairVisualizationScript(source: string) {
 }
 
 export function repairVisualizationHtml(html: string) {
-	return html
-		.replace(/^\s*```(?:html)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i, '$1')
-		.replace(
-			/(<script\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/script\s*>)/gi,
-			(_, opening, script, closing) => opening + repairVisualizationScript(script) + closing
-		);
+	const source = html.replace(/^\s*```(?:html)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i, '$1');
+	// Parse in the inert template document, which has no browsing context.
+	const inertDocument = document.createElement('template').content.ownerDocument;
+	const root = inertDocument.createElement('html');
+	root.innerHTML = source;
+	let changed = false;
+	for (const script of root.querySelectorAll('script')) {
+		const original = script.textContent ?? '';
+		const repaired = repairVisualizationScript(original);
+		if (repaired !== original) {
+			script.textContent = repaired;
+			changed = true;
+		}
+	}
+	return changed ? root.outerHTML : source;
 }

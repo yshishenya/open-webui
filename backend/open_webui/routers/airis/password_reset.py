@@ -42,9 +42,9 @@ async def _verify_email_user(token: str, db: AsyncSession | None) -> UserModel:
     try:
         await email_service.send_welcome_email(user.id)
     except Exception as e:
-        log.error(f'Failed to send welcome email to {user.email}: {e}')
+        log.error('Failed to send welcome email (%s)', type(e).__name__)
 
-    log.info(f'Email verified for user {user.id} ({user.email})')
+    log.info('Email verified')
 
     return user
 
@@ -168,7 +168,7 @@ async def resend_verification_email(
             detail='Failed to send verification email',
         )
 
-    log.info(f'Verification email sent to {user.email}')
+    log.info('Verification email sent')
 
     return {
         'success': True,
@@ -247,7 +247,7 @@ async def request_password_reset(
             detail='Failed to send password reset email',
         )
 
-    log.info(f'Password reset email sent to {user.email}')
+    log.info('Password reset email sent')
 
     return {
         'success': True,
@@ -334,8 +334,8 @@ async def reset_password(
     try:
         await email_service.send_password_changed_email(user.email, user.name)
     except Exception as e:
-        log.error(f'Failed to send password changed email to {user.email}: {e}')
+        log.error('Failed to send password changed email (%s)', type(e).__name__)
 
-    log.info(f'Password reset successfully for user {user.id} ({user.email})')
+    log.info('Password reset successfully')
 
     return {'success': True, 'message': 'Password reset successfully'}

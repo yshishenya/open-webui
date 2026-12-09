@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request
+from mcp.client.auth.utils import build_protected_resource_metadata_discovery_urls
 from mcp.shared.auth import OAuthMetadata
 from open_webui.config import BannerModel
 from open_webui.env import (
+    AIOHTTP_CLIENT_ALLOW_REDIRECTS,
     AIOHTTP_CLIENT_SESSION_SSL,
     AIOHTTP_CLIENT_TIMEOUT,
     AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST,
@@ -21,6 +26,7 @@ from open_webui.models.config import Config
 from open_webui.models.models import Models
 from open_webui.models.oauth_sessions import OAuthSessions
 from open_webui.models.users import UserModel
+from open_webui.retrieval.web.utils import get_ssrf_safe_session, validate_url
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.headers import bearer_auth_header, get_custom_headers
 from open_webui.utils.machines import MANAGED_SCHEMES
@@ -28,7 +34,7 @@ from open_webui.utils.mcp.client import MCPClient
 from open_webui.utils.oauth import (
     OAUTH_MAX_FIELD_SIZE,
     OAuthClientInformationFull,
-    _get_oauth_server_metadata,
+    ProtectedResourceMetadata,
     apply_connection_oauth_options,
     decrypt_data,
     encrypt_data,
@@ -36,7 +42,6 @@ from open_webui.utils.oauth import (
     get_oauth_client_info_with_client_id_metadata_document,
     get_oauth_client_info_with_dynamic_client_registration,
     get_oauth_client_info_with_static_credentials,
-    get_protected_resource_metadata,
     recover_oauth_client_metadata,
     resolve_oauth_client_info,
 )
@@ -48,6 +53,7 @@ from open_webui.utils.tools import (
     set_tool_servers,
 )
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from yarl import URL
 
 router = APIRouter()
 
@@ -228,6 +234,50 @@ class ConnectorAuthForm(BaseModel):
     url: str
 
 
+@asynccontextmanager
+async def _connector_probe(
+    url: str, configured_origins: set[URL], *, initialize: bool = False
+) -> AsyncIterator[aiohttp.ClientResponse]:
+    target = URL(url)
+    if (
+        target.scheme not in ('http', 'https')
+        or not target.raw_host
+        or target.user is not None
+        or target.password is not None
+    ):
+        raise ValueError('Invalid connector URL')
+    trusted = target.origin() in configured_origins
+    if trusted:
+        session = aiohttp.ClientSession(trust_env=True, cookie_jar=aiohttp.DummyCookieJar())
+    else:
+        await asyncio.to_thread(validate_url, url)
+        session = get_ssrf_safe_session(trust_env=False, store_cookies=False)
+    async with session:
+        async with session.request(
+            'POST' if initialize else 'GET',
+            target,
+            json={'jsonrpc': '2.0', 'method': 'initialize', 'params': {}, 'id': 1} if initialize else None,
+            headers={'Accept': 'application/json, text/event-stream'} if initialize else None,
+            allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS and not trusted and not initialize,
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            max_field_size=OAUTH_MAX_FIELD_SIZE,
+        ) as response:
+            if 300 <= response.status < 400:
+                raise ValueError('Unexpected connector redirect')
+            yield response
+
+
+async def _read_connector_metadata(url: str, origins: set[URL]) -> dict | None:
+    async with _connector_probe(url, origins) as response:
+        if response.status != 200:
+            return None
+        try:
+            data = await response.json()
+        except (ValueError, aiohttp.ContentTypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+
 @router.post('/connectors/auth')
 async def get_connector_auth(request: Request, form_data: ConnectorAuthForm, user=Depends(get_admin_user)):
     """How an MCP server wants to be signed in to, read from the server itself.
@@ -236,29 +286,51 @@ async def get_connector_auth(request: Request, form_data: ConnectorAuthForm, use
     server takes Client ID Metadata Documents and Open WebUI is served over HTTPS, `oauth_2.1` if it takes dynamic
     client registration, else `oauth_2.1_static`. Otherwise `bearer` if an anonymous request is refused, else `none`.
     """
-    try:
-        resource_metadata = await get_protected_resource_metadata(form_data.url)
-        if resource_metadata.authorization_servers:
-            oauth_metadata, _ = await _get_oauth_server_metadata(form_data.url, resource_metadata)
-            webui_url = await Config.get('webui.url')
-            if oauth_metadata.client_id_metadata_document_supported and str(webui_url or request.base_url).startswith(
-                'https://'
-            ):
-                return {'auth_type': 'oauth_2.1_cimd'}
-            return {'auth_type': 'oauth_2.1' if oauth_metadata.registration_endpoint else 'oauth_2.1_static'}
+    if not ENABLE_TOOL_SERVERS:
+        raise HTTPException(status_code=403, detail='Tool servers are disabled')
 
-        timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
-        async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
-            async with session.post(
-                form_data.url,
-                json={'jsonrpc': '2.0', 'method': 'initialize', 'params': {}, 'id': 1},
-                headers={'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'},
-                ssl=AIOHTTP_CLIENT_SESSION_SSL,
-            ) as response:
-                return {'auth_type': 'bearer' if response.status in (401, 403) else 'none'}
-    except Exception as e:
-        log.warning(f'Connector auth detection failed for {form_data.url}: {e}')
-        raise HTTPException(status_code=502, detail=f'Could not reach the server: {e}')
+    url = form_data.url
+    connections = await Config.get('tool_server.connections', []) or []
+    # Private targets come only from the selected connector and its configured OAuth issuer.
+    configured = next((c for c in connections if c.get('type') == 'mcp' and c.get('url') == url), None)
+    try:
+        origins: set[URL] = set()
+        if configured and (configured.get('config') or {}).get('enable', True):
+            origins.add(URL(url).origin())
+            if issuer := (configured.get('info') or {}).get('oauth_server_url'):
+                origins.add(URL(issuer).origin())
+        async with asyncio.timeout(AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST):
+            async with _connector_probe(url, origins, initialize=True) as response:
+                fallback = 'bearer' if response.status in (401, 403) else 'none'
+                challenge = re.search(
+                    r'resource_metadata=(?:"([^"]+)"|([^\s,]+))', response.headers.get('WWW-Authenticate', '')
+                )
+            hint = (challenge.group(1) or challenge.group(2)) if challenge else None
+            for candidate in build_protected_resource_metadata_discovery_urls(hint, url):
+                manifest = await _read_connector_metadata(candidate, origins)
+                servers = manifest.get('authorization_servers') if manifest else None
+                if not isinstance(servers, list) or not servers or not all(isinstance(s, str) for s in servers):
+                    continue
+                resource = ProtectedResourceMetadata(authorization_servers=servers)
+                for endpoint in resource.get_discovery_urls(url):
+                    document = await _read_connector_metadata(endpoint, origins)
+                    if document is None:
+                        continue
+                    try:
+                        metadata = OAuthMetadata.model_validate(document)
+                    except ValueError:
+                        continue
+                    webui_url = await Config.get('webui.url')
+                    if metadata.client_id_metadata_document_supported and str(webui_url or request.base_url).startswith(
+                        'https://'
+                    ):
+                        return {'auth_type': 'oauth_2.1_cimd'}
+                    return {'auth_type': 'oauth_2.1' if metadata.registration_endpoint else 'oauth_2.1_static'}
+                raise ValueError('No OAuth authorization server metadata')
+            return {'auth_type': fallback}
+    except (ValueError, TypeError, aiohttp.ClientError, TimeoutError) as exc:
+        log.warning('Connector auth detection failed: %s', type(exc).__name__)
+        raise HTTPException(status_code=502, detail='Could not discover connector authentication') from None
 
 
 class OAuthClientRegistrationForm(BaseModel):

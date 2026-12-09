@@ -1,3 +1,5 @@
 services:
   airis:
     image: ${WEBUI_IMAGE-yshishenya/yshishenya}:${WEBUI_DOCKER_TAG-latest}
+    environment:
+      WEBUI_SESSION_COOKIE_SECURE: ${WEBUI_SESSION_COOKIE_SECURE:-true}

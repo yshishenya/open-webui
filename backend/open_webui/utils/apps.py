@@ -11,7 +11,6 @@ import time
 import uuid
 from copy import deepcopy
 from typing import Any
-from urllib.parse import urlsplit
 
 import aiohttp
 from cryptography.fernet import Fernet
@@ -29,6 +28,7 @@ from open_webui.models.users import UserModel, Users
 from open_webui.runs import create_run
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from yarl import URL
 
 log = logging.getLogger(__name__)
 
@@ -37,26 +37,32 @@ def get_app_url_origin(url: str) -> str:
     if any(c in url for c in ('\\', '\r', '\n', '\t')):
         raise ValueError('Invalid service URL')
     try:
-        parsed_url = urlsplit(url)
-        port = parsed_url.port or (443 if parsed_url.scheme == 'https' else 80)
+        parsed = URL(url)
+        host, port = parsed.raw_host, parsed.port
     except ValueError:
         raise ValueError('Invalid service URL') from None
-    if not parsed_url.hostname or parsed_url.username or parsed_url.password or parsed_url.fragment:
+    if (
+        parsed.scheme not in ('http', 'https')
+        or not host
+        or parsed.user is not None
+        or parsed.password is not None
+        or parsed.fragment
+    ):
         raise ValueError('Invalid service URL')
-    host = f'[{parsed_url.hostname}]' if ':' in parsed_url.hostname else parsed_url.hostname.lower()
-    return f'{parsed_url.scheme}://{host}:{port}'
+    host = f'[{host}]' if ':' in host else host
+    return f'{parsed.scheme}://{host}:{port}'
 
 
 def validate_app_url(url: str) -> bool:
     """Validate the endpoint and return whether its private origin is explicitly allowed."""
     origin = get_app_url_origin(url)
-    if urlsplit(url).query:
+    if URL(url).raw_query_string:
         raise ValueError('App URL must not contain a query')
     private_origins = {
         get_app_url_origin(x.strip()) for x in os.getenv('APP_ALLOWED_PRIVATE_ORIGINS', '').split(',') if x.strip()
     }
     is_private_origin_allowed = origin in private_origins
-    scheme = urlsplit(url).scheme
+    scheme = URL(url).scheme
     if scheme != 'https' and not (is_private_origin_allowed and scheme == 'http'):
         raise ValueError('App endpoints require HTTPS')
     return is_private_origin_allowed

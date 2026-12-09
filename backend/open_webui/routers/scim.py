@@ -295,10 +295,7 @@ def get_scim_auth(request: Request, authorization: str | None = Header(None)) ->
         # Re-raise HTTP exceptions as-is
         raise
     except Exception as e:
-        log.error(f'SCIM authentication error: {e}')
-        import traceback
-
-        log.error(f'Traceback: {traceback.format_exc()}')
+        log.error('SCIM authentication failed (%s)', type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail='Authentication failed',

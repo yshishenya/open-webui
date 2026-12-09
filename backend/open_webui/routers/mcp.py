@@ -54,12 +54,12 @@ def tool_name(server_id, name):
     return re.sub(r'[^a-zA-Z0-9_-]', '_', f'{server_id}_{name}')
 
 
-def unavailable(server_id, result):
+def unavailable(server_id: str, result: object) -> str:
     if isinstance(result, HTTPException) and result.status_code == 401:
         return f'Sign in to {server_id} in Open WebUI first, then try again.'
     if result is None:
         return f'{server_id} is not an MCP connector you can use.'
-    return f'{server_id} is unavailable: {result}'
+    return 'MCP connector is unavailable.'
 
 
 async def connect(request, server_id, user):
@@ -149,7 +149,7 @@ async def build_tools(request, user, turn):
     ):
         if not isinstance(result, tuple):
             # One connector failing leaves the other tools usable, as in chats.
-            log.warning(unavailable(server_id, result))
+            log.warning('Skipping an unavailable MCP connector')
             continue
         client, specs = result
         clients.append(client)
@@ -227,12 +227,14 @@ async def handle_tools(request: Request, turn: str | None = None, user=Depends(g
         _, result, _, tool_type = await execute_tool_call(
             {'messages': []}, metadata, extra_params['__event_call__'], tool_call
         )
+        if tool_call.get('status') == 'failed':
+            return reply(message, {'content': [{'type': 'text', 'text': 'Tool call failed.'}], 'isError': True})
         result, _, _ = await process_tool_result(request, name, result, tool_type, metadata, user)
         return reply(
             message,
             {
                 'content': [{'type': 'text', 'text': result if isinstance(result, str) else json.dumps(result)}],
-                'isError': tool_call.get('status') == 'failed',
+                'isError': False,
             },
         )
     finally:
@@ -266,7 +268,7 @@ async def handle_server(request: Request, server_id: str, user=Depends(get_verif
         try:
             return reply(message, await client.call_tool_raw(params['name'], params.get('arguments') or {}))
         except Exception as e:
-            log.warning(f'MCP tool call through {server_id} failed: {e}')
-            return reply(message, {'content': [{'type': 'text', 'text': str(e)}], 'isError': True})
+            log.warning('MCP tool call failed (%s)', type(e).__name__)
+            return reply(message, {'content': [{'type': 'text', 'text': 'Tool call failed.'}], 'isError': True})
     finally:
         await client.disconnect()

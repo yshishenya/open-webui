@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import random
@@ -1690,7 +1691,9 @@ async def download_model(
 
     headers, cookies = await get_headers_and_cookies(request, url, key, api_config, user=user)
 
-    file_path = os.path.join(UPLOAD_DIR, file_name)
+    # A stable staging name allows resuming downloads without using a remote filename on disk.
+    download_key = hashlib.sha256(form_data.url.encode()).hexdigest()
+    file_path = os.path.join(UPLOAD_DIR, f'ollama-{download_key}.part')
     return StreamingResponse(
         download_file_stream(url, form_data.url, file_path, file_name, headers, cookies),
     )

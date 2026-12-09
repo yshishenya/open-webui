@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections import deque
 from contextlib import suppress
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -70,9 +71,10 @@ def requested_version(value: str | None) -> str:
     value = (value or '').strip() or 'latest'
     if value == 'latest':
         return value
-    if not re.fullmatch(r'\d+\.\d+\.\d+', value):
+    parts = value.split('.', 2)
+    if len(parts) != 3 or not all(part.isdecimal() for part in parts):
         raise MachineError('Use "latest" or a version like 0.17.21.')
-    if tuple(map(int, value.split('.'))) < tuple(map(int, MIN_OPEN_TERMINAL_VERSION.split('.'))):
+    if tuple(map(Decimal, parts)) < tuple(map(int, MIN_OPEN_TERMINAL_VERSION.split('.'))):
         raise MachineError(f'Open WebUI needs Open Terminal {MIN_OPEN_TERMINAL_VERSION} or newer.')
     return value
 

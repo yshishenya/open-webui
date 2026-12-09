@@ -1283,9 +1283,9 @@ async def track_non_streaming_response(
                 message_id=message_id,
             )
         else:
-            log.debug(f"No usage data found in response for model {model_id}")
+            log.debug("No usage data found in response")
     except Exception as e:
-        log.exception("Error in track_non_streaming_response: %s", e)
+        log.error("Error in track_non_streaming_response (%s)", type(e).__name__)
         if billing_context:
             await release_billing_hold(billing_context)
             # A successful provider response must not be returned when its
@@ -1342,7 +1342,7 @@ async def track_streaming_response(  # noqa: C901
                         if chunk_usage is not None:
                             usage_data = chunk_usage
                 except (ValueError, TypeError):
-                    log.debug("Ignoring non-usage streaming data for model %s", model_id)
+                    continue
 
         # After iterator is exhausted, track usage if found
         if billing_context:
@@ -1361,14 +1361,14 @@ async def track_streaming_response(  # noqa: C901
                 message_id=message_id,
             )
         else:
-            log.debug(f"No usage data found in streaming response for model {model_id}")
+            log.debug("No usage data found in streaming response")
 
     except asyncio.CancelledError:
         if billing_context:
             await asyncio.shield(release_billing_hold(billing_context))
         raise
     except Exception as e:
-        log.exception("Error in track_streaming_response: %s", e)
+        log.error("Error in track_streaming_response (%s)", type(e).__name__)
         if billing_context:
             await release_billing_hold(billing_context)
         raise

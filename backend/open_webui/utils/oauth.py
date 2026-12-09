@@ -182,7 +182,7 @@ async def get_system_oauth_token(request, user):
                     best.id,
                 )
     except Exception as e:
-        log.error(f'Error getting OAuth token: {e}')
+        log.error('Error getting OAuth token (%s)', type(e).__name__)
     return oauth_token
 
 
@@ -551,7 +551,7 @@ async def _get_oauth_server_metadata(
                 try:
                     return OAuthMetadata.model_validate(await response.json()), url
                 except Exception as e:
-                    log.error(f'Error parsing OAuth metadata from {url}: {e}')
+                    log.error('Error parsing OAuth metadata (%s)', type(e).__name__)
 
     if resource_metadata.authorization_servers:
         raise ValueError(f'Could not discover the OAuth authorization server metadata for {server_url}')
@@ -657,11 +657,7 @@ async def get_oauth_client_info_with_dynamic_client_registration(
                             'resource': resource,
                         }
                     )
-                    log.info(
-                        'Dynamic client registration successful at %s, client_id: %s',
-                        registration_url,
-                        oauth_client_info.client_id,
-                    )
+                    log.info('Dynamic client registration successful')
                     return oauth_client_info
                 except Exception as e:
                     log.error(
@@ -759,7 +755,7 @@ async def get_oauth_client_info_with_client_id_metadata_document(
         client_metadata_url = f'{base_url}/oauth/clients/{client_id}/metadata'
         if not is_valid_client_metadata_url(client_metadata_url):
             raise ValueError(
-                f'Client ID Metadata Documents need Open WebUI at a public HTTPS address (WEBUI_URL), not {base_url}'
+                'Client ID Metadata Documents need Open WebUI at a public HTTPS address (WEBUI_URL)'
             )
 
         resource_metadata = await get_protected_resource_metadata(oauth_server_url)
@@ -790,10 +786,10 @@ async def get_oauth_client_info_with_client_id_metadata_document(
             resource=resource_metadata.resource,
         )
 
-        log.info('Client ID Metadata Document client info built at %s', client_metadata_url)
+        log.info('Client ID Metadata Document client info built')
         return oauth_client_info
     except Exception as e:
-        log.error(f'Exception building Client ID Metadata Document client info: {e}')
+        log.error('Failed to build Client ID Metadata Document client info (%s)', type(e).__name__)
         raise e
 
 
@@ -1433,7 +1429,7 @@ class OAuthClientManager(OAuthSessionRefresher):
             # If token exchange failed (e.g., 401), we may get an error response instead
             if token and not token.get('access_token'):
                 error_message = 'OAuth token exchange failed; retry sign-in or contact support'
-                log.error('Invalid token response for client_id %s', client_id)
+                log.error('Invalid OAuth token response')
                 token = None
 
             if token:
@@ -1447,7 +1443,7 @@ class OAuthClientManager(OAuthSessionRefresher):
                         provider=client_id,
                         token=token,
                     )
-                    log.info('Stored OAuth session server-side for user %s, client_id %s', user_id, client_id)
+                    log.info('Stored OAuth session server-side')
                 except Exception as e:
                     error_message = 'Failed to store OAuth session server-side'
                     log.error(f'Failed to store OAuth session server-side: {type(e).__name__}')
@@ -1457,12 +1453,7 @@ class OAuthClientManager(OAuthSessionRefresher):
                 log.warning(error_message)
         except Exception as e:
             error_message = _build_oauth_callback_error_message(e)
-            log.warning(
-                'OAuth callback error for user_id=%s client_id=%s (%s)',
-                user_id,
-                client_id,
-                type(e).__name__,
-            )
+            log.warning('OAuth callback error (%s)', type(e).__name__)
         finally:
             if state and client is not None:
                 await client.framework.clear_state_data(request.session, state)
@@ -1471,7 +1462,6 @@ class OAuthClientManager(OAuthSessionRefresher):
         redirect_url = (str(webui_url or request.base_url)).rstrip('/')
 
         if error_message:
-            log.debug(error_message)
             redirect_url = f'{redirect_url}/?error={urllib.parse.quote_plus(error_message)}'
             return RedirectResponse(url=redirect_url, headers=response.headers)
 
@@ -1493,13 +1483,13 @@ class OAuthManager(OAuthSessionRefresher):
 
         for name, provider_config in list(OAUTH_PROVIDERS.items()):
             if 'register' not in provider_config:
-                log.error(f'OAuth provider {name} missing register function')
+                log.error('OAuth provider missing register function')
                 continue
 
             try:
                 client = provider_config['register'](self.oauth)
             except (ValueError, TypeError) as e:
-                log.error('Error registering OAuth provider %s: %s', name, e)
+                log.error('Error registering OAuth provider (%s)', type(e).__name__)
                 OAUTH_PROVIDERS.pop(name)
                 continue
             self._clients[name] = client
@@ -2415,23 +2405,10 @@ class OAuthManager(OAuthSessionRefresher):
         for user in users_to_logout:
             sessions = await OAuthSessions.get_sessions_by_user_id(user.id, db=db)
             for oauth_session in sessions:
-                log.warning(
-                    'Back-channel logout: user %s, provider %s, deleting session %s',
-                    user.id,
-                    oauth_session.provider,
-                    oauth_session.id,
-                )
                 await OAuthSessions.delete_session_by_id(oauth_session.id, db=db)
 
             await revoke_user_tokens(request, user.id)
             revoked_count += 1
-
-            log.info(
-                'Back-channel logout: revoked sessions for user %s (provider=%s, sessions_deleted=%s)',
-                user.id,
-                matched_provider,
-                len(sessions),
-            )
 
         log.info(
             'Back-channel logout: completed for %s user(s), %s revocation(s) set', len(users_to_logout), revoked_count
@@ -2676,6 +2653,6 @@ async def _lookup_logout_users(
         log.debug('Back-channel logout: subject not found; session lookup is unsupported')
 
     if not users_to_logout:
-        log.debug('Back-channel logout: no matching user for provider %s', matched_provider)
+        log.debug('Back-channel logout: no matching user')
         return []
     return users_to_logout

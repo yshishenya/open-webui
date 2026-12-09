@@ -1006,7 +1006,10 @@ def validate_email_format(email: str) -> bool:
     if email.endswith('@localhost'):
         return True
 
-    return bool(re.match(r'[^@]+@[^@]+\.[^@]+', email))
+    local, _, remainder = email.partition('@')
+    # The existing check accepts a domain prefix with a dot between two characters.
+    domain = remainder.partition('@')[0]
+    return bool(local and '.' in domain[1:-1])
 
 
 def sanitize_filename(file_name):

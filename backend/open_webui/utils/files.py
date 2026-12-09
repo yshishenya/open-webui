@@ -58,20 +58,18 @@ async def get_image_base64_from_url(url: str, user=None) -> str | None:
                 max_bytes = max_size_mb * 1024 * 1024
 
             # Validate URL to prevent SSRF attacks against local/private networks.
-            # allow_redirects=False prevents redirect-based SSRF: validate_url() is
-            # called only on the originally-submitted URL; following 3xx redirects
-            # without re-validation would let an attacker reach private IPs via a
-            # public host that redirects internally (e.g. cloud-metadata exfil).
             await asyncio.to_thread(validate_url, url)
             # Fetch through an SSRF-safe session that re-checks the connect-time IP, so a
             # rebinding DNS answer that passed validate_url cannot reach an internal address.
-            async with get_ssrf_safe_session() as session:
+            async with get_ssrf_safe_session(trust_env=False, store_cookies=False) as session:
                 async with session.get(
                     url,
                     ssl=AIOHTTP_CLIENT_SESSION_SSL,
                     allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS,
                     headers={'Accept-Encoding': 'identity'},
                 ) as response:
+                    if 300 <= response.status < 400:
+                        return None
                     response.raise_for_status()
                     # Accept-Encoding is only a request; the sender can still compress and pick our decompressed size.
                     encodings = response.headers.getall('Content-Encoding', ())
