@@ -134,6 +134,7 @@ class TestAuths(AbstractPostgresTest):
                 role='user',
             )
         )
+        asyncio.run(self.users.update_user_by_id(user.id, {'email_verified': True}))
         response = self.fast_api_client.post(
             self.create_url('/signin'),
             json={'email': 'john.doe@openwebui.com', 'password': 'password'},
@@ -148,7 +149,13 @@ class TestAuths(AbstractPostgresTest):
         assert data['token'] is not None and len(data['token']) > 0
         assert data['token_type'] == 'Bearer'
 
-    def test_signup(self):
+    def test_signup(self, monkeypatch: MonkeyPatch):
+        from unittest.mock import AsyncMock
+
+        from open_webui.routers import auths
+
+        monkeypatch.setattr(auths.email_service, 'is_configured', lambda: True)
+        monkeypatch.setattr(auths.email_service, 'send_verification_email', AsyncMock(return_value=True))
         response = self.fast_api_client.post(
             self.create_url('/signup'),
             json={
@@ -159,27 +166,18 @@ class TestAuths(AbstractPostgresTest):
                 'privacy_accepted': True,
             },
         )
-        assert response.status_code == 200
+        assert response.status_code == 202
         data = response.json()
         assert data['id'] is not None and len(data['id']) > 0
-        assert data['name'] == 'John Doe'
-        assert data['email'] == 'john.doe@openwebui.com'
-        assert data['role'] in ['admin', 'user', 'pending']
-        assert data['profile_image_url'] == f"/api/v1/users/{data['id']}/profile/image"
-        assert data['token'] is not None and len(data['token']) > 0
-        assert data['token_type'] == 'Bearer'
+        assert data['verification_required'] is True
+        assert 'token' not in data and 'set-cookie' not in response.headers
 
         db_user = asyncio.run(self.users.get_user_by_id(data['id']))
         assert db_user is not None
         assert db_user.terms_accepted_at is not None
         assert db_user.privacy_accepted_at is not None
 
-        status_response = self.fast_api_client.get(
-            '/api/v1/legal/status',
-            headers={'Authorization': f"Bearer {data['token']}"},
-        )
-        assert status_response.status_code == 200
-        assert status_response.json()['needs_accept'] is False
+        assert not db_user.email_verified
 
     def test_add_user(self):
         with mock_webui_user():

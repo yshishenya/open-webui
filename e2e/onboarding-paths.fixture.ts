@@ -7,6 +7,8 @@ import {
 	type Page
 } from '@playwright/test';
 
+import { verifyFixtureEmail } from './helpers/fixture-email';
+
 export type Account = { id: string; email: string; password: string; token: string };
 type Facts = {
 	successes: number;
@@ -54,20 +56,13 @@ export const test = base.extend<{ account: Account }>({
 					product_emails_opt_in: false
 				}
 			});
-			expect(signup.ok()).toBe(true);
-			const account = (await signup.json()) as Account & { role: string };
-			expect(account.role).toBe('user');
-			const captured = await state(client, credentials.email);
-			const verification = captured.mail
-				.flatMap((mail) => mail.text.match(/https?:\/\/[^\s<>]+/g) || [])
-				.find((url) => url.includes('/verify-email'));
-			expect(verification).toBeTruthy();
-			const url = new URL(verification!);
-			const token =
-				new URLSearchParams(url.hash.slice(1)).get('token') ?? url.searchParams.get('token');
-			const verified = await client.post('/api/v1/auths/verify-email', { data: { token } });
-			expect(verified.ok()).toBe(true);
-			await use({ ...account, ...credentials });
+			expect(signup.status()).toBe(202);
+			const pending = await signup.json();
+			expect(pending.verification_required).toBe(true);
+			const verified = await verifyFixtureEmail(client, credentials.email);
+			const { session } = await verified.json();
+			expect(session).toMatchObject({ id: pending.id, role: 'user', token: expect.any(String) });
+			await use({ ...session, ...credentials });
 		} finally {
 			await client.dispose();
 		}

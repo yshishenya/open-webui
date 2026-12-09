@@ -22,6 +22,7 @@ from open_webui.routers import auths as signup_routes
 from open_webui.routers.airis import email_preferences as preference_routes
 from open_webui.routers.airis import password_reset as verification_routes
 from open_webui.utils import email, mfa
+from open_webui.utils.airis import social_account
 from open_webui.utils.airis import email_queue as worker
 from open_webui.utils.airis import email_scenarios as scenarios
 from open_webui.utils.airis import task_success as completion
@@ -84,7 +85,7 @@ async def app(
         # Existing administrators allow ordinary signup without becoming mail candidates.
         await session.execute(update(User).where(User.id.in_(['1', '2'])).values(role='admin'))
         await session.commit()
-    for module in [groups, legal, verification, successes]:
+    for module in [groups, legal, verification, successes, social_account]:
         monkeypatch.setattr(module, 'get_async_db_context', prefs.get_async_db_context)
     monkeypatch.setattr(settings, 'get_async_db', prefs.get_async_db_context)
     monkeypatch.setattr(mfa, 'get_async_db', prefs.get_async_db_context)
@@ -137,8 +138,9 @@ async def signup(client: httpx.AsyncClient, subscribed: bool) -> str:
             'product_emails_opt_in': subscribed,
         },
     )
-    assert response.status_code == 200, response.text
-    assert response.json()['role'] == 'user'
+    assert response.status_code == 202, response.text
+    assert response.json()['verification_required'] is True
+    assert 'token' not in response.json() and 'set-cookie' not in response.headers
     return response.json()['id']
 
 
@@ -162,8 +164,8 @@ async def test_signup_verify_consent_two_clients_and_replay(
         async with queue_database() as session:
             tokens = await verification.EmailVerificationTokens.get_tokens_by_user_id(user_id, db=session)
         assert len(tokens) == 1
-        response = await client.get('/api/v1/auths/verify-email', params={'token': tokens[0].token})
-        assert response.status_code == 200 and response.json()['user']['email_verified']
+        response = await client.post('/api/v1/auths/verify-email', json={'token': tokens[0].token})
+        assert response.status_code == 200 and response.json()['session']['id'] == user_id
         queued = await jobs(queue_database, user_id)
         assert len(queued) == int(subscribed)
         if not subscribed:

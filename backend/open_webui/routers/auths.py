@@ -53,7 +53,7 @@ from open_webui.models.auths import (
     UpdatePasswordForm,
 )
 from open_webui.models.config import Config
-from open_webui.models.email_verification import EmailVerificationTokens
+from open_webui.models.email_preferences import set_product_preference, valid_product_address
 from open_webui.models.groups import Groups
 from open_webui.models.oauth_sessions import OAuthSessions
 from open_webui.models.users import (
@@ -67,6 +67,7 @@ from open_webui.routers.airis.password_reset import router as airis_password_res
 from open_webui.routers.airis.telegram_auth import router as airis_telegram_router
 from open_webui.utils.access_control import get_permissions, has_permission
 from open_webui.utils.airis.legal_acceptance import record_legal_acceptances
+from open_webui.utils.airis.social_account import ensure_verification_link
 from open_webui.utils.auth import (
     create_api_key,
     create_signin_response,
@@ -198,6 +199,11 @@ async def get_config_values(key_map: dict[str, str]) -> dict:
 
 def config_updates(data: dict, key_map: dict[str, str]) -> dict:
     return {key_map[field]: value for field, value in data.items() if field in key_map}
+
+
+class PendingVerificationResponse(BaseModel):
+    verification_required: bool
+    id: str
 
 
 @router.get('/', response_model=SessionUserInfoResponse)
@@ -814,6 +820,10 @@ async def signin(
         user, auth = authenticated if authenticated else (None, None)
 
     if user:
+        if auth_source == 'password' and not user.email_verified:
+            if not await ensure_verification_link(user, db):
+                raise HTTPException(503, detail='Не удалось отправить ссылку подтверждения. Попробуйте войти позже.')
+            raise HTTPException(403, detail='Для входа откройте ссылку подтверждения в вашей почте.')
         return await create_signin_response(request, user, db, response, set_cookie=True, source=auth_source, auth=auth)
     else:
         raise HTTPException(400, detail=ERROR_MESSAGES.INVALID_CRED)
@@ -880,7 +890,7 @@ async def signup_handler(
     return user
 
 
-@router.post('/signup', response_model=SigninResult)
+@router.post('/signup', response_model=PendingVerificationResponse, status_code=202)
 async def signup(
     request: Request,
     response: Response,
@@ -900,7 +910,7 @@ async def signup(
         if has_users:
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
-    if not validate_email_format(form_data.email.lower()):
+    if not valid_product_address(form_data.email.lower()):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=ERROR_MESSAGES.INVALID_EMAIL_FORMAT)
 
     if await Users.get_user_by_email(form_data.email.lower(), db=db):
@@ -918,6 +928,8 @@ async def signup(
         except Exception as e:
             raise HTTPException(400, detail=str(e))
 
+        if not email_service.is_configured():
+            raise HTTPException(503, detail='Почта для подтверждения временно недоступна. Попробуйте позже.')
         user = await signup_handler(
             request,
             form_data.email,
@@ -926,8 +938,6 @@ async def signup(
             form_data.profile_image_url,
             db=db,
         )
-        from open_webui.models.email_preferences import set_product_preference
-
         await set_product_preference(user.id, form_data.product_emails_opt_in, 'signup', db=db)
         await record_legal_acceptances(
             user_id=user.id,
@@ -936,21 +946,7 @@ async def signup(
             method='signup',
             db=db,
         )
-        if email_service.is_configured():
-            try:
-                token_record = await EmailVerificationTokens.create_verification_token(
-                    user_id=user.id,
-                    email=user.email,
-                    db=db,
-                )
-                if token_record:
-                    await email_service.send_verification_email(
-                        to_email=user.email,
-                        name=user.name,
-                        verification_token=token_record.token,
-                    )
-            except Exception:
-                log.exception('Failed to send signup verification email for user %s', user.id)
+        verification_pending = await ensure_verification_link(user, db)
         await publish_event(
             request,
             EVENTS.AUTH_SIGNED_UP,
@@ -959,7 +955,12 @@ async def signup(
             subject_type='user',
             data={'email': user.email},
         )
-        return await create_signin_response(request, user, db, response, set_cookie=True, source='password')
+        if not verification_pending:
+            raise HTTPException(
+                503, detail='Аккаунт создан. Проверьте почту. Если ссылка не пришла, войдите по паролю через час.'
+            )
+        response.headers['Cache-Control'] = 'no-store'
+        return {'verification_required': True, 'id': user.id}
     except HTTPException:
         raise
     except Exception as err:

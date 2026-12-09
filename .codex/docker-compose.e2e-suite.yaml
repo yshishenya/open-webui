@@ -6,6 +6,12 @@ services:
       service: airis-e2e
     image: ${ONBOARDING_PATHS_IMAGE:?Set the compiled AIRIS candidate image}
     build: !reset null
+    environment:
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: '2525'
+      SMTP_USERNAME: local-fixture-only
+      SMTP_PASSWORD: local-fixture-only
+      SMTP_USE_TLS: 'false'
     volumes: !reset []
     tmpfs:
       - /app/backend/data

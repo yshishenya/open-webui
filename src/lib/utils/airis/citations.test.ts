@@ -1,18 +1,23 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { writable } from 'svelte/store';
+import { getCitedPassages, getParagraphIds } from '$lib/utils/citations';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
 import { groupCitations, type Citation } from './citations';
+// These citation helpers only read document offsets and identifiers.
+vi.mock('$lib/utils', () => ({}));
+
 const utilitySource = ts.createSourceFile('utils.ts', readFileSync('src/lib/utils/index.ts', 'utf8'), ts.ScriptTarget.Latest);
 const urlCheck = utilitySource.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).find(d => d.name.getText(utilitySource) === 'isValidHttpUrl');
 if (!urlCheck?.initializer) throw new Error('Missing URL validator');
 const isValidHttpUrl = runInNewContext(ts.transpileModule(`(${urlCheck.initializer.getText(utilitySource)})`, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText, {URL}) as (url: string) => boolean;
 
-const script = (path: string): string => {
+const script = (path: string, section: 'instance' | 'module' = 'instance', name?: string): string => {
 	const source = readFileSync(`src/lib/components/${path}`, 'utf8');
-	const instance = parse(source).instance;
+	const instance = parse(source)[section];
 	if (!instance) throw new Error('Missing component script');
 	const ast = ts.createSourceFile(
 		'component.ts',
@@ -22,6 +27,9 @@ const script = (path: string): string => {
 	);
 	return ast.statements
 		.filter((s) => !ts.isImportDeclaration(s))
+		.filter((s) => !name || (ts.isVariableStatement(s) &&
+			s.declarationList.declarations.some((d) => d.name.getText(ast) === name)) ||
+			(ts.isLabeledStatement(s) && s.statement.getText(ast).startsWith(name + ' =')))
 		.sort((a, b) => Number(ts.isLabeledStatement(a)) - Number(ts.isLabeledStatement(b)))
 		.map((s) => s.getText(ast).replace(/^export /, ''))
 		.join('\n');
@@ -33,9 +41,14 @@ const run = (code: string, context: Record<string, unknown>): unknown =>
 		}).outputText,
 		context
 	);
+const getNumberedCitations = run(
+	script('chat/Messages/Citations.svelte', 'module') + '\nreturn getNumberedCitations;',
+	{ groupCitations }
+) as (input: unknown) => (Citation & { number: number })[];
+
 const setup = (input: unknown) => {
 	const embed = { set: vi.fn() },
-		showControls = { set: vi.fn() },
+		showTabs = { set: vi.fn() },
 		showEmbeds = { set: vi.fn() };
 	const code = script('chat/Messages/Citations.svelte').replace(
 		/let sources(?:\s*:[^=]+)?\s*=\s*\[\];/,
@@ -45,29 +58,30 @@ const setup = (input: unknown) => {
 		code + '\nreturn {citations, showSourceModal, selected: () => selectedCitation};',
 		{
 			input,
-			groupCitations,
+			getNumberedCitations,
+			getCitedPassages,
+			getParagraphIds,
+			URL,
 			isValidHttpUrl,
 			getContext: () => ({}),
 			console: { log: () => {} },
 			embed,
-			showControls,
+			showTabs,
 			showEmbeds,
-			window: { open: vi.fn() }
+			window: { open: vi.fn(), location: { href: 'https://chat.airis.you/c/chat' } }
 		}
 	) as {
 		citations: Citation[];
 		showSourceModal: (id: string | number) => void;
 		selected: () => Citation | null;
 	};
-	return { ...api, embed, showControls, showEmbeds };
+	return { ...api, embed, showTabs, showEmbeds };
 };
 const labels = (sources: unknown): string[] =>
 	run(
-		script('chat/Messages/ContentRenderer.svelte').replace(
-			'let sources = null;',
-			'let sources = input;'
-		) + '\nreturn sourceIds;',
-		{ input: sources, groupCitations, onDestroy: () => {}, model: null }
+		script('chat/Messages/ContentRenderer.svelte', 'instance', 'getSourceIds') +
+			'\nlet sourceIds; getSourceIds(input, true); return sourceIds;',
+		{ input: sources, getNumberedCitations, citations: writable([]) }
 	) as string[];
 const documents = (
 	citation: Citation | null
@@ -89,6 +103,14 @@ it('two different source ids with the same name keep two matching labels and cli
 	expect(labels(input)).toEqual(['Report', 'Report']);
 	c.showSourceModal(2);
 	expect(c.selected()?.document).toEqual(['Second']);
+});
+
+it('resolves a saved citation number beyond the number of sources in this reply', () => {
+	const input = [{ source: { id: 'file', name: 'Report' }, document: ['Text'], citation_ids: [9] }];
+	const c = setup(input);
+	expect(labels(input)[8]).toBe('Report');
+	c.showSourceModal(9);
+	expect(c.selected()?.id).toBe('file');
 });
 
 it('missing metadata and scores do not borrow the next chunk values', () => {
@@ -130,18 +152,15 @@ it('an empty citation can be opened without running every on undefined', () => {
 });
 
 it('the source button keeps legacy one-based numbers', () => {
-	const source = readFileSync(
-		'src/lib/components/chat/Messages/Markdown/SourceToken.svelte',
-		'utf8'
-	);
-	const expression = source.match(/\{@const identifier = ([^}]+)\}/)?.[1];
-	if (!expression) throw new Error('Missing actual identifier expression');
-	const identifier = run(`return ${expression};`, { token: { ids: [2] }, id: 2 });
 	const c = setup([
 		{ source: { id: 'first' }, document: ['First'] },
 		{ source: { id: 'second' }, document: ['Second'] }
 	]);
-	c.showSourceModal(identifier as number);
+	const [marker] = run(
+		script('chat/Messages/Markdown/SourceToken.svelte', 'instance', 'sources') + '\nreturn sources;',
+		{ token: { ids: [2] }, $citations: c.citations }
+	) as { id: string }[];
+	c.showSourceModal(marker.id);
 	expect(c.selected()?.id).toBe('second');
 });
 
@@ -156,7 +175,7 @@ it('an embedded citation keeps the original query, hash and full source identifi
 	const value = c.embed.set.mock.calls[0]?.[0];
 	expect(value.sourceId).toBe('1#chunk');
 	const url = run(
-		script('chat/ChatControls/Embeds.svelte') +
+		script('chat/Tabs/Embeds.svelte', 'instance', 'getSrcUrl') +
 			'\nreturn getSrcUrl(input.url, input.chatId, input.messageId, input.sourceId);',
 		{
 			input: value,
@@ -167,6 +186,7 @@ it('an embedded citation keeps the original query, hash and full source identifi
 	) as string;
 	const parsed = new URL(url, 'https://chat.airis.you');
 	expect(parsed.searchParams.get('source_id')).toBe('1#chunk');
+	expect(parsed.searchParams.get('mode')).toBe('view');
 	expect(parsed.hash).toBe('#section');
 });
 

@@ -10,7 +10,6 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from open_webui.internal.db import Base
 from open_webui.models import email_preferences as prefs
 from open_webui.models import email_verification as verification
 from open_webui.models.auths import Auth
@@ -69,7 +68,13 @@ async def database(
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     for module in [social, verification]:
         monkeypatch.setattr(module, 'get_async_db_context', prefs.get_async_db_context)
+    async with queue_database() as session:
+        await session.run_sync(lambda sync: EmailVerificationToken.__table__.create(sync.bind, checkfirst=True))
+        await session.commit()
     yield queue_database
+    async with queue_database() as session:
+        await session.run_sync(lambda sync: EmailVerificationToken.__table__.drop(sync.bind))
+        await session.commit()
 
 
 @pytest.mark.parametrize(
@@ -130,26 +135,21 @@ async def test_credential_repair_keeps_identity_and_never_reactivates(
 
 
 @pytest.mark.asyncio
-async def test_new_social_address_requests_proof_once_and_does_not_verify_or_opt_in(
+async def test_password_address_requests_proof_once(
     database: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with database() as session:
-        await session.run_sync(
-            lambda sync: Base.metadata.create_all(sync.bind, tables=[EmailVerificationToken.__table__])
-        )
         await session.execute(update(User).where(User.id == '1').values(email_verified=False))
         await session.commit()
         user = await Users.get_user_by_id('1', db=session)
         monkeypatch.setattr(email.email_service, 'is_configured', lambda: True)
         sender = AsyncMock(return_value=True)
         monkeypatch.setattr(email.email_service, 'send_verification_email', sender)
-        await social.verify_social_address(user, session)
-        await social.verify_social_address(user, session)
+        await social.ensure_verification_link(user, session)
+        await social.ensure_verification_link(user, session)
         assert sender.await_count == 1
         assert not (await session.get(User, '1', populate_existing=True)).email_verified
         assert await session.scalar(select(func.count()).select_from(EmailVerificationToken)) == 1
-        await session.commit()
-        await session.run_sync(lambda sync: EmailVerificationToken.__table__.drop(sync.bind))
 
 
 @pytest.mark.asyncio
@@ -192,13 +192,16 @@ async def test_vk_id_ignores_browser_claims_and_creates_auth_without_verifying_e
         result = await vk.vkid_callback(request, Response(), claims, db=session)
         assert result['user']['email'] == 'provider@airis.you'
         user = await Users.get_user_by_oauth_sub('vk', '900', db=session)
-        assert user.id == result['user']['id'] and not user.email_verified
+        assert user.id == result['user']['id'] and user.email_verified
         assert (await session.get(Auth, user.id)).active
         repeated = await vk.vkid_callback(request, Response(), claims, db=session)
         assert repeated['user']['id'] == user.id
         assert await session.scalar(select(func.count()).select_from(User)) == 3
+        await session.execute(update(User).where(User.id == user.id).values(email_verified=False))
+        await session.commit()
         for partial in [
             {'user_id': '900'},
+            {'user_id': '900', 'email': 'changed@airis.you'},
             {'user_id': 900, 'email': None, 'first_name': None, 'last_name': None, 'avatar': None},
             {'user_id': '900', 'email': 'invalid-address', 'avatar': 123},
         ]:
@@ -207,6 +210,7 @@ async def test_vk_id_ignores_browser_claims_and_creates_auth_without_verifying_e
             repeated = await vk.vkid_callback(request, cookie_response, claims, db=session)
             assert repeated['user']['id'] == user.id and repeated['user']['email'] == 'provider@airis.you'
             assert 'token=' in cookie_response.headers['set-cookie']
+            assert not (await session.get(User, user.id, populate_existing=True)).email_verified
         await session.execute(update(Auth).where(Auth.id == user.id).values(active=False))
         await session.commit()
         with pytest.raises(HTTPException) as blocked:
@@ -340,12 +344,16 @@ async def test_shared_yandex_signup_collision_and_disabled_login(
         first = await manager.handle_callback(request, 'yandex', Response(), db=session)
         assert 'error=' not in first.headers['location']
         user = await Users.get_user_by_oauth_sub('yandex', 'yandex-900', db=session)
-        assert user and not user.email_verified and (await session.get(Auth, user.id)).active
+        assert user and user.email_verified and (await session.get(Auth, user.id)).active
+        await session.execute(update(User).where(User.id == user.id).values(email_verified=False))
+        await session.commit()
+        data['default_email'] = 'changed@airis.you'
         repeated = await manager.handle_callback(request, 'yandex', Response(), db=session)
         assert 'error=' not in repeated.headers['location']
         assert signin.await_count == 2
         assert signin.await_args.kwargs['source'] == 'oauth'
         assert signin.await_args.kwargs['provider'] == 'yandex'
+        assert not (await session.get(User, user.id, populate_existing=True)).email_verified
         assert await session.scalar(select(func.count()).select_from(User)) == 3
         data['id'] = 'yandex-901'
         data['default_email'] = 'person1@airis.you'

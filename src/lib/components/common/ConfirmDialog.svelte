@@ -62,9 +62,9 @@
 		previous.isConnected ? previous : (returnFocusTarget ?? previous);
 
 	let previousOverflow: string | null = null;
-	const restoreOverflow = () => {
+	const restoreOverflow = (fallback = '') => {
 		if (previousOverflow !== null) {
-			document.body.style.overflow = previousOverflow;
+			document.body.style.overflow = previousOverflow || fallback;
 			previousOverflow = null;
 		}
 	};
@@ -137,7 +137,7 @@
 
 	onDestroy(() => {
 		show = false;
-		restoreOverflow();
+		restoreOverflow('unset');
 		window.removeEventListener('keydown', handleKeyDown);
 		window.removeEventListener('focusin', handleFocusOutside, true);
 		if (focusTrap) {

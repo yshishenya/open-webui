@@ -32,7 +32,7 @@ for (const form of ['account', 'administrator'] as const) {
 			await page.goto('/admin/users');
 			await page
 				.getByRole('row')
-				.filter({ hasText: 'admin@example.com' })
+				.filter({ hasText: 'fullpaths-ordinary-admin@airis.you' })
 				.getByRole('button', { name: 'Edit User', exact: true })
 				.click();
 			await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(

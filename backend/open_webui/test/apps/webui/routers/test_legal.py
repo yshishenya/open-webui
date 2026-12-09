@@ -26,7 +26,7 @@ class TestLegal(AbstractPostgresTest):
         }
         versions = {doc["key"]: doc["version"] for doc in payload["docs"]}
         assert versions == {
-            "terms_offer": "2026-02-05",
+            "terms_offer": "2026-12-09",
             "privacy_policy": "2026-08-23",
             "personal_data_consent": "2026-08-23",
         }

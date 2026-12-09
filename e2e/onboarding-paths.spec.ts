@@ -503,9 +503,9 @@ test('email confirmation opens a persistent session without a password, once', a
 			product_emails_opt_in: false
 		}
 	});
-	expect(registered.ok()).toBe(true);
+	expect(registered.status()).toBe(202);
 	const account = await registered.json();
-	expect(account.role).toBe('user');
+	expect(account.verification_required).toBe(true);
 	const captured = await state(request, email);
 	const link = captured.mail
 		.flatMap((mail) => mail.text.match(/https?:\/\/[^\s<>]+/g) || [])

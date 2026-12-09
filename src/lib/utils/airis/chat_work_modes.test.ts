@@ -1,56 +1,42 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import { parse } from 'svelte/compiler';
-import ts from 'typescript';
-import { expect, it, vi } from 'vitest';
+import { get, writable } from 'svelte/store';
+import { afterEach, expect, it, vi } from 'vitest';
+import { updateChatById } from '$lib/apis/chats';
+import { selectMachine } from '$lib/utils/machines';
 
-it('switches Work to Chat, disables direct execution, and keeps Work selected on repeat', async () => {
-	const source = readFileSync('src/lib/components/chat/MessageInput/TerminalMenu.svelte', 'utf8');
-	const script = parse(source).instance;
-	if (!script) throw new Error('Missing selector script');
-	const parsed = ts.createSourceFile(
-		'selector.ts',
-		source.slice(script.content.start, script.content.end),
-		ts.ScriptTarget.Latest,
-		true
-	);
-	const body = parsed.statements
-		.filter(
-			(statement) =>
-				ts.isVariableStatement(statement) &&
-				statement.declarationList.declarations.some((declaration) =>
-					['selectSystem', 'refreshTerminalServersStore'].includes(declaration.name.getText(parsed))
-				)
-		)
-		.map((statement) => statement.getText(parsed))
-		.join('\n');
-	const context = {
-		$selectedTerminalId: 'direct',
-		window: { matchMedia: () => ({ matches: true }) },
-		showControls: { set: vi.fn() },
-		$settings: { terminalServers: [{ url: 'https://fixture.invalid', enabled: true }] },
-		$terminalServers: [{ id: 'personal', name: 'Work' }, { url: 'https://fixture.invalid' }],
-		selectedTerminalId: { set: vi.fn() },
-		settings: { set: vi.fn() },
-		terminalServers: { set: vi.fn() },
-		getToolServersData: vi.fn(),
-		show: true
-	};
-	const select = runInNewContext(
-		ts.transpile(`${body}\nselectSystem`, { target: ts.ScriptTarget.ES2022 }),
-		context
-	) as (terminal: { id: string } | null) => Promise<void>;
-	await select(null);
-	expect(context.selectedTerminalId.set).toHaveBeenLastCalledWith(null);
-	expect(context.settings.set).toHaveBeenLastCalledWith({
-		terminalServers: [{ url: 'https://fixture.invalid', enabled: false }]
+vi.mock('$lib/apis/chats', () => ({ updateChatById: vi.fn().mockResolvedValue({}) }));
+vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn() } }));
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.clearAllMocks();
+});
+
+it('selects a machine for a saved chat and clears the machine and working directory on deselection', () => {
+	const selected = writable<string | null>(null);
+	const storage = { token: 'fixture', selectedMachineId: '' };
+	vi.stubGlobal('localStorage', storage);
+
+	selectMachine(selected, 'personal', 'chat-1');
+	expect(get(selected)).toBe('personal');
+	expect(storage.selectedMachineId).toBe('personal');
+	expect(updateChatById).toHaveBeenLastCalledWith('fixture', 'chat-1', {
+		machine_id: 'personal', working_directory: ''
 	});
-	expect(context.terminalServers.set).toHaveBeenLastCalledWith([{ id: 'personal', name: 'Work' }]);
-	expect(context.getToolServersData).not.toHaveBeenCalled();
-	expect(context.show).toBe(false);
-	context.$settings.terminalServers = [];
-	context.$selectedTerminalId = 'personal';
-	await select({ id: 'personal' });
-	expect(context.selectedTerminalId.set).toHaveBeenLastCalledWith('personal');
+
+	selectMachine(selected, null, 'chat-1');
+	expect(get(selected)).toBeNull();
+	expect(storage).not.toHaveProperty('selectedMachineId');
+	expect(updateChatById).toHaveBeenLastCalledWith('fixture', 'chat-1', {
+		machine_id: null, working_directory: ''
+	});
+});
+
+it.each([null, 'temporary:fixture'])('keeps machine selection local for %s', (chatId) => {
+	const selected = writable<string | null>(null);
+	vi.stubGlobal('localStorage', {});
+	selectMachine(selected, 'personal', chatId);
+	expect(get(selected)).toBe('personal');
+	expect(localStorage.selectedMachineId).toBe('personal');
+	expect(updateChatById).not.toHaveBeenCalled();
 });

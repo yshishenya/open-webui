@@ -130,34 +130,34 @@
 			return;
 		}
 
-		if (citation.source?.embed_url) {
-			const embedUrl = citation.source.embed_url;
-			// The embed panel renders anything it cannot read as a URL as raw HTML
-			if (typeof embedUrl === 'string' && (isValidHttpUrl(embedUrl) || embedUrl.startsWith('/'))) {
-				if (readOnly) {
-					// Open in new tab if readOnly
-					window.open(embedUrl, '_blank', 'noopener,noreferrer');
-					return;
-				} else {
-					showTabs.set(true);
-					showEmbeds.set(true);
-					embed.set({
-						url: embedUrl,
-						title: citation.source?.name || 'Embedded Content',
-						source: citation,
-						chatId: chatId,
-						messageId: id,
-						sourceId: String(sourceId)
-					});
-				}
-			} else {
+		const embedUrl = citation.source.embed_url;
+		if (typeof embedUrl === 'string' && (isValidHttpUrl(embedUrl) || embedUrl.startsWith('/'))) {
+			let url: URL;
+			try {
+				url = new URL(embedUrl, window.location.href);
+			} catch {
 				selectedCitation = citation;
 				showCitationModal = true;
+				return;
 			}
-		} else {
-			selectedCitation = citation;
-			showCitationModal = true;
+			if (readOnly) {
+				window.open(url.href, '_blank', 'noopener,noreferrer');
+			} else {
+				showTabs.set(true);
+				showEmbeds.set(true);
+				embed.set({
+					url: url.href,
+					title: citation.source.name || 'Embedded Content',
+					source: citation,
+					chatId,
+					messageId: id,
+					sourceId: String(sourceId)
+				});
+			}
+			return;
 		}
+		selectedCitation = citation;
+		showCitationModal = true;
 	};
 
 	// Passages read rather than searched for have no distance

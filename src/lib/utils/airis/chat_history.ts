@@ -1,5 +1,3 @@
-import type { ComponentProps } from 'svelte';
-import type SubagentResultRow from '$lib/components/chat/Messages/SubagentResultRow.svelte';
 import type { OutputItem } from '$lib/components/chat/Messages/structuredOutput';
 
 export type ChatAttachment = Record<string, unknown> & {
@@ -73,7 +71,20 @@ export type ChatHistoryMessage = {
 	user_id?: string;
 	bridgeStopping?: boolean;
 	bridgeCancelled?: boolean;
-	meta?: ComponentProps<typeof SubagentResultRow>['result'] & { internal?: boolean; type?: string; voice?: ChatVoiceMetadata; task_id?: string };
+	meta?: {
+		internal?: boolean;
+		type?: string;
+		status?: string;
+		voice?: ChatVoiceMetadata;
+		task_id?: string;
+		run_id?: string;
+		response_started_at?: number;
+		response_ended_at?: number;
+		delegation_id?: string;
+		delegation_ids?: string[];
+		subagent_chat_id?: string;
+		subagent_chat_ids?: string[];
+	};
 	content?: string;
 	timestamp?: number;
 	model?: string;

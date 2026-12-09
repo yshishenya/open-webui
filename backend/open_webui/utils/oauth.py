@@ -2028,7 +2028,7 @@ class OAuthManager(OAuthSessionRefresher):
 
             email = await _read_login_email(auth_config, provider, sub, token, user_data)
 
-            from open_webui.utils.airis.social_account import require_active_social_account, verify_social_address
+            from open_webui.utils.airis.social_account import require_active_social_account
 
             # Check if the user exists
             user = await Users.get_user_by_oauth_sub(provider, sub, db=db)
@@ -2176,9 +2176,10 @@ class OAuthManager(OAuthSessionRefresher):
                         detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
                     )
 
-            await require_active_social_account(user, db)
-            if provider == 'yandex':
-                await verify_social_address(user, db)
+            provider_email = user_data.get('email') if provider == 'yandex' else None
+            await require_active_social_account(
+                user, db, provider_email=provider_email if isinstance(provider_email, str) else None
+            )
 
             if auth_config.ENABLE_OAUTH_GROUP_MANAGEMENT:
                 await self.update_user_groups(
