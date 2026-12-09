@@ -63,6 +63,7 @@ function setup() {
 		editedFiles: [] as ChatHistoryMessage['files'],
 		fileIdx: 0,
 		messageEditTextAreaElement: area,
+		editButtonElement: { focus: vi.fn() },
 		editScrollContainer: { scrollTop: 11 },
 		tick: vi.fn().mockResolvedValue(undefined),
 		document: { getElementById: vi.fn().mockReturnValue(outer) },
@@ -80,7 +81,7 @@ function setup() {
 	context.message = expression<ChatHistoryMessage>(initializer('message'), context);
 	const handlers = {
 		begin: expression<() => Promise<void>>(initializer('editMessageHandler'), context),
-		cancel: expression<() => void>(initializer('cancelEditMessage'), context),
+		cancel: expression<() => Promise<void>>(initializer('cancelEditMessage'), context),
 		confirm: expression<(submit?: boolean) => Promise<void>>(
 			initializer('editMessageConfirmHandler'),
 			context
@@ -120,7 +121,8 @@ it.each([0, 1])(
 		await s.begin();
 		await s.remove(index);
 		expect(s.context.editedFiles?.map((f) => f.id)).toEqual(['file']);
-		s.cancel();
+		await s.cancel();
+		expect(s.context.editButtonElement.focus).toHaveBeenCalledOnce();
 		expect(s.context.message).toEqual(before);
 		expect(s.original).toEqual(before);
 		expect(s.context.edit).toBe(false);

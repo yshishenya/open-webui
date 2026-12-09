@@ -51,7 +51,6 @@
 		promise: Promise<KokoroTTS | null>;
 	} | null = null;
 	let voice = '';
-	let getVoicesLoop: ReturnType<typeof setInterval> | undefined;
 
 	// Audio speed control
 	let playbackRate = 1;

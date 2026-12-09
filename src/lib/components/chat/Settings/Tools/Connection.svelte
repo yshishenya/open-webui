@@ -24,7 +24,6 @@
 	export let onSubmit: ToolConnectionSave = () => {};
 
 	export let connection: ToolServerConnection;
-	export let direct = false;
 
 	let showConfigModal = false;
 	let saving = false;

@@ -91,9 +91,7 @@
 	export let showSkillsButton = true;
 
 	export let onShowValves: (item: { type: 'tool' | 'function'; id: string }) => void;
-	export let onClose: () => void | Promise<void> = () => {};
 	export let onWebSearchToggle: (enabled: boolean) => void = () => {};
-	export let closeOnOutsideClick = true;
 
 	export let show = false;
 	export let tab = '';

@@ -232,7 +232,6 @@
 
 	let loadingSpeech = false;
 	let speakAbort: AbortController | null = null;
-	let getVoicesLoop: ReturnType<typeof setInterval> | undefined;
 
 	let showRateComment = false;
 

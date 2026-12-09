@@ -4213,7 +4213,7 @@
 		return false;
 	};
 
-	const scrollToBottom = async (behavior: ScrollBehavior = 'auto') => {
+	const scrollToBottom = async (behavior: 'auto' | 'instant' | 'smooth' = 'auto') => {
 		await tick();
 		if (messagesContainerElement) {
 			messagesContainerElement.scrollTo({

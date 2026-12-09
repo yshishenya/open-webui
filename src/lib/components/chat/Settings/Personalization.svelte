@@ -43,14 +43,6 @@
 	let query = '';
 	let memoryListElement: HTMLElement;
 
-	type Memory = {
-		id: string;
-		content: string;
-		type?: string;
-		path?: string;
-		folder_id?: string | null;
-		updated_at?: number;
-	};
 	$: folderNames = new Map(
 		($folders as { id: string; name: string }[]).map((folder) => [folder.id, folder.name])
 	);
