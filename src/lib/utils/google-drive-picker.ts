@@ -6,6 +6,7 @@ interface GoogleDocsView {
 	setMimeTypes(types: string): GoogleDocsView;
 }
 interface GooglePickerBuilder {
+	setMaxItems(count: number): GooglePickerBuilder;
 	setAppId(appId: string): GooglePickerBuilder;
 	enableFeature(feature: string): GooglePickerBuilder;
 	addView(view: GoogleDocsView): GooglePickerBuilder;
@@ -21,7 +22,7 @@ export type GoogleDriveSdk = {
 			initTokenClient(options: {
 				client_id: string;
 				scope: string;
-				callback: (response: { access_token?: string }) => void;
+				callback: (response: { access_token?: string; expires_in?: number }) => void;
 				error_callback: (error: { message?: string }) => void;
 			}): { requestAccessToken(): void };
 		};
@@ -69,6 +70,7 @@ const validateCredentials = () => {
 
 let oauthToken: string | null = null;
 let initialized = false;
+let oauthTokenExpiresAt = 0;
 
 export const loadGoogleDriveApi = () => {
 	return new Promise((resolve, reject) => {
@@ -107,14 +109,15 @@ export const loadGoogleAuthApi = () => {
 };
 
 export const getAuthToken = async (): Promise<string> => {
-	if (!oauthToken) {
+	if (!oauthToken || Date.now() >= oauthTokenExpiresAt) {
 		return new Promise<string>((resolve, reject) => {
 			const tokenClient = google.accounts.oauth2.initTokenClient({
 				client_id: CLIENT_ID,
 				scope: SCOPE.join(' '),
-				callback: (response: { access_token?: string }) => {
+				callback: (response: { access_token?: string; expires_in?: number }) => {
 					if (response.access_token) {
 						oauthToken = response.access_token;
+					oauthTokenExpiresAt = Date.now() + ((response.expires_in ?? 3600) - 60) * 1000;
 						resolve(oauthToken);
 					} else {
 						reject(new Error('Failed to get access token'));
@@ -147,7 +150,82 @@ export type GoogleDriveFile = {
 	headers: { Authorization: string; Accept: string };
 };
 
-export const createPicker = async (): Promise<GoogleDriveFile | null> => {
+type GoogleDriveSelection = { files: File[]; errors: string[] };
+
+async function downloadFile(doc: unknown, token: string): Promise<GoogleDriveFile> {
+	if (typeof doc !== 'object' || doc === null)
+		throw new Error('Required file details missing');
+	const details = doc as Record<string, unknown>;
+	const fileId = details[google.picker.Document.ID];
+	const fileName = details[google.picker.Document.NAME];
+
+	if (
+		typeof fileId !== 'string' ||
+		!fileId ||
+		typeof fileName !== 'string' ||
+		!fileName
+	) {
+		throw new Error('Required file details missing');
+	}
+
+	// Construct download URL based on MIME type
+	const mimeType = details[google.picker.Document.MIME_TYPE];
+	if (typeof mimeType !== 'string') throw new Error('Required file MIME type missing');
+
+	let downloadUrl;
+	let exportFormat;
+
+	if (mimeType.includes('google-apps')) {
+		// Handle Google Workspace files
+		if (mimeType.includes('document')) {
+			exportFormat = 'text/plain';
+		} else if (mimeType.includes('spreadsheet')) {
+			exportFormat = 'text/csv';
+		} else if (mimeType.includes('presentation')) {
+			exportFormat = 'text/plain';
+		} else {
+			exportFormat = 'application/pdf';
+		}
+		downloadUrl = `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=${encodeURIComponent(exportFormat)}`;
+	} else {
+		// Regular files use direct download URL
+		downloadUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
+	}
+	// Create a Blob from the file download
+	const response = await fetch(downloadUrl, {
+		headers: {
+			Authorization: `Bearer ${token}`,
+			Accept: '*/*'
+		}
+	});
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		console.error('Download failed:', {
+			status: response.status,
+			statusText: response.statusText,
+			error: errorText
+		});
+		throw new Error(`Failed to download file (${response.status}): ${errorText}`);
+	}
+
+	const blob = await response.blob();
+	return {
+		id: fileId,
+		name: fileName,
+		url: downloadUrl,
+		blob: blob,
+		headers: {
+			Authorization: `Bearer ${token}`,
+			Accept: '*/*'
+		}
+	};
+}
+
+export function createPicker(): Promise<GoogleDriveFile | null>;
+export function createPicker(maxCount: number | undefined): Promise<GoogleDriveSelection | null>;
+export async function createPicker(maxCount?: number): Promise<GoogleDriveFile | GoogleDriveSelection | null> {
+	const multiple = arguments.length > 0;
 	try {
 		console.log('Initializing Google Drive Picker...');
 		await initialize();
@@ -159,7 +237,7 @@ export const createPicker = async (): Promise<GoogleDriveFile | null> => {
 		}
 		console.log('Auth token obtained successfully');
 
-		return await new Promise<GoogleDriveFile | null>((resolve, reject) => {
+		return await new Promise<GoogleDriveFile | GoogleDriveSelection | null>((resolve, reject) => {
 			const picker = new google.picker.PickerBuilder()
 				.enableFeature(google.picker.Feature.NAV_HIDDEN)
 				.enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
@@ -176,7 +254,7 @@ export const createPicker = async (): Promise<GoogleDriveFile | null> => {
 				.setDeveloperKey(API_KEY)
 				// drive.file only grants access to picked files when the picker knows the project number
 				.setAppId(CLIENT_ID.split('-')[0])
-				.setCallback(async (data: any) => {
+				.setCallback(async (data) => {
 					if (data[google.picker.Response.ACTION] === google.picker.Action.PICKED) {
 						try {
 							const documents = data[google.picker.Response.DOCUMENTS];
@@ -184,87 +262,33 @@ export const createPicker = async (): Promise<GoogleDriveFile | null> => {
 								reject(new Error('Required file details missing'));
 								return;
 							}
-							const doc: unknown = documents[0];
-							if (typeof doc !== 'object' || doc === null)
-								throw new Error('Required file details missing');
-							const details = doc as Record<string, unknown>;
-							const fileId = details[google.picker.Document.ID];
-							const fileName = details[google.picker.Document.NAME];
-
-							if (
-								typeof fileId !== 'string' ||
-								!fileId ||
-								typeof fileName !== 'string' ||
-								!fileName
-							) {
-								throw new Error('Required file details missing');
+							if (!multiple) {
+								resolve(await downloadFile(documents[0], token));
+								return;
 							}
-
-							// Construct download URL based on MIME type
-							const mimeType = details[google.picker.Document.MIME_TYPE];
-							if (typeof mimeType !== 'string') throw new Error('Required file MIME type missing');
-
-							let downloadUrl;
-							let exportFormat;
-
-							if (mimeType.includes('google-apps')) {
-								// Handle Google Workspace files
-								if (mimeType.includes('document')) {
-									exportFormat = 'text/plain';
-								} else if (mimeType.includes('spreadsheet')) {
-									exportFormat = 'text/csv';
-								} else if (mimeType.includes('presentation')) {
-									exportFormat = 'text/plain';
-								} else {
-									exportFormat = 'application/pdf';
+							const files: File[] = [];
+							const errors: string[] = [];
+							for (const doc of documents) {
+								try {
+									const { blob, name } = await downloadFile(doc, token);
+									files.push(new File([blob], name, { type: blob.type }));
+								} catch (error) {
+									errors.push(error instanceof Error ? error.message : String(error));
 								}
-								downloadUrl = `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=${encodeURIComponent(exportFormat)}`;
-							} else {
-								// Regular files use direct download URL
-								downloadUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
 							}
-							// Create a Blob from the file download
-							const response = await fetch(downloadUrl, {
-								headers: {
-									Authorization: `Bearer ${token}`,
-									Accept: '*/*'
-								}
-							});
-
-							if (!response.ok) {
-								const errorText = await response.text();
-								console.error('Download failed:', {
-									status: response.status,
-									statusText: response.statusText,
-									error: errorText
-								});
-								throw new Error(`Failed to download file (${response.status}): ${errorText}`);
-							}
-
-							const blob = await response.blob();
-							const result = {
-								id: fileId,
-								name: fileName,
-								url: downloadUrl,
-								blob: blob,
-								headers: {
-									Authorization: `Bearer ${token}`,
-									Accept: '*/*'
-								}
-							};
-							resolve(result);
+							resolve({ files, errors });
 						} catch (error) {
 							reject(error);
 						}
 					} else if (data[google.picker.Response.ACTION] === google.picker.Action.CANCEL) {
 						resolve(null);
 					}
-				})
-				.build();
-			picker.setVisible(true);
+				});
+			if (maxCount) picker.setMaxItems(maxCount);
+			picker.build().setVisible(true);
 		});
 	} catch (error) {
 		console.error('Google Drive Picker error:', error);
 		throw error;
 	}
-};
+}

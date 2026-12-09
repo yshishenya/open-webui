@@ -5,18 +5,21 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from typing import Optional
 
-from open_webui.internal.db import Base, get_async_db_context
+log = logging.getLogger(__name__)
+
+from open_webui.models.notifications import emit_changes
+from open_webui.models.comments import delete_resource_comments
+from open_webui.internal.db import Base, JSONField, get_async_db_context
 from open_webui.models.access_grants import AccessGrantModel, AccessGrants
 from open_webui.models.groups import Groups
 from open_webui.models.prompt_history import PromptHistories
 from open_webui.models.users import User, UserModel, UserResponse, Users
 from open_webui.utils.misc import json_text_variants
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import JSON, BigInteger, Boolean, Column, String, Text, cast, func, or_, select, text
+from sqlalchemy import JSON, BigInteger, Boolean, Column, String, Text, cast, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
-log = logging.getLogger(__name__)
 
 
 class Prompt(Base):  # versioned template
@@ -56,9 +59,8 @@ class PromptModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)  # allows ORM model binding
 
 
-# --- form / schema definitions ---
+# Form / schema definitions
 # Forms
-####################
 
 
 class PromptUserResponse(PromptModel):
@@ -193,7 +195,7 @@ class PromptsTable:
             if match is None:
                 return
             return await self._to_prompt_model(match, db=session)
-        # --- context manager always returns above ---
+        # Context manager always returns above
         return
 
     async def get_prompts(self, db: AsyncSession | None = None) -> list[PromptUserResponse]:
@@ -379,6 +381,8 @@ class PromptsTable:
                     query = query.order_by(Prompt.updated_at.desc())
             else:
                 query = query.order_by(Prompt.updated_at.desc())
+
+            query = query.order_by(Prompt.id)
 
             # Count BEFORE pagination
             count_result = await session.execute(select(func.count()).select_from(query.subquery()))
@@ -643,8 +647,10 @@ class PromptsTable:
                     await PromptHistories.delete_history_by_prompt_id(prompt.id, db=session)
                     await AccessGrants.revoke_all_access('prompt', prompt.id, db=session)
 
+                    recipients = await delete_resource_comments('prompt', [prompt.id], db=session)
                     await session.delete(prompt)
                     await session.commit()
+                    await emit_changes(recipients)
                     return True
                 return False
         except Exception:
@@ -660,8 +666,10 @@ class PromptsTable:
                     await PromptHistories.delete_history_by_prompt_id(prompt.id, db=session)
                     await AccessGrants.revoke_all_access('prompt', prompt.id, db=session)
 
+                    recipients = await delete_resource_comments('prompt', [prompt.id], db=session)
                     await session.delete(prompt)
                     await session.commit()
+                    await emit_changes(recipients)
                     return True
                 return False
         except Exception as err:

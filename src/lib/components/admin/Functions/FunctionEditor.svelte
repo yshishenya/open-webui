@@ -1,7 +1,8 @@
 <script lang="ts">
+
 	import { getContext, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate } from '$app/navigation';
 	import VersionDiff from '$lib/components/workspace/common/VersionDiff.svelte';
 	import FunctionHistory from './FunctionHistory.svelte';
 	import { getFunctionHistoryDiff, type FunctionRecord, type FunctionMeta, type FunctionHistoryEntry, type FunctionSnapshot, type FunctionHistoryDiff } from '$lib/apis/functions';
@@ -38,6 +39,7 @@
 	export let id = '';
 	export let version_id: string | null = null;
 	export let onProduction: (resource: FunctionRecord) => Promise<void> = async () => {};
+	export let onBack: () => void = () => {};
 	let selected: (FunctionHistoryEntry & {snapshot: FunctionSnapshot}) | null = null;
 	let selecting = false;
 	let promoting = false;
@@ -112,6 +114,11 @@
 	let savedDraft = draftSnapshot(id, name, meta, content);
 	$: draft = draftSnapshot(id, name, meta, _content);
 	$: changed = draft !== savedDraft;
+	$: dirty = changed || !!commitMessage;
+	const canLeave = () => !dirty || loading || window.confirm($i18n.t('Discard unsaved changes?'));
+	beforeNavigate(({ cancel }) => {
+		if (!canLeave()) cancel();
+	});
 
 	$: _content = content;
 
@@ -158,7 +165,7 @@ class Filter:
         self.valves = self.Valves()
         pass
 
-    def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         # Modify the request body or validate it before processing by the chat completion API.
         # This function is the pre-processor for the API where various checks on the input can be performed.
         # It can also modify the request before sending it to the API.
@@ -177,7 +184,7 @@ class Filter:
 
         return body
 
-    def request(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def request(self, body: dict, __user__: Optional[dict] = None) -> dict:
         # Modify the request body before each model/provider call.
         print(f"request:{__name__}")
         print(f"request:body:{body}")
@@ -185,7 +192,7 @@ class Filter:
 
         return body
 
-    def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         # Modify or analyze the response body after processing by the API.
         # This function is the post-processor for the API, which can be used to modify the response
         # or perform additional checks and analytics.
@@ -307,10 +314,10 @@ class Event:
 		<div class="flex shrink-0 items-center justify-between gap-2">
 			<div class="flex min-w-0 items-center gap-3">
 				<button
-					class="flex h-6 w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-md text-xs text-gray-400 transition-colors duration-75 hover:text-gray-700 dark:text-gray-600 dark:hover:text-gray-300"
+					class="flex h-6 w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-md text-xs text-base-400 transition-colors duration-75 hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
 					type="button"
 					on:click={() => {
-						goto('/admin/functions');
+						if (canLeave()) onBack();
 					}}
 				>
 					<ChevronLeft className="size-3" strokeWidth="2" />
@@ -323,13 +330,13 @@ class Event:
 						bind:selected
 						bind:selecting
 						bind:promoting
-						dirty={changed || !!commitMessage}
+						{dirty}
 						disabled={loading}
 						onProduction={productionHandler}
 					/>
 				{/if}
 			</div>
-			<div class="flex shrink-0 items-center gap-1 pr-0.5">
+			<div class="flex shrink-0 items-center gap-1 pe-0.5">
 				<LanguageModeSelect
 					bind:value={locale}
 					translatedLocales={Object.keys(
@@ -364,7 +371,7 @@ class Event:
 					{/if}
 				</Tooltip>
 
-				<div class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-gray-500">
+				<div class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-base-500">
 					{#if edit}
 						<div class="shrink-0 truncate font-mono" title={id}>
 							{id}
@@ -376,7 +383,7 @@ class Event:
 							placement="top-start"
 						>
 							<input
-								class="w-full bg-transparent font-mono outline-hidden disabled:text-gray-500"
+								class="w-full bg-transparent font-mono outline-hidden disabled:text-base-500"
 								type="text"
 								placeholder={$i18n.t('Function ID')}
 								aria-label={$i18n.t('Function ID')}
@@ -421,7 +428,7 @@ class Event:
 			<div class="flex shrink-0 items-center gap-1">
 				{#if !edit}
 					<select
-						class="h-7 rounded-lg border border-gray-100 bg-transparent px-2 text-xs outline-hidden dark:border-gray-800"
+						class="h-7 rounded-lg border border-base-100 bg-transparent px-2 text-xs outline-hidden dark:border-base-800"
 						bind:value={starterType}
 						on:change={(event) => selectStarterType(event.currentTarget.value)}
 						aria-label={$i18n.t('Function starter')}
@@ -519,23 +526,16 @@ class Event:
 			</div>
 		</div>
 
-		<div class="shrink-0 py-2 text-xs text-gray-500">
-			<div class="flex items-center justify-between gap-3">
-				<Tooltip
-					className="min-w-0 flex-1"
-					content={warning}
-					allowHTML={false}
-					placement="top-start"
-				>
-					<div class="truncate">{warning}</div>
-				</Tooltip>
+		<div class="shrink-0 py-2 text-xs text-base-500">
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+				<div class="min-w-[min(14rem,100%)] flex-1">{warning}</div>
 
-				<div class="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-3">
+				<div class="ms-auto flex min-w-0 max-w-full shrink-0 items-center gap-3">
 					{#if selected}
 						{#if !comparison}
 							<button
 								type="button"
-								class="flex h-7 shrink-0 items-center gap-1.5 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+								class="flex h-7 shrink-0 items-center gap-1.5 text-xs text-base-500 hover:text-base-900 dark:hover:text-base-100"
 								disabled={comparing || promoting || selecting}
 								on:click={compareToCurrent}
 							>
@@ -544,7 +544,7 @@ class Event:
 						{/if}
 						<button
 							type="button"
-							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-gray-900 px-2.5 text-xs text-white disabled:opacity-60 dark:bg-gray-100 dark:text-gray-900"
+							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs text-base-0 disabled:opacity-60 dark:bg-base-100 dark:text-base-900"
 							disabled={promoting || selecting}
 							on:click={() => historyControl?.requestPromotion()}
 						>
@@ -552,14 +552,14 @@ class Event:
 						</button>
 					{:else}
 						<input
-							class="w-32 min-w-0 flex-1 border-0 bg-transparent text-xs outline-hidden placeholder:text-gray-400"
+							class="w-32 min-w-0 flex-1 border-0 bg-transparent text-xs outline-hidden placeholder:text-base-400"
 							aria-label={$i18n.t('Describe this change')}
 							placeholder={$i18n.t('Describe this change')}
 							bind:value={commitMessage}
 							disabled={loading}
 						/>
 						<button
-							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-gray-900 px-2.5 text-xs text-white transition hover:bg-black disabled:opacity-60 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white"
+							class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0"
 							type="submit"
 							disabled={loading || selecting || promoting || (edit && !changed)}
 						>
@@ -581,11 +581,11 @@ class Event:
 		submitHandler();
 	}}
 >
-	<div class="text-sm text-gray-500">
+	<div class="text-sm text-base-500">
 		<div class=" bg-yellow-500/20 text-yellow-700 dark:text-yellow-200 rounded-lg px-4 py-3">
 			<div>{$i18n.t('Please carefully review the following warnings:')}</div>
 
-			<ul class=" mt-1 list-disc pl-4 text-xs">
+			<ul class=" mt-1 list-disc ps-4 text-xs">
 				<li>{$i18n.t('Functions allow arbitrary code execution.')}</li>
 				<li>{$i18n.t('Do not install functions from sources you do not fully trust.')}</li>
 			</ul>

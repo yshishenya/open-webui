@@ -3,7 +3,7 @@
 	import type { Readable } from 'svelte/store';
 	import type { Action } from 'svelte/action';
 	import { getContext, type ComponentProps } from 'svelte';
-	const i18n = getContext('i18n');
+	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	type TaskClickEvent = {
 		id: string;
 		token: Token;
@@ -13,6 +13,7 @@
 		checked: boolean;
 		input: HTMLInputElement;
 	};
+	const exporting = getContext('exporting');
 	const markdown = getContext<
 		| {
 				document?: boolean;
@@ -30,6 +31,7 @@
 	const { saveAs } = fileSaver;
 
 	import { type Token, type Tokens } from 'marked';
+	import { v4 as uuidv4 } from 'uuid';
 	import { copyToClipboard, unescapeHtml } from '$lib/utils';
 	import { resolveChatMessageToolCall } from '$lib/apis/chats';
 
@@ -80,8 +82,10 @@
 	export let onPreview: NonNullable<ComponentProps<typeof CodeBlock>['onPreview']> = () => {};
 
 	export let onTaskClick: (event: TaskClickEvent) => void = () => {};
-	export let onSourceClick: (id: string | number) => unknown = () => {};
+	export let onSourceClick: (id: string | number, claim?: string) => unknown = () => {};
 	export let onToolCallResolved: (result: {task_ids?: string[]; task_id?: string} | null | undefined) => void = () => {};
+
+	const taskId = `task-${uuidv4()}`;
 
 	const headerComponent = (depth: number) => {
 		return 'h' + depth;
@@ -121,6 +125,14 @@
 		};
 
 		for (const token of tokenList) {
+			if (
+				token.type === 'details' &&
+				token.attributes?.type === 'tool_calls' &&
+				token.attributes?.hidden === 'true' &&
+				!['pending', 'queued', 'requires_approval'].includes(token.attributes?.status ?? '')
+			) {
+				continue;
+			}
 			if (isGroupableDetailToken(token)) {
 				detailGroup.push(token);
 			} else {
@@ -165,8 +177,8 @@
 	};
 
 	$: detailButtonClassName = `py-0.5 ${
-		compactPreview ? 'text-xs' : 'text-[0.9375rem]'
-	} text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition`;
+		compactPreview ? 'text-xs' : 'text-[0.90625rem]'
+	} text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition`;
 
 	$: displayTokens = getDisplayTokens(tokens);
 	$: renderHtml = tokens.some((token) => token.type === 'html') ? markdown?.renderHtml : undefined;
@@ -177,7 +189,8 @@
 	const exportTableToCSVHandler = (token: Tokens.Table, tokenIdx = 0): void => {
 		// Extract header row text, decode HTML entities, and escape for CSV.
 		const header = token.header.map(
-			(headerCell) => `"${decode(headerCell.text).replace(/"/g, '""')}"`
+			(headerCell) =>
+				`"${decode(headerCell.tokens.map((token) => token.text).join('')).replace(/"/g, '""')}"`
 		);
 
 		// Create an array for rows that will hold the mapped cell text.
@@ -215,7 +228,7 @@
 {/if}
 {#each renderHtml ? [] : displayTokens as token, tokenIdx (tokenIdx)}
 	{#if token.type === 'hr'}
-		<hr class="border-gray-50 dark:border-gray-850/30" />
+		<hr class="border-base-100/30 dark:border-base-850/30" />
 	{:else if token.type === 'heading'}
 		<svelte:element this={headerComponent(token.depth)} dir="auto">
 			<MarkdownInlineTokens
@@ -231,7 +244,9 @@
 			<CodeBlock
 				id={`${id}-${tokenIdx}`}
 				className={markdown?.document ? 'document-code-block' : ''}
-				collapsed={markdown?.document ? false : ($settings?.collapseCodeBlocks ?? false)}
+				collapsed={markdown?.document || exporting
+					? false
+					: ($settings?.collapseCodeBlocks ?? false)}
 				{token}
 				lang={token?.lang ?? ''}
 				code={token?.text ?? ''}
@@ -258,15 +273,15 @@
 		<div class="relative w-full group mb-2">
 			<div class="scrollbar-hidden relative overflow-x-auto max-w-full">
 				<table
-					class=" w-full text-sm text-start text-gray-500 dark:text-gray-400 max-w-full rounded-xl"
+					class=" w-full text-sm text-start text-base-500 dark:text-base-400 max-w-full rounded-xl"
 					dir="auto"
 				>
-					<thead class="text-xs text-gray-700 uppercase dark:text-gray-400 border-none">
+					<thead class="text-xs text-base-700 uppercase dark:text-base-400 border-none">
 						<tr class="">
 							{#each token.header as header, headerIdx}
 								<th
 									scope="col"
-									class="px-2.5! py-2! cursor-pointer border-b border-gray-100! dark:border-gray-800!"
+									class="px-2.5! py-2! cursor-pointer border-b border-base-100! dark:border-base-800!"
 									style={token.align[headerIdx] ? `text-align: ${token.align[headerIdx]}` : ''}
 								>
 									<div class="gap-1.5 text-start">
@@ -289,11 +304,11 @@
 							<tr class="text-xs">
 								{#each row ?? [] as cell, cellIdx}
 									<td
-										class="px-3! py-2! text-gray-900 dark:text-white w-max {token.rows.length -
+										class="px-3! py-2! text-base-900 dark:text-base-0 w-max {token.rows.length -
 											1 ===
 										rowIdx
 											? ''
-											: 'border-b border-gray-50! dark:border-gray-850!'}"
+											: 'border-b border-base-50! dark:border-base-850!'}"
 										style={token.align[cellIdx] ? `text-align: ${token.align[cellIdx]}` : ''}
 									>
 										<div class="break-normal">
@@ -313,7 +328,7 @@
 				</table>
 			</div>
 
-			<div class=" absolute top-1 right-1.5 z-20 hover-reveal flex gap-0.5">
+			<div class=" absolute top-1 end-1.5 z-20 hover-reveal flex gap-0.5">
 				<Tooltip content={$i18n.t('Copy')}>
 					<button
 						aria-label={$i18n.t('Copy')}
@@ -356,6 +371,7 @@
 					{allowEmbeds}
 					{save}
 					{preview}
+					{onPreview}
 					{compactPreview}
 					{editCodeBlock}
 					{onTaskClick}
@@ -369,13 +385,18 @@
 		{#if token.ordered}
 			<ol start={token.start || 1} dir="auto">
 				{#each token.items as item, itemIdx}
-					<li dir="auto" class="text-start">
+					<li
+						dir="auto"
+						class="text-start"
+						id={item?.task ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
+					>
 						{#if item?.task}
 							<input
 								class="task-checkbox translate-y-[1px] -translate-x-1 [&:dir(rtl)]:translate-x-1 flex-shrink-0"
 								type="checkbox"
 								disabled={markdown?.document && !$taskEnabled}
 								checked={item.checked}
+								aria-labelledby={`${taskId}-${tokenIdx}-${itemIdx}`}
 								on:change={(e) => {
 									(markdown?.onTaskClick ?? onTaskClick)({
 										id: id,
@@ -400,6 +421,7 @@
 							{allowEmbeds}
 							{save}
 							{preview}
+							{onPreview}
 							{compactPreview}
 							{editCodeBlock}
 							{onTaskClick}
@@ -412,13 +434,18 @@
 		{:else}
 			<ul dir="auto" class="">
 				{#each token.items as item, itemIdx}
-					<li dir="auto" class="text-start {item?.task ? 'relative list-none' : ''}">
+					<li
+						dir="auto"
+						class="text-start {item?.task ? 'relative list-none' : ''}"
+						id={item?.task ? `${taskId}-${tokenIdx}-${itemIdx}` : undefined}
+					>
 						{#if item?.task}
 							<input
 								class="task-checkbox"
 								type="checkbox"
 								disabled={markdown?.document && !$taskEnabled}
 								checked={item.checked}
+								aria-labelledby={`${taskId}-${tokenIdx}-${itemIdx}`}
 								on:change={(e) => {
 									(markdown?.onTaskClick ?? onTaskClick)({
 										id: id,
@@ -443,6 +470,7 @@
 									{allowEmbeds}
 									{save}
 									{preview}
+									{onPreview}
 									{compactPreview}
 									{editCodeBlock}
 									{onTaskClick}
@@ -461,6 +489,7 @@
 								{allowEmbeds}
 								{save}
 								{preview}
+								{onPreview}
 								{compactPreview}
 								{editCodeBlock}
 								{onTaskClick}
@@ -520,6 +549,7 @@
 									{allowEmbeds}
 									{save}
 									{preview}
+									{onPreview}
 									{compactPreview}
 									{editCodeBlock}
 									{onTaskClick}
@@ -579,6 +609,7 @@
 						{allowEmbeds}
 						{save}
 						{preview}
+						{onPreview}
 						{compactPreview}
 						{editCodeBlock}
 						{onTaskClick}
@@ -721,6 +752,10 @@
 	input.task-checkbox:checked ~ .task-content > :global(p) {
 		opacity: 0.55;
 		text-decoration-line: line-through;
+	}
+	:global(:where(html.high-contrast)) input.task-checkbox:checked ~ :global(p),
+	:global(:where(html.high-contrast)) input.task-checkbox:checked ~ .task-content > :global(p) {
+		opacity: 1;
 	}
 
 	.task-content > :global(p:first-child) {

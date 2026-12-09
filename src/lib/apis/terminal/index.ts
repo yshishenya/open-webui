@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { config } from '$lib/stores';
-import { checkSourceSize, readSourceResponse } from './sourceText';
+import { checkSourceSize, readSourceResponse } from '../machines/sourceText';
 // The same attachment is used by @mentions, terminal uploads, and Files-pane requests.
 export type FilesystemFile = {
 	type: 'filesystem';
@@ -136,7 +136,7 @@ export const resolveTerminalConnection = (
 	if (servers.some((server) => server.id === selector)) {
 		return {
 			selector,
-			baseUrl: `${WEBUI_API_BASE_URL}/terminals/${encodeURIComponent(selector)}`,
+			baseUrl: `${WEBUI_API_BASE_URL}/machines/${encodeURIComponent(selector)}`,
 			key: token,
 			system: true
 		};
@@ -205,7 +205,7 @@ export const getTerminalServers = async (
 	if (!get(config)?.features?.enable_tool_servers) return [];
 	try {
 		return await requestModelConnection(
-			`${WEBUI_API_BASE_URL}/terminals/`,
+			`${WEBUI_API_BASE_URL}/machines/`,
 			{
 				headers: { Authorization: `Bearer ${token}` }
 			},

@@ -315,3 +315,15 @@ export const setProductionToolVersion = async (token: string, id: string, versio
 	if (!response.ok) throw await response.json();
 	return response.json();
 };
+
+export const toggleToolById = async (token: string, id: string) => {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/tools/id/${encodeURIComponent(id)}/toggle`, {
+		method: 'POST',
+		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+	});
+	if (!response.ok) {
+		const error = await response.json();
+		throw error.detail ?? error;
+	}
+	return response.json();
+};

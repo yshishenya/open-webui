@@ -286,10 +286,10 @@ print("${endTag}")
 
 		_value = value;
 
-		// Check if html class has dark mode
+		// Match the page theme; surprise floodlights are not an editor feature.
 		isDarkMode = document.documentElement.classList.contains('dark');
 
-		// python code editor, highlight python code
+		// Assemble the editor with the configured language and extensions.
 		const editor = new EditorView({
 			state: EditorState.create({
 				doc: _value,
@@ -340,8 +340,13 @@ print("${endTag}")
 				if (!readOnly) onSave();
 			}
 
-			// Format code when Ctrl + Shift + F is pressed
-			if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+			// Format Python code when Ctrl + Shift + F is pressed (the formatter is Black)
+			if (
+				(lang.toLowerCase() === 'python' || lang.toLowerCase() === 'py') &&
+				(e.ctrlKey || e.metaKey) &&
+				e.shiftKey &&
+				e.key.toLowerCase() === 'f'
+			) {
 				e.preventDefault();
 				await formatPythonCodeHandler();
 			}

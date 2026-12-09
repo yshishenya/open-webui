@@ -39,7 +39,8 @@ ARG GID
 # Keep the Vite build within a predictable Node heap while allowing builders
 # with tighter memory limits to override it.
 ARG NODE_MAX_OLD_SPACE_SIZE=4096
-ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}"
+ARG NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}"
+ENV NODE_OPTIONS=${NODE_OPTIONS}
 ENV PUBLIC_YANDEX_METRICA_ID=${PUBLIC_YANDEX_METRICA_ID}
 ENV PUBLIC_GA_MEASUREMENT_ID=${PUBLIC_GA_MEASUREMENT_ID}
 
@@ -49,7 +50,7 @@ WORKDIR /app
 RUN apk add --no-cache git
 
 COPY package.json package-lock.json ./
-RUN npm ci --legacy-peer-deps
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --legacy-peer-deps
 
 COPY . .
 ENV APP_BUILD_HASH=${BUILD_HASH}
@@ -112,7 +113,9 @@ ENV OPENAI_API_KEY="" \
 ENV WHISPER_MODEL="base" \
     WHISPER_MODEL_DIR="/app/backend/data/cache/whisper/models"
 
-## RAG Embedding model settings ##
+## Embedding model settings ##
+# Deprecated names on purpose: an image default under EMBEDDING_MODEL or RERANKING_MODEL
+# would override a RAG_EMBEDDING_MODEL or RAG_RERANKING_MODEL set at run time.
 ENV RAG_EMBEDDING_MODEL="$USE_EMBEDDING_MODEL_DOCKER" \
     RAG_RERANKING_MODEL="$USE_RERANKING_MODEL_DOCKER" \
     AUXILIARY_EMBEDDING_MODEL="$USE_AUXILIARY_EMBEDDING_MODEL_DOCKER" \
@@ -158,7 +161,7 @@ RUN apt-get update && \
     curl jq ca-certificates \
     && if [ "$USE_SLIM" != "true" ]; then \
     apt-get install -y --no-install-recommends \
-    git build-essential pandoc gcc libmariadb-dev ffmpeg libsm6 libxext6; \
+    git build-essential gcc libmariadb-dev ffmpeg libsm6 libxext6; \
     fi && if [ "$USE_OLLAMA" = "true" ]; then \
     apt-get install -y --no-install-recommends zstd; \
     fi && rm -rf /var/lib/apt/lists/*
@@ -207,16 +210,12 @@ RUN set -e; \
     if [ -d /app/backend/data/cache ]; then chmod -R a+rX /app/backend/data/cache; fi; \
     rm -rf /var/lib/apt/lists/* /tmp/airis-build-resources;
 
-# Optional: PPTX parsing through unstructured may need spaCy's English model.
-# Keep this out of the default image to avoid the extra image bloat; deployments
-# with read-only site-packages can uncomment it and bake the model in.
-# RUN python -m spacy download en_core_web_sm
-
 # Install Ollama if requested
 RUN if [ "$USE_OLLAMA" = "true" ]; then \
     date +%s > /tmp/ollama_build_hash && \
     echo "Cache broken at timestamp: `cat /tmp/ollama_build_hash`" && \
     curl -fsSL https://ollama.com/install.sh | sh && \
+    command -v ollama && \
     rm -rf /var/lib/apt/lists/*; \
     fi
 

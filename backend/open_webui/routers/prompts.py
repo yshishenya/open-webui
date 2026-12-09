@@ -42,11 +42,9 @@ router = APIRouter()
 PAGE_ITEM_COUNT = 30
 
 
-############################
-# GetPrompts
+# Get Prompts
 # The hardest part is knowing what to ask. Let the right
 # question already be here when it is needed.
-############################
 
 
 @router.get('/', response_model=list[PromptModel])
@@ -133,9 +131,7 @@ async def get_prompt_list(
     )
 
 
-############################
-# CreateNewPrompt
-############################
+# Create New Prompt
 
 
 @router.post('/create', response_model=PromptModel | None)
@@ -195,9 +191,7 @@ async def create_new_prompt(
     )
 
 
-############################
-# GetPromptById
-############################
+# Get Prompt By Id
 
 
 @router.get('/id/{prompt_id}', response_model=PromptAccessResponse | None)
@@ -239,9 +233,7 @@ async def get_prompt_by_id(
     )
 
 
-############################
-# UpdatePromptById
-############################
+# Update Prompt By Id
 
 
 @router.post('/id/{prompt_id}/update', response_model=PromptModel | None)
@@ -305,9 +297,7 @@ async def update_prompt_by_id(
         )
 
 
-############################
-# UpdatePromptMetadata
-############################
+# Update Prompt Metadata
 
 
 @router.post('/id/{prompt_id}/update/meta', response_model=PromptModel | None)
@@ -419,9 +409,7 @@ async def set_prompt_version(
         )
 
 
-############################
-# UpdatePromptAccessById
-############################
+# Update Prompt Access By Id
 
 
 class PromptAccessGrantsForm(BaseModel):
@@ -480,9 +468,7 @@ async def update_prompt_access_by_id(
     return updated_prompt
 
 
-############################
-# TogglePromptActiveById
-############################
+# Toggle Prompt Active By Id
 
 
 @router.post('/id/{prompt_id}/toggle', response_model=PromptModel | None)
@@ -533,9 +519,7 @@ async def toggle_prompt_active(
     )
 
 
-############################
-# DeletePromptById
-############################
+# Delete Prompt By Id
 
 
 @router.delete('/id/{prompt_id}/delete', response_model=bool)
@@ -581,9 +565,7 @@ async def delete_prompt_by_id(
     return result
 
 
-############################
 # Prompt History Endpoints
-############################
 
 
 @router.get('/id/{prompt_id}/history', response_model=list[PromptHistoryResponse])

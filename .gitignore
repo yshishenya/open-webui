@@ -357,3 +357,9 @@ nginx/certs/
 # Private, hash-verified dependency resources for clean production builds.
 /airis-build-resources/*.tar.gz
 /airis-build-resources/*.sha256
+
+/evals/
+
+# Local temporary fixtures and screenshots
+/tmp/
+/artifacts/

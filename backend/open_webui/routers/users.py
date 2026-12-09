@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
@@ -8,8 +9,8 @@ from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse, Response
 from open_webui.config import DEFAULT_USER_PERMISSIONS
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.events import EVENTS, publish_event
@@ -19,7 +20,9 @@ from open_webui.models.auths import ApiKey, Auths
 from open_webui.models.config import Config
 from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import Chats
+from open_webui.models.files import Files
 from open_webui.models.groups import Groups
+from open_webui.models.teams import Teams
 from open_webui.models.oauth_sessions import OAuthSessions
 from open_webui.models.users import (
     InterfaceSettings,
@@ -37,6 +40,8 @@ from open_webui.models.access_grants import AccessGrants
 from open_webui.models.knowledge import Knowledges
 from open_webui.models.models import Models
 from open_webui.models.tools import Tools
+from open_webui.storage.provider import Storage
+from open_webui.runs import stop_item_runs
 from open_webui.utils.access_control import fill_missing_permissions, get_permissions, has_permission
 from open_webui.utils.auth import (
     create_api_key,
@@ -47,8 +52,10 @@ from open_webui.utils.auth import (
     validate_password,
 )
 from open_webui.utils.chat_variables import ChatVariablesError, normalize_user_variables, validate_user_variables
+from open_webui.utils.validate import BACKGROUND_IMAGE_MAX_BYTES, validate_background_image
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import Headers
 
 log = logging.getLogger(__name__)
 
@@ -70,11 +77,7 @@ def merge_user_ui_settings(defaults: dict, settings: dict) -> dict:
     return merged
 
 
-############################
-# GetUsers
-# A house is only as strong as its care for the least of
-# its members. Let none here be counted without being served.
-############################
+# Get Users
 
 
 PAGE_ITEM_COUNT = 30
@@ -86,6 +89,8 @@ async def get_users(
     order_by: str | None = None,
     direction: str | None = None,
     page: int | None = 1,
+    role: str | None = None,
+    group_id: str | None = None,
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -97,6 +102,11 @@ async def get_users(
     filter = {}
     if query:
         filter['query'] = query
+    if role:
+        filter['roles'] = [role]
+    if group_id:
+        # Includes members inherited from sub-groups, as the group page lists them.
+        filter['group_ids'] = [group_id]
 
     result = await Users.get_users(
         filter=filter,
@@ -112,6 +122,7 @@ async def get_users(
     # Fetch groups for all users in a single query to avoid N+1
     user_ids = [user.id for user in users]
     user_groups = await Groups.get_groups_by_member_ids(user_ids, db=db)
+    user_teams = await Teams.get_team_ids_by_member_ids(user_ids, db=db)
 
     return {
         'users': [
@@ -119,6 +130,7 @@ async def get_users(
                 **{
                     **user.model_dump(),
                     'group_ids': [group.id for group in user_groups.get(user.id, [])],
+                    'team_ids': user_teams.get(user.id, []),
                 }
             )
             for user in users
@@ -132,7 +144,25 @@ async def get_all_users(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    return await Users.get_users(db=db)
+    result = await Users.get_users(db=db)
+    users = result['users']
+    total = result['total']
+
+    # Look up by group: binding one IN parameter per user breaks past ~32k users
+    groups = await Groups.get_all_groups(db=db)
+    group_user_ids = await Groups.get_group_user_ids_by_ids([group.id for group in groups], db=db)
+
+    groups_by_user = {}
+    for group in groups:
+        for user_id in group_user_ids[group.id]:
+            groups_by_user.setdefault(user_id, []).append({'id': group.id, 'name': group.name})
+
+    return {
+        'users': [
+            UserInfoResponse(**{**user.model_dump(), 'groups': groups_by_user.get(user.id, [])}) for user in users
+        ],
+        'total': total,
+    }
 
 
 @router.get('/search', response_model=UserInfoListResponse)
@@ -162,9 +192,7 @@ async def search_users(
     )
 
 
-############################
 # User Groups
-############################
 
 
 @router.get('/groups')
@@ -174,9 +202,7 @@ async def get_user_groups(
     return await user_groups_response(user.id, include_inherited, db)
 
 
-############################
 # User Permissions
-############################
 
 
 @router.get('/permissions')
@@ -190,9 +216,7 @@ async def get_user_permissisions(
     return user_permissions
 
 
-############################
 # User Default Permissions
-############################
 class WorkspacePermissions(BaseModel):
     models: bool = False
     knowledge: bool = False
@@ -224,6 +248,7 @@ class SharingPermissions(BaseModel):
     notes: bool = False
     public_notes: bool = False
     folders: bool = False
+    automations: bool = False
     public_chats: bool = False
     open_chats: bool = False
     public_calendars: bool = False
@@ -232,6 +257,7 @@ class SharingPermissions(BaseModel):
 class AccessGrantsPermissions(BaseModel):
     allow_users: bool = True
     allow_groups: bool = True
+    allow_teams: bool = True
 
 
 class ChatPermissions(BaseModel):
@@ -257,6 +283,7 @@ class ChatPermissions(BaseModel):
     call: bool = True
     multiple_models: bool = True
     temporary: bool = True
+    side_chat: bool = False
     temporary_enforced: bool = False
 
 
@@ -265,13 +292,15 @@ class FeaturesPermissions(BaseModel):
     notes: bool = True
     channels: bool = True
     encrypted_channels: bool = False
+    teams: bool = False
     folders: bool = True
-    direct_tool_servers: bool = False
 
     web_search: bool = True
     image_generation: bool = True
+    video_generation: bool = False
     code_interpreter: bool = True
     memories: bool = True
+    subagents: bool = True
     automations: bool = False
     calendar: bool = True
     webhooks: bool = False
@@ -299,6 +328,7 @@ class UserUsageTotals(BaseModel):
     current_streak: int = 0
     longest_streak: int = 0
     total_chats: int = 0
+    period_chats: int = 0
     active_days: int = 0
     models_used: int = 0
     messages: int = 0
@@ -350,6 +380,7 @@ class UserUsageResponse(BaseModel):
     top_models: list[UserUsageModelEntry]
     top_tools: list[UserUsageToolEntry] = []
     period: UserUsagePeriod
+    first_message_at: int | None = None
 
 
 def _week_start(date: datetime) -> datetime:
@@ -432,6 +463,12 @@ async def get_default_user_permissions(request: Request, user=Depends(get_admin_
 async def update_default_user_permissions(request: Request, form_data: UserPermissions, user=Depends(get_admin_user)):
     user_permissions = form_data.model_dump(by_alias=True)
     await Config.upsert({'user.permissions': user_permissions})
+    from open_webui.socket.main import sio
+
+    try:
+        await sio.emit('events', {'data': {'type': 'access:updated'}})
+    except Exception:
+        log.exception('Unable to refresh default user permissions')
     await publish_event(
         request,
         EVENTS.USER_PERMISSIONS_UPDATED,
@@ -456,9 +493,7 @@ async def get_default_user_permissions_defaults(user=Depends(get_admin_user)):
     }
 
 
-############################
-# GetUserSettingsBySessionUser
-############################
+# Get User Settings By Session User
 
 
 @router.get('/user/settings', response_model=UserSettings | None)
@@ -481,9 +516,7 @@ async def get_user_settings_by_session_user(
     return UserSettings.model_validate(user_settings)
 
 
-############################
-# UpdateUserSettingsBySessionUser
-############################
+# Update User Settings By Session User
 
 
 @router.post('/user/settings/update', response_model=UserSettings)
@@ -513,18 +546,6 @@ async def update_user_settings_by_session_user(
             )
         ):
             ui_settings.pop('system', None)
-
-    if (
-        user.role != 'admin'
-        and ui_settings is not None
-        and 'toolServers' in ui_settings
-        and not await has_permission(
-            user.id,
-            'features.direct_tool_servers',
-            await Config.get('user.permissions'),
-        )
-    ):
-        ui_settings.pop('toolServers', None)
 
     ui_notifications = ui_settings.get('notifications') if isinstance(ui_settings, dict) else None
     if (
@@ -559,9 +580,7 @@ async def update_user_settings_by_session_user(
         )
 
 
-############################
-# GetUserStatusBySessionUser
-############################
+# Get User Status By Session User
 
 
 @router.get('/user/status')
@@ -578,9 +597,7 @@ async def get_user_status_by_session_user(
     return user
 
 
-############################
-# UpdateUserStatusBySessionUser
-############################
+# Update User Status By Session User
 
 
 @router.post('/user/status/update')
@@ -611,9 +628,81 @@ async def update_user_status_by_session_user(
     )
 
 
-############################
-# GetUserInfoBySessionUser
-############################
+# Update User Profile Banner By Session User
+
+
+class UserProfileBannerResponse(BaseModel):
+    profile_banner_image_url: str | None = None
+
+
+async def set_profile_banner(request: Request, user: UserModel, url: str | None, db: AsyncSession):
+    from open_webui.routers.files import delete_file_by_id
+
+    # Read the current banner here, as the authenticated user may be stale.
+    current = await Users.get_user_by_id(user.id, db=db)
+    updated = await Users.update_user_by_id(user.id, {'profile_banner_image_url': url}, db=db)
+    if not current or not updated:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ERROR_MESSAGES.USER_NOT_FOUND,
+        )
+
+    if current.profile_banner_image_url:
+        try:
+            await delete_file_by_id(request, current.profile_banner_image_url.split('/')[-2], user=user, db=db)
+        except HTTPException as e:
+            log.warning('Could not delete the previous profile banner: %s', e.detail)
+
+    await publish_event(
+        request,
+        EVENTS.USER_PROFILE_UPDATED,
+        actor=user,
+        subject_id=user.id,
+        data={'updated_fields': ['profile_banner_image_url']},
+    )
+    return updated
+
+
+@router.post('/user/profile/banner', response_model=UserProfileBannerResponse)
+async def update_user_profile_banner_by_session_user(
+    request: Request,
+    file: UploadFile = File(...),
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    from open_webui.routers.files import upload_file_handler
+
+    data = await file.read(BACKGROUND_IMAGE_MAX_BYTES + 1)
+    try:
+        content_type = await asyncio.to_thread(validate_background_image, data)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    uploaded = await upload_file_handler(
+        request,
+        file=UploadFile(
+            file=io.BytesIO(data),
+            filename=f'banner.{content_type.split("/")[1]}',
+            headers=Headers({'content-type': content_type}),
+        ),
+        metadata=None,
+        process=False,
+        user=user,
+        db=db,
+    )
+    return await set_profile_banner(request, user, f'/api/v1/files/{uploaded.id}/content', db)
+
+
+@router.delete('/user/profile/banner', response_model=UserProfileBannerResponse)
+async def delete_user_profile_banner_by_session_user(
+    request: Request,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    return await set_profile_banner(request, user, None, db)
+
+
+# Get User Info By Session User
 
 
 @router.get('/user/info', response_model=dict | None)
@@ -630,9 +719,7 @@ class UserVariablesResponse(BaseModel):
     variables: dict[str, str] = Field(default_factory=dict)
 
 
-############################
-# GetUserVariablesBySessionUser
-############################
+# Get User Variables By Session User
 
 
 @router.get('/user/variables', response_model=UserVariablesResponse)
@@ -640,9 +727,7 @@ async def get_user_variables_by_session_user(user=Depends(get_verified_user)):
     return UserVariablesResponse(variables=normalize_user_variables(user.variables))
 
 
-############################
-# UpdateUserVariablesBySessionUser
-############################
+# Update User Variables By Session User
 
 
 @router.post('/user/variables/update', response_model=UserVariablesResponse)
@@ -668,9 +753,7 @@ async def update_user_variables_by_session_user(
     return UserVariablesResponse(variables=variables)
 
 
-############################
-# UpdateUserInfoBySessionUser
-############################
+# Update User Info By Session User
 
 
 @router.post('/user/info/update', response_model=dict | None)
@@ -695,9 +778,7 @@ async def update_user_info_by_session_user(  # PATCH-style merge
     return updated.info
 
 
-############################
-# GetUserUsageBySessionUser
-############################
+# Get User Usage By Session User
 
 
 @router.get('/usage', response_model=UserUsageResponse)
@@ -732,6 +813,7 @@ async def get_user_usage_by_session_user(
     heatmap = await ChatMessages.get_user_daily_usage(user.id, period_start, period_end, timezone=user.timezone, db=db)
     top_models = await ChatMessages.get_user_top_models(user.id, period_start, period_end, db=db)
     top_tools = await ChatMessages.get_user_top_tools(user.id, period_start, period_end, db=db)
+    first_message_at = await ChatMessages.get_user_first_message_created_at(user.id, db=db)
 
     streaks = _calculate_streaks(heatmap)
     total_messages = period_summary.get('messages', 0)
@@ -750,6 +832,7 @@ async def get_user_usage_by_session_user(
             current_streak=streaks['current'],
             longest_streak=streaks['longest'],
             total_chats=total_chats,
+            period_chats=period_summary.get('chats', 0),
             active_days=active_days,
             models_used=lifetime_summary.get('models_used', 0),
             messages=total_messages,
@@ -771,12 +854,11 @@ async def get_user_usage_by_session_user(
         top_models=top_models,
         top_tools=top_tools,
         period=UserUsagePeriod(start_date=period_start, end_date=period_end, days=period_days),
+        first_message_at=first_message_at,
     )
 
 
-############################
-# GetUserById
-############################
+# Get User By Id
 
 
 class UserActiveResponse(UserStatus):
@@ -843,9 +925,7 @@ async def get_user_oauth_sessions_by_id(
         )
 
 
-############################
-# GetUserProfileImageById
-############################
+# Get User Profile Image By Id
 
 
 @router.get('/{user_id}/profile/image')
@@ -866,14 +946,13 @@ async def get_user_profile_image_by_id(user_id: str, user: UserModel = Depends(g
                 try:
                     header, base64_data = user.profile_image_url.split(',', 1)
                     image_data = base64.b64decode(base64_data)
-                    image_buffer = io.BytesIO(image_data)
                     media_type = header.split(';')[0].lstrip('data:').lower()
 
                     if media_type not in PROFILE_IMAGE_ALLOWED_MIME_TYPES:
                         return FileResponse(f'{STATIC_DIR}/user.png')
 
-                    return StreamingResponse(
-                        image_buffer,
+                    return Response(
+                        content=image_data,
                         media_type=media_type,
                         headers={
                             'Content-Disposition': 'inline',
@@ -890,9 +969,28 @@ async def get_user_profile_image_by_id(user_id: str, user: UserModel = Depends(g
         )
 
 
-############################
-# GetUserActiveStatusById
-############################
+# Get User Profile Banner By Id
+
+
+@router.get('/{user_id}/profile/banner')
+async def get_user_profile_banner_by_id(
+    user_id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)
+):
+    profile = await Users.get_user_by_id(user_id, db=db)
+    url = profile.profile_banner_image_url if profile else None
+    file = await Files.get_file_by_id(url.split('/')[-2], db=db) if url else None
+    media_type = (file.meta or {}).get('content_type') if file else None
+    if not file or file.user_id != user_id or media_type not in PROFILE_IMAGE_ALLOWED_MIME_TYPES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+    return FileResponse(
+        await asyncio.to_thread(Storage.get_file, file.path),
+        media_type=media_type,
+        headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache'},
+    )
+
+
+# Get User Active Status By Id
 
 
 @router.get('/{user_id}/active', response_model=dict)
@@ -904,9 +1002,7 @@ async def get_user_active_status_by_id(
     }
 
 
-############################
-# UpdateUserById
-############################
+# Update User By Id
 
 
 @router.post('/{user_id}/sessions/revoke', response_model=bool)
@@ -1112,9 +1208,7 @@ async def update_user_by_id(
     )
 
 
-############################
-# DeleteUserById
-############################
+# Delete User By Id
 
 
 @router.delete('/{user_id}', response_model=bool)
@@ -1139,9 +1233,14 @@ async def delete_user_by_id(
         )
 
     if user.id != user_id:
+        chat_ids = await Chats.get_chat_ids_by_user_id(user_id, db=db)
         result = await Auths.delete_auth_by_id(user_id, db=db)
 
         if result:
+            # Delete first so stopped sub-agents have no chat to report back to.
+            for chat_id in chat_ids:
+                await stop_item_runs(request.app.state.redis, chat_id)
+
             await publish_event(
                 request,
                 EVENTS.USER_DELETED,
@@ -1162,9 +1261,7 @@ async def delete_user_by_id(
     )
 
 
-############################
-# GetUserGroupsById
-############################
+# Get User Groups By Id
 
 
 @router.get('/{user_id}/groups')
@@ -1177,9 +1274,7 @@ async def get_user_groups_by_id(
     return await user_groups_response(user_id, include_inherited, db)
 
 
-############################
-# GetUserPreview
-############################
+# Get User Preview
 
 
 @router.get('/{user_id}/preview')

@@ -1,12 +1,17 @@
 <script>
-	import { io } from 'socket.io-client';
 	import { spring } from 'svelte/motion';
+	const loadingProgress = spring(0, { stiffness: 0.05 });
+	import { setTheme } from '$lib/utils/theme';
+	import {
+		playNotificationSound,
+		setNotificationSoundEnabled,
+		unlockNotificationAudio
+	} from '$lib/utils/audio';
+	import CommentsHost from '$lib/components/comments/CommentsHost.svelte';
+	import { io } from 'socket.io-client';
 	import { createPyodideWorker } from '$lib/pyodide/createPyodideWorker';
-	import { Toaster, toast } from 'svelte-sonner';
-
-	let loadingProgress = spring(0, {
-		stiffness: 0.05
-	});
+	import { toast } from 'svelte-sonner';
+	import Toaster from '$lib/components/common/Toaster.svelte';
 
 	import { onMount, tick, setContext, onDestroy } from 'svelte';
 	import {
@@ -21,27 +26,24 @@
 		appData,
 		mobile,
 		socket,
-		socketConnected,
+		socketLost,
 		chatId,
 		tags,
-		temporaryChatEnabled,
+		temporaryChat,
+		openEmbeddedChatIds,
 		isLastActiveTab,
 		isApp,
 		appInfo,
-		toolServers,
-		playingNotificationSound,
 		channels,
 		channelId,
 		channelRequestQueues,
-		terminalServers,
-		connectedUserTerminals,
-		showControls,
-		showFileNavPath,
-		showFileNavDir,
+		toolServers, terminalServers, connectedUserTerminals, showTabs, showFileNavPath, showFileNavDir,
 		pyodideWorker,
 		desktopEvent
 	} from '$lib/stores';
-	import { refreshChatList } from '$lib/stores/chatList';
+	import { refreshChatList, setChatTitle } from '$lib/stores/chatList';
+	import { cachedChats, pendingChatRequest } from '$lib/stores/chatCache';
+	import { clearFolderStates } from '$lib/stores/folderStates';
 	import { getFileBlobById, getFileContentById } from '$lib/apis/files';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
@@ -57,13 +59,12 @@
 	import { executeToolServer, getBackendConfig, getModels, getVersion } from '$lib/apis';
 	import { getSessionUser, updateUserTimezone, userSignOut } from '$lib/apis/auths';
 	import { getAllTags } from '$lib/apis/chats';
-	import { chatCompletion } from '$lib/apis/openai';
 	import { isTemporaryChatId } from '$lib/utils/chatId';
 	import {
 		addOpenAIConnection,
 		removeOpenAIConnection,
-		addTerminalConnection,
-		removeTerminalConnection
+		addMachineConnection,
+		removeMachineConnection
 	} from '$lib/utils/connections';
 
 	import { COMMUNITY_ORIGINS, WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
@@ -76,6 +77,8 @@
 		splitStream
 	} from '$lib/utils';
 	import { isPublicMarketingRoute } from '$lib/utils/airis/public_routes';
+	import { setTextScale } from '$lib/utils/text-scale';
+	import { initializeTether, renewTetherSession } from '$lib/utils/tether';
 
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
 	import AnalyticsBootstrap from '$lib/components/analytics/AnalyticsBootstrap.svelte';
@@ -86,9 +89,11 @@
 	import MfaManagement from '$lib/components/auth/MfaManagement.svelte';
 	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
 
+	import { chatCompletion } from '$lib/apis/openai';
+	import { resolveTerminalConnection, terminalRequest } from '$lib/apis/terminal';
+	import { getUserSettings } from '$lib/apis/users';
 	import { getChannelById, getChannels } from '$lib/apis/channels';
 	import { shouldNotifyChannelMessage } from '$lib/utils/channelNotifications';
-	import { resolveTerminalConnection, terminalRequest } from '$lib/apis/terminal';
 
 	const unregisterServiceWorkers = async () => {
 		if ('serviceWorker' in navigator) {
@@ -139,9 +144,24 @@
 		}
 	);
 
+	/** @type {{ token: string, request: Promise<any> } | null} */
+	let userSettingsRequest = null;
+	// Used once, so a later app load gets fresh settings
+	setContext(
+		'getUserSettings',
+		/** @param {string} token */
+		(token) => {
+			const request =
+				userSettingsRequest?.token === token ? userSettingsRequest.request : getUserSettings(token);
+			userSettingsRequest = null;
+			return request;
+		}
+	);
+
 	let bc = null;
 
 	let loaded = isPublicMarketingRoute($page.url.pathname);
+	let stopTether = () => {};
 	let tokenTimer = null;
 	let isAuthRedirectInProgress = false;
 
@@ -221,9 +241,8 @@
 
 		_socket.on('connect_error', (err) => {
 			console.log('connect_error', err);
+			socketLost.set(true);
 		});
-
-		let hasConnectedOnce = false;
 
 		_socket.on('connect', async () => {
 			console.log('connected', _socket.id);
@@ -231,16 +250,13 @@
 			// Cancel any pending disconnect toast if we reconnected quickly
 			clearDisconnectToastTimer();
 
-			if (hasConnectedOnce) {
-				socketConnected.set(true);
-				// Only show "Reconnected" if the user actually saw the disconnect warning
-				if (disconnectWarningShown) {
-					toast.success($i18n.t('Reconnected'));
-				}
+			socketLost.set(false);
+			// Only show "Reconnected" if the user actually saw the disconnect warning
+			if (disconnectWarningShown) {
+				toast.success($i18n.t('Reconnected'));
 			}
 			disconnectWarningShown = false;
 			disconnectReason = null;
-			hasConnectedOnce = true;
 
 			const res = await getVersion(localStorage.token).catch((error) => {
 				console.warn('Failed to fetch server version:', error);
@@ -263,6 +279,7 @@
 				}
 			}
 
+			clearInterval(heartbeatInterval);
 			heartbeatInterval = setInterval(
 				() => {
 					if (_socket.connected) {
@@ -302,7 +319,7 @@
 
 		_socket.on('disconnect', (reason, details) => {
 			console.log(`Socket ${_socket.id} disconnected due to ${reason}`);
-			socketConnected.set(false);
+			socketLost.set(true);
 			disconnectReason = reason;
 			disconnectWarningShown = false;
 
@@ -462,7 +479,6 @@
 		}
 	};
 
-	/** @param {string | undefined} serverUrl */
 	const resolveToolServer = (serverUrl) => {
 		let toolServer = $settings?.toolServers?.find((server) => server.url === serverUrl);
 		if (!toolServer) {
@@ -578,7 +594,7 @@
 							!chatId &&
 							fields.exists !== false
 						)
-							displayFileHandler(data.params.path, { showControls, showFileNavPath });
+							displayFileHandler(data.params.path, { showTabs, showFileNavPath });
 						if (data.name === 'write_file')
 							showFileNavDir.set(typeof fields.path === 'string' ? fields.path : data.params.path);
 					}
@@ -591,6 +607,30 @@
 			result = [{ error: 'Tool execution failed.' }, null];
 		}
 		cb?.(result);
+	};
+
+	const notify = (title, options, path) => {
+		const userId = $user?.id;
+		if (window.tether) return;
+		if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+		if (!userId) return;
+		let notification;
+		try {
+			notification = new Notification(title, options);
+		} catch {
+			// Chrome on Android throws here; it only allows notifications from a service worker.
+			return;
+		}
+		notification.onclick = async () => {
+			notification.close();
+			if ($user?.id !== userId) return;
+			try {
+				window.focus();
+				if ($user?.id === userId) await goto(path);
+			} catch (error) {
+				console.error('Could not open notification', error);
+			}
+		};
 	};
 
 	const chatEventHandler = async (event, cb) => {
@@ -714,25 +754,16 @@
 			}
 		}
 
+		const chat = $page.url.pathname.includes(`/c/${event.chat_id}`);
+
 		// Skip events from temporary chats that are not the current chat.
 		// This prevents notifications from being sent to other tabs/devices
 		// for privacy, since temporary chats are not meant to be persisted or visible elsewhere.
 		const isTemporaryChat = isTemporaryChatId(event.chat_id);
-		if (isTemporaryChat && event.chat_id !== $chatId) {
+		if (isTemporaryChat && event.chat_id !== $chatId && !$openEmbeddedChatIds.has(event.chat_id)) {
 			return;
 		}
 
-		let isInBackground = document.visibilityState !== 'visible';
-		if (window.electronAPI) {
-			const res = await window.electronAPI.send({
-				type: 'window:isFocused'
-			});
-			if (res) {
-				isInBackground = !res.isFocused;
-			}
-		}
-
-		await tick();
 
 		// Calendar alerts are not chat-scoped, handle before chat_id checks
 		if (type === 'calendar:alert' && data) {
@@ -757,50 +788,76 @@
 
 			if ($isLastActiveTab) {
 				if ($settings?.notificationEnabled ?? false) {
-					new Notification(`${data.title} / Airis`, {
-						body: timeStr,
-						// LICENSE covers this Open WebUI notification identifier.
-						// Do not alter, remove, obscure, or replace it except as LICENSE permits:
-						// https://docs.openwebui.com/license.
-						icon: `${WEBUI_BASE_URL}/static/favicon.png`
-					});
+					notify(
+						`${data.title} / Airis`,
+						{
+							body: timeStr,
+							// LICENSE covers this Open WebUI notification identifier.
+							// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+							// https://docs.openwebui.com/license.
+							icon: `${WEBUI_BASE_URL}/static/favicon.svg`
+						},
+						'/calendar'
+					);
 				}
 			}
 			return;
 		}
 
+		// Only these events act below. Stream chunks return here, before the
+		// focus check and checkVisibility(), which forces a style recalculation.
 		if (
-			!event?.internal &&
-			((event.chat_id !== $chatId && !$temporaryChatEnabled) || isInBackground)
+			event?.internal ||
+			!((type === 'chat:completion' && data?.done) || type === 'chat:title' || type === 'chat:tags')
 		) {
+			return;
+		}
+
+		let isInBackground = document.visibilityState !== 'visible';
+		if (window.tether?.isFocused) {
+			isInBackground = !(await window.tether.isFocused().catch(() => false));
+		} else if (window.electronAPI) {
+			const res = await window.electronAPI.send({
+				type: 'window:isFocused'
+			});
+			if (typeof res?.isFocused === 'boolean') {
+				isInBackground = !res.isFocused;
+			}
+		}
+
+		await tick();
+		const isVisible = !!document
+			.querySelector(`[data-chat-id="${CSS.escape(event.chat_id)}"]`)
+			?.checkVisibility();
+		if ((!isVisible && !$temporaryChat) || isInBackground) {
 			if (type === 'chat:completion') {
-				const { done, content, output, title } = data;
+				const { done, content, output, title, has_upcoming_reply } = data;
 				const displayTitle = title || $i18n.t('New Chat');
 				const contentPreview = cleanText(removeAllDetails(getOutputText(output) || content || ''));
 
-				if (done) {
+				// Another reply follows, e.g. once a sub-agent reports back.
+				if (done && !has_upcoming_reply) {
 					if (
 						($settings?.notificationSound ?? true) &&
-						($settings?.notificationSoundAlways ?? false)
+						($settings?.notificationSoundAlways ?? false) &&
+						$isLastActiveTab
 					) {
-						playingNotificationSound.set(true);
-
-						const audio = new Audio(`/audio/notification.mp3`);
-						audio.play().finally(() => {
-							// Ensure the global state is reset after the sound finishes
-							playingNotificationSound.set(false);
-						});
+						void playNotificationSound($settings?.notificationSoundType);
 					}
 
 					if ($isLastActiveTab) {
 						if ($settings?.notificationEnabled ?? false) {
-							new Notification(`${displayTitle} / Airis`, {
-								body: contentPreview,
-								// LICENSE covers this Open WebUI notification identifier.
-								// Do not alter, remove, obscure, or replace it except as LICENSE permits:
-								// https://docs.openwebui.com/license.
-								icon: `${WEBUI_BASE_URL}/static/favicon.png`
-							});
+							notify(
+								`${displayTitle} / Airis`,
+								{
+									body: contentPreview,
+									// LICENSE covers this Open WebUI notification identifier.
+									// Do not alter, remove, obscure, or replace it except as LICENSE permits:
+									// https://docs.openwebui.com/license.
+									icon: `${WEBUI_BASE_URL}/static/favicon.svg`
+								},
+								`/c/${event.chat_id}`
+							);
 						}
 					}
 
@@ -810,13 +867,15 @@
 								goto(`/c/${event.chat_id}`);
 							},
 							content: contentPreview,
-							title: displayTitle
+							title: displayTitle,
+							playSound: !($settings?.notificationSoundAlways ?? false)
 						},
 						duration: 15000,
 						unstyled: true
 					});
 				}
 			} else if (type === 'chat:title') {
+				setChatTitle(event.chat_id, data);
 				await refreshChatList(localStorage.token);
 			} else if (type === 'chat:tags') {
 				tags.set(await getAllTags(localStorage.token));
@@ -836,7 +895,7 @@
 			);
 			return;
 		}
-		if (event.data?.type === 'typing') {
+		if (event.data?.type === 'typing' || event.data?.type === 'message:response:completion') {
 			return;
 		}
 
@@ -862,11 +921,13 @@
 		const channel = $page.url.pathname.includes(`/channels/${event.channel_id}`);
 
 		let isInBackground = document.visibilityState !== 'visible';
-		if (window.electronAPI) {
+		if (window.tether?.isFocused) {
+			isInBackground = !(await window.tether.isFocused().catch(() => false));
+		} else if (window.electronAPI) {
 			const res = await window.electronAPI.send({
 				type: 'window:isFocused'
 			});
-			if (res) {
+			if (typeof res?.isFocused === 'boolean') {
 				isInBackground = !res.isFocused;
 			}
 		}
@@ -931,10 +992,14 @@
 
 				if ($isLastActiveTab) {
 					if ($settings?.notificationEnabled ?? false) {
-						new Notification(`${title} / Airis`, {
-							body: content,
-							icon: `${WEBUI_API_BASE_URL}/users/${data?.user?.id}/profile/image`
-						});
+						notify(
+							`${title} / Airis`,
+							{
+								body: content,
+								icon: `${WEBUI_API_BASE_URL}/users/${data?.user?.id}/profile/image`
+							},
+							`/channels/${event.channel_id}${data?.parent_id ? `?thread=${data.parent_id}` : ''}`
+						);
 					}
 				}
 
@@ -989,7 +1054,7 @@
 		}
 	};
 
-	const clearExpiredSession = () => {
+	const clearExpiredSession = async () => {
 		if (isAuthRedirectInProgress) {
 			return;
 		}
@@ -999,13 +1064,14 @@
 			clearInterval(tokenTimer);
 			tokenTimer = null;
 		}
+		// Await sign-out so it cannot clear the state of the new OAuth login
+		await userSignOut().catch((error) => {
+			console.error('Error signing out expired session:', error);
+		});
 		user.set(null);
 		localStorage.removeItem('token');
 		// Clear the OAuth token cookie so /auth doesn't auto-login and redirect-loop
 		document.cookie = 'token=; Max-Age=0; path=/';
-		userSignOut().catch((error) => {
-			console.error('Error signing out expired session:', error);
-		});
 		toast.error($i18n.t('Session expired. Please sign in again.'));
 		isAuthRedirectInProgress = false;
 	};
@@ -1032,7 +1098,14 @@
 			return;
 		}
 
-		if (now >= exp - TOKEN_EXPIRY_BUFFER) {
+		if (now >= exp - Math.max(TOKEN_EXPIRY_BUFFER, window.tether ? 90 : 0)) {
+			if (window.tether) {
+				try {
+					if (await renewTetherSession()) return;
+				} catch {
+					return;
+				}
+			}
 			clearExpiredSession();
 		}
 	};
@@ -1047,47 +1120,19 @@
 			await goto(event.data.path);
 			return;
 		}
-		if (event.type === 'query' && (event.data?.query || event.data?.files?.length)) {
-			desktopEvent.set(event);
-			await goto('/');
-			return;
-		}
 		if (event.type === 'call') {
-			desktopEvent.set(event);
+			desktopEvent.set({ type: 'call' });
 			await goto('/');
 			return;
 		}
 		if (event.type === 'theme:update' && event.data?.theme) {
-			const newTheme = event.data.theme;
-			localStorage.setItem('theme', newTheme);
-			theme.set(newTheme);
-
-			// Apply theme classes (mirrors logic from chat/Settings/General.svelte)
-			const themes = ['dark', 'light', 'oled-dark'];
-			let themeToApply =
-				newTheme === 'oled-dark' ? 'dark' : newTheme === 'her' ? 'light' : newTheme;
-			if (newTheme === 'system') {
-				themeToApply = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-			}
-			themes
-				.filter((e) => e !== themeToApply)
-				.forEach((e) => {
-					e.split(' ').forEach((cls) => document.documentElement.classList.remove(cls));
-				});
-			themeToApply.split(' ').forEach((cls) => document.documentElement.classList.add(cls));
+			setTheme(event.data.theme);
 			return;
 		}
 		if (event.type === 'models:refresh') {
 			const token = localStorage.token;
 			if (token) {
-				models.set(
-					await getModels(
-						token,
-						$config?.features?.enable_direct_connections
-							? ($settings?.directConnections ?? null)
-							: null
-					)
-				);
+				models.set(await getModels(token));
 			}
 			return;
 		}
@@ -1101,13 +1146,13 @@
 		try {
 			if (event.type === 'connections:terminal') {
 				if (event.data.action === 'add') {
-					await addTerminalConnection(token, {
+					await addMachineConnection(token, {
 						url: event.data.url,
 						key: event.data.key,
 						name: 'Local Open Terminal'
 					});
 				} else if (event.data.action === 'remove') {
-					await removeTerminalConnection(token, event.data.url);
+					await removeMachineConnection(token, event.data.url);
 				}
 			} else if (event.type === 'connections:openai') {
 				if (event.data.action === 'add') {
@@ -1145,13 +1190,30 @@
 	let rootDestroyed = false;
 	const rootCleanups = [];
 
+	// Another tab signed out.
+	const storageEventHandler = (event) => {
+		if (event.key === 'token' && !event.newValue) {
+			location.href = '/auth?state=logout';
+		}
+	};
+
 	onMount(async () => {
+		const preloadError = async () => {
+			if (!mfaManagement && (await updated.check())) {
+				await unregisterServiceWorkers();
+				location.reload();
+			}
+		};
+		window.addEventListener('vite:preloadError', preloadError);
+		rootCleanups.push(() => window.removeEventListener('vite:preloadError', preloadError));
 		if (typeof BroadcastChannel !== 'undefined') {
 			bc = new BroadcastChannel('active-tab-channel');
 		}
 
 		const previousFetch = window.fetch;
 		const originalFetch = previousFetch.bind(window);
+		stopTether = await initializeTether(originalFetch);
+		if (rootDestroyed) { stopTether(); return; }
 		const sessionFetch = async (input, init) => {
 			const response = await originalFetch(input, init);
 
@@ -1162,6 +1224,13 @@
 				isAuthenticatedBackendFetch(input, init) &&
 				(await isCurrentSessionUnauthorized(originalFetch))
 			) {
+				if (window.tether) {
+					try {
+						if (await renewTetherSession(true)) return response;
+					} catch {
+						return response;
+					}
+				}
 				if (!rootDestroyed) clearExpiredSession();
 			}
 
@@ -1174,6 +1243,8 @@
 
 		window.addEventListener('message', windowMessageEventHandler);
 		rootCleanups.push(() => window.removeEventListener('message', windowMessageEventHandler));
+		window.addEventListener('storage', storageEventHandler);
+		rootCleanups.push(() => window.removeEventListener('storage', storageEventHandler));
 
 		let touchstartY = 0;
 
@@ -1314,6 +1385,9 @@
 		let queueUserId = $user?.id;
 		const unsubscribeQueueUser = user.subscribe(async (value) => {
 			if (queueUserId !== value?.id) {
+				clearFolderStates();
+				cachedChats.clear();
+				pendingChatRequest.set(null);
 				channelRequestQueues.set({});
 				queueUserId = value?.id;
 			}
@@ -1335,6 +1409,16 @@
 			}
 		});
 
+		/** @param {BeforeUnloadEvent} event */
+		const beforeUnloadHandler = (event) => {
+			if (Object.values($channelRequestQueues).some((queue) => queue.length)) {
+				event.preventDefault();
+				event.returnValue = '';
+			}
+		};
+		window.addEventListener('beforeunload', beforeUnloadHandler);
+
+		rootCleanups.push(() => window.removeEventListener('beforeunload', beforeUnloadHandler));
 		rootCleanups.push(unsubscribeQueueUser);
 		await initI18n(localStorage?.locale);
 		const isPublicRoute = isPublicMarketingRoute($page.url.pathname);
@@ -1347,9 +1431,22 @@
 				.catch((error) => console.warn('Unable to hydrate public session:', error));
 		}
 		if (!isPublicRoute) {
+			const token = localStorage.token;
+			const sessionUserRequest = token ? getSessionUser(token) : null;
+			// The app is drawn once settings are in, so they load beside the config and translations.
+			sessionUserRequest
+				?.then((sessionUser) => {
+					if ($page.route.id?.startsWith('/(app)') && ['user', 'admin'].includes(sessionUser?.role)) {
+						const request = getUserSettings(token);
+						request.catch(() => {});
+						userSettingsRequest = { token, request };
+					}
+				})
+				.catch(() => {});
+
 			let backendConfig = null;
 			try {
-				backendConfig = await getBackendConfig();
+				backendConfig = await getBackendConfig(localStorage.token);
 				if (rootDestroyed) return;
 				console.log('Backend config:', backendConfig);
 			} catch (error) {
@@ -1389,9 +1486,9 @@
 					await setupSocket($config.features?.enable_websocket ?? true);
 					if (rootDestroyed) return;
 
-					if (localStorage.token) {
+					if (sessionUserRequest) {
 						// Get Session User Info
-						const sessionUser = await getSessionUser(localStorage.token).catch((error) => {
+						const sessionUser = await sessionUserRequest.catch((error) => {
 							toast.error(`${error}`);
 							return null;
 						});
@@ -1401,7 +1498,7 @@
 							await user.set(sessionUser);
 							if (rootDestroyed) return;
 							try {
-								await config.set(await getBackendConfig());
+								await config.set(await getBackendConfig(localStorage.token));
 								if (rootDestroyed) return;
 							} catch (error) {
 								console.error('Error refreshing backend config:', error);
@@ -1497,6 +1594,13 @@
 		}
 	}
 
+	$: if (typeof window !== 'undefined')
+		setNotificationSoundEnabled($settings?.notificationSound ?? true);
+
+	const unlockNotificationSound = () => {
+		if ($settings?.notificationSound ?? true) void unlockNotificationAudio();
+	};
+
 	onDestroy(() => {
 		rootDestroyed = true;
 		rootCleanups
@@ -1508,8 +1612,11 @@
 		$socket?.off('events', chatEventHandler);
 		$socket?.off('events:channel', channelEventHandler);
 		bc?.close();
+		stopTether();
 	});
 </script>
+
+<svelte:window on:click={unlockNotificationSound} on:keydown={unlockNotificationSound} />
 
 <svelte:head>
 	{#if isPublicMarketingRoute($page.url.pathname)}
@@ -1536,7 +1643,7 @@
 
 <a
 	href="#main-content"
-	class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[9999] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-gray-900 focus:shadow-lg dark:focus:bg-gray-800 dark:focus:text-gray-100"
+	class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[9999] focus:rounded-lg focus:bg-base-0 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-base-900 focus:shadow-lg dark:focus:bg-base-800 dark:focus:text-base-100"
 >
 	{$i18n.t('Skip to main content')}
 </a>
@@ -1552,20 +1659,20 @@
 	</div>
 {/if}
 
-{#if loaded}
-	{#if mfaManagement}
-		<MfaManagement flow={mfaManagement} onClose={() => (mfaManagement = null)} />
-	{:else if $isApp}
-		<div class="flex flex-row h-screen">
-			<AppSidebar />
-
-			<div class="w-full flex-1 max-w-[calc(100%-4.5rem)]">
+{#if loaded && isPublicMarketingRoute($page.url.pathname)}
+	<slot />
+{:else if loaded}
+	<div class="flex h-dvh w-full overflow-hidden">
+		{#if $isApp && !mfaManagement}<AppSidebar />{/if}
+		<div class="min-w-0 flex-1">
+			{#if mfaManagement}
+				<MfaManagement flow={mfaManagement} onClose={() => (mfaManagement = null)} />
+			{:else}
 				<slot />
-			</div>
+			{/if}
 		</div>
-	{:else}
-		<slot />
-	{/if}
+		<CommentsHost />
+	</div>
 {/if}
 
 {#if $config?.features.enable_community_sharing}
@@ -1576,23 +1683,8 @@
 	/>
 {/if}
 
+<div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
 <div aria-live="polite">
-	<Toaster
-		theme={$theme.includes('dark')
-			? 'dark'
-			: $theme === 'system'
-				? typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
-					? 'dark'
-					: 'light'
-				: 'light'}
-		richColors
-		position="top-right"
-		closeButton
-		toastOptions={{
-			classes: {
-				closeButton:
-					'!bg-white/80 !text-gray-500 !border-gray-200 hover:!bg-gray-50 hover:!text-gray-700 dark:!bg-gray-850 dark:!text-gray-400 dark:!border-gray-700 dark:hover:!bg-gray-800 dark:hover:!text-gray-200'
-			}
-		}}
-	/>
+	<Toaster />
 </div>

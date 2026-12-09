@@ -1,9 +1,11 @@
+import json
 import logging
 import os
 import re
 import tempfile
 import time
 import zipfile
+from typing import List, Optional
 
 import requests
 from fastapi import HTTPException, status
@@ -15,7 +17,6 @@ log = logging.getLogger(__name__)
 MARKDOWN_IMAGE = re.compile(r'!\[([^\[\]\n]*)\]\(data:[^()\s]*\)')
 HTML_IMAGE = re.compile(r'<img\b[^<>]*>', re.IGNORECASE)
 
-
 def _local_api_error_body(response: requests.Response | None) -> str:
     if response is None:
         return ''
@@ -23,6 +24,75 @@ def _local_api_error_body(response: requests.Response | None) -> str:
         return f' - {response.json()}'
     except Exception:
         return f' - {response.text}'
+
+
+# Page data arrives beside the markdown: a content list (3.x, cloud) or a middle JSON (4.x)
+PAGE_DATA_FILES = ('content_list.json', 'middle_json.json', 'layout.json')
+MAX_PAGE_DATA_BYTES = 64 * 1024 * 1024
+MIN_PAGE_ANCHOR_CHARS = 16
+
+
+def page_texts(data) -> list[tuple[int, list[str]]]:
+    """List each page's text in reading order from MinerU's content list or middle JSON."""
+
+    def strings(node):
+        if isinstance(node, str):
+            line = node.strip().split('\n', 1)[0].strip()
+            if len(line) >= MIN_PAGE_ANCHOR_CHARS:
+                yield line[:80]
+        elif isinstance(node, list):
+            for item in node:
+                yield from strings(item)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                # Headers and footers are left out of the markdown
+                if 'discard' not in key:
+                    yield from strings(value)
+
+    if isinstance(data, str):
+        data = json.loads(data)
+    if isinstance(data, dict):
+        data = data.get('pages') or data.get('pdf_info') or []
+    pages: dict[int, list[str]] = {}
+    for item in data if isinstance(data, list) else []:
+        index = item.get('page_idx') if isinstance(item, dict) else None
+        if type(index) is int and index >= 0:
+            pages.setdefault(index, []).extend(strings(item))
+    return sorted(pages.items())
+
+
+def split_pages(markdown: str, metadata: dict, page_data) -> List[Document]:
+    """Split the markdown where each page's first matching text begins, or keep it whole."""
+    try:
+        pages = page_texts(page_data) if page_data else []
+    except (ValueError, AttributeError) as e:
+        log.warning('Ignoring unreadable MinerU page data: %s', e)
+        pages = []
+
+    starts = []
+    cursor = 0
+    for index, texts in pages:
+        for text in texts:
+            found = markdown.find(text, cursor)
+            if found != -1:
+                # Keep the heading or list marker in front of the text with its page
+                start = markdown.rfind('\n', cursor, found) + 1 or cursor
+                starts.append((index, start))
+                cursor = found + len(text)
+                break
+    if not starts:
+        return [Document(page_content=markdown, metadata=metadata)]
+
+    # Text ahead of the first match belongs to the first page found
+    starts[0] = (starts[0][0], 0)
+    documents = []
+    for (index, start), (_, end) in zip(starts, [*starts[1:], (None, len(markdown))]):
+        content = markdown[start:end].strip()
+        if content:
+            documents.append(
+                Document(page_content=content, metadata={**metadata, 'page': index, 'page_label': index + 1})
+            )
+    return documents
 
 
 class MinerULoader:
@@ -40,8 +110,8 @@ class MinerULoader:
         api_url: str = 'http://localhost:8000',
         api_key: str = '',
         params: dict = None,
-        timeout: int | None = 300,
-        max_markdown_bytes: int | None = None,
+        timeout: Optional[int] = 300,
+        max_markdown_bytes: Optional[int] = None,
     ):
         self.file_path = file_path
         self.api_mode = api_mode.lower()
@@ -49,6 +119,7 @@ class MinerULoader:
         self.api_key = api_key
         self.timeout = timeout
         self.max_markdown_bytes = max_markdown_bytes
+        self.page_data = None
 
         # Parse params dict with defaults
         self.params = params or {}
@@ -69,7 +140,7 @@ class MinerULoader:
         if self.api_mode == 'cloud' and not self.api_key:
             raise ValueError('API key is required for Cloud API mode')
 
-    def load(self) -> list[Document]:
+    def load(self) -> List[Document]:
         """
         Main entry point for loading and parsing the document.
         Routes to Cloud or Local API based on api_mode.
@@ -77,6 +148,8 @@ class MinerULoader:
         try:
             if self.api_mode == 'cloud':
                 return self._load_cloud_api()
+            elif self._is_tasks_api():
+                return self._load_tasks_api()
             elif self._is_v1_api():
                 return self._load_v1_api()
             else:
@@ -85,12 +158,12 @@ class MinerULoader:
             log.error(f'Error loading document with MinerU: {e}')
             raise
 
-    def _load_local_api(self) -> list[Document]:
+    def _load_local_api(self) -> List[Document]:
         """
         Load document using Local API (synchronous).
         Posts file to /file_parse endpoint and gets immediate response.
         """
-        log.info('Using MinerU Local API at %s', self.api_url)
+        log.debug('Using MinerU Local API at %s', self.api_url)
 
         filename = os.path.basename(self.file_path)
 
@@ -98,6 +171,7 @@ class MinerULoader:
         form_data = {
             **self.params,
             'return_md': 'true',
+            'return_content_list': 'true',
         }
 
         # Page ranges (Local API uses start_page_id and end_page_id)
@@ -113,7 +187,7 @@ class MinerULoader:
             with open(self.file_path, 'rb') as f:
                 files = {'files': (filename, f, 'application/octet-stream')}
 
-                log.info('Sending file to MinerU Local API: %s', filename)
+                log.debug('Sending file to MinerU Local API: %s', filename)
                 log.debug('Local API parameters: %s', form_data)
 
                 response = requests.post(
@@ -183,7 +257,7 @@ class MinerULoader:
             'version': result.get('version', 'unknown'),
         }
 
-        return [Document(page_content=markdown_content, metadata=metadata)]
+        return split_pages(markdown_content, metadata, file_result.get('content_list'))
 
     def _is_v1_api(self) -> bool:
         """
@@ -194,12 +268,19 @@ class MinerULoader:
         except requests.RequestException:
             return False
 
-    def _load_v1_api(self) -> list[Document]:
+    def _is_tasks_api(self) -> bool:
+        """Detect MinerU 4.1, whose Tasks API replaced the upload and parse job routes of 4.0."""
+        try:
+            return 'task_output_formats' in requests.get(f'{self.api_url}/v1/health', timeout=10).json()['features']
+        except (requests.RequestException, ValueError, KeyError):
+            return False
+
+    def _load_v1_api(self) -> List[Document]:
         """
         Load document using the MinerU 4.x V1 API (asynchronous).
         Uploads the file, submits a parse job, polls it and downloads the markdown.
         """
-        log.info('Using MinerU V1 API at %s', self.api_url)
+        log.debug('Using MinerU V1 API at %s', self.api_url)
 
         filename = os.path.basename(self.file_path)
 
@@ -231,7 +312,7 @@ class MinerULoader:
             },
         ).json()
 
-        log.info('Polling MinerU V1 job: %s', job['job_id'])
+        log.debug('Polling MinerU V1 job: %s', job['job_id'])
         deadline = time.monotonic() + self.timeout if self.timeout else None
         while job['status'] in ['queued', 'running']:
             if deadline and time.monotonic() > deadline:
@@ -271,16 +352,75 @@ class MinerULoader:
 
         return [Document(page_content=markdown_content, metadata=metadata)]
 
-    def _request_v1_api(self, method: str, path: str, **kwargs) -> requests.Response:
+    def _load_tasks_api(self) -> List[Document]:
+        """Load document using the MinerU 4.1 Tasks API (asynchronous)."""
+        log.debug('Using MinerU Tasks API at %s', self.api_url)
+
+        filename = os.path.basename(self.file_path)
+
+        file_entry = {'file_name': filename, 'bytes': os.path.getsize(self.file_path)}
+        if self.page_ranges and filename.lower().endswith('.pdf'):
+            file_entry['page_range'] = self.page_ranges
+
+        task = self._request_v1_api(
+            'POST',
+            '/v1/tasks',
+            json={
+                'files': [file_entry],
+                'tier': self.tier,
+                'ocr_mode': 'ocr' if self.enable_ocr else 'auto',
+            },
+        ).json()
+
+        upload = task['files'][0]['upload']
+        with open(self.file_path, 'rb') as f:
+            self._request_v1_api('PUT', upload['url'], headers=upload['headers'], data=f)
+
+        log.debug('Polling MinerU task: %s', task['task_id'])
+        deadline = time.monotonic() + self.timeout if self.timeout else None
+        while True:
+            task = self._request_v1_api('GET', f'/v1/tasks/{task["task_id"]}').json()
+            if task['status'] not in ['waiting-file', 'pending', 'running']:
+                break
+            if deadline and time.monotonic() > deadline:
+                raise HTTPException(
+                    status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail=f'MinerU processing timed out after {self.timeout} seconds',
+                )
+            time.sleep(2)
+
+        file_result = task['files'][0]
+        if task['status'] != 'completed':
+            error = file_result.get('error') or task.get('error') or {}
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail=f'MinerU processing {task["status"]}: {error.get("message", "Unknown error")}',
+            )
+
+        markdown_content = self._download_and_extract_zip(file_result['result_url'], filename)
+
+        log.info('Successfully parsed document with MinerU Tasks API: %s', filename)
+
+        metadata = {
+            'source': filename,
+            'api_mode': 'local',
+            'tier': file_result['parse']['tier'],
+            'version': file_result['parse'].get('parser_version', 'unknown'),
+        }
+
+        return split_pages(markdown_content, metadata, self.page_data)
+
+    def _request_v1_api(self, method: str, path: str, headers: Optional[dict] = None, **kwargs) -> requests.Response:
         """
         Send one request to the MinerU V1 API and raise an HTTPException on failure.
         """
+        url = path if path.startswith('http') else f'{self.api_url}{path}'
         # A 4.x server started with --api-key rejects every V1 request without it
-        headers = {'Authorization': f'Bearer {self.api_key}'} if self.api_key else None
+        # The key stays off storage URLs returned by the server
+        if self.api_key and url.startswith(f'{self.api_url}/'):
+            headers = {**(headers or {}), 'Authorization': f'Bearer {self.api_key}'}
         try:
-            response = requests.request(
-                method, f'{self.api_url}{path}', headers=headers, timeout=self.timeout, **kwargs
-            )
+            response = requests.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
             response.raise_for_status()
         except requests.Timeout:
             raise HTTPException(
@@ -299,12 +439,12 @@ class MinerULoader:
             )
         return response
 
-    def _load_cloud_api(self) -> list[Document]:
+    def _load_cloud_api(self) -> List[Document]:
         """
         Load document using Cloud API (asynchronous).
         Uses batch upload endpoint to avoid need for public file URLs.
         """
-        log.info('Using MinerU Cloud API at %s', self.api_url)
+        log.debug('Using MinerU Cloud API at %s', self.api_url)
 
         filename = os.path.basename(self.file_path)
 
@@ -329,7 +469,7 @@ class MinerULoader:
             'batch_id': batch_id,
         }
 
-        return [Document(page_content=markdown_content, metadata=metadata)]
+        return split_pages(markdown_content, metadata, self.page_data)
 
     def _request_upload_url(self, filename: str) -> tuple:
         """
@@ -356,7 +496,7 @@ class MinerULoader:
         if self.page_ranges:
             request_body['files'][0]['page_ranges'] = self.page_ranges
 
-        log.info('Requesting upload URL for: %s', filename)
+        log.debug('Requesting upload URL for: %s', filename)
         log.debug('Cloud API request body: %s', request_body)
 
         try:
@@ -408,7 +548,7 @@ class MinerULoader:
             )
 
         upload_url = file_urls[0]
-        log.info('Received upload URL for batch: %s', batch_id)
+        log.debug('Received upload URL for batch: %s', batch_id)
 
         return batch_id, upload_url
 
@@ -416,7 +556,7 @@ class MinerULoader:
         """
         Upload file to presigned URL (no authentication needed).
         """
-        log.info('Uploading file to presigned URL')
+        log.debug('Uploading file to presigned URL')
 
         try:
             with open(self.file_path, 'rb') as f:
@@ -444,7 +584,7 @@ class MinerULoader:
                 detail=f'Error uploading file: {str(e)}',
             )
 
-        log.info('File uploaded successfully')
+        log.debug('File uploaded successfully')
 
     def _poll_batch_status(self, batch_id: str, filename: str) -> dict:
         """
@@ -458,7 +598,7 @@ class MinerULoader:
         max_iterations = 300  # 10 minutes max (2 seconds per iteration)
         poll_interval = 2  # seconds
 
-        log.info('Polling batch status: %s', batch_id)
+        log.debug('Polling batch status: %s', batch_id)
 
         for iteration in range(max_iterations):
             try:
@@ -517,7 +657,7 @@ class MinerULoader:
             state = file_result.get('state')
 
             if state == 'done':
-                log.info('Processing complete for %s', filename)
+                log.debug('Processing complete for %s', filename)
                 return file_result
             elif state == 'failed':
                 error_msg = file_result.get('err_msg', 'Unknown error')
@@ -528,7 +668,7 @@ class MinerULoader:
             elif state in ['waiting-file', 'pending', 'running', 'converting']:
                 # Still processing
                 if iteration % 10 == 0:  # Log every 20 seconds
-                    log.info('Processing status: %s (iteration %s/%s)', state, iteration + 1, max_iterations)
+                    log.debug('Processing status: %s (iteration %s/%s)', state, iteration + 1, max_iterations)
                 time.sleep(poll_interval)
             else:
                 log.warning(f'Unknown state: {state}')
@@ -545,10 +685,15 @@ class MinerULoader:
         Download ZIP file from CDN and extract markdown content.
         Returns the markdown content as a string.
         """
-        log.info('Downloading results from: %s', zip_url)
+        log.debug('Downloading results from: %s', zip_url)
 
         try:
-            response = requests.get(zip_url, timeout=60)
+            headers = (
+                {'Authorization': f'Bearer {self.api_key}'}
+                if self.api_key and zip_url.startswith(f'{self.api_url}/')
+                else None
+            )
+            response = requests.get(zip_url, headers=headers, timeout=60)
             response.raise_for_status()
         except requests.HTTPError as e:
             raise HTTPException(
@@ -576,7 +721,7 @@ class MinerULoader:
                 read_errors = []
 
                 for member in md_members:
-                    log.info('Found markdown file in ZIP: %s', member.filename)
+                    log.debug('Found markdown file in ZIP: %s', member.filename)
                     try:
                         with zip_ref.open(member, 'r') as f:
                             if self.max_markdown_bytes is None:
@@ -601,6 +746,15 @@ class MinerULoader:
                         continue
                     if markdown_content:
                         break
+
+                for suffix in PAGE_DATA_FILES:
+                    member = next((m for m in members if m.filename.endswith(suffix)), None)
+                    if member and member.file_size <= MAX_PAGE_DATA_BYTES:
+                        try:
+                            self.page_data = json.loads(zip_ref.read(member))
+                            break
+                        except ValueError as e:
+                            log.warning(f'Failed to read {member.filename}: {e}')
 
                 if markdown_content is None:
                     log.error(f'Available files in ZIP: {all_files}')
@@ -639,5 +793,5 @@ class MinerULoader:
                 detail='Extracted markdown content is empty',
             )
 
-        log.info('Successfully extracted markdown content (%s characters)', len(markdown_content))
+        log.debug('Successfully extracted markdown content (%s characters)', len(markdown_content))
         return markdown_content

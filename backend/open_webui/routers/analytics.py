@@ -1,19 +1,22 @@
-import datetime as dt
 import logging
+import datetime as dt
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from open_webui.config import ENABLE_ADMIN_CHAT_ACCESS
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.internal.db import get_async_session
-from open_webui.models.chat_messages import ChatMessageModel, ChatMessages
+from open_webui.models.chat_messages import ChatMessage, ChatMessageModel, ChatMessages
 from open_webui.models.chats import Chats
 from open_webui.models.feedbacks import Feedbacks
-from open_webui.models.users import UserModel, Users
-from open_webui.utils.airis.analytics_usage_reporting import model_tag_counts
+from open_webui.models.groups import GroupMember
+from open_webui.models.tags import Tags
+from open_webui.models.users import Users
+from open_webui.utils.airis.analytics_usage_reporting import visible_messages
 from open_webui.utils.auth import get_admin_user
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
@@ -26,13 +29,18 @@ def _no_store(response: Response) -> None:
 router = APIRouter(dependencies=[Depends(_no_store)])
 
 
-####################
+def require_admin_chat_access(user=Depends(get_admin_user)):
+    if not ENABLE_ADMIN_CHAT_ACCESS:
+        raise HTTPException(403, detail='Admin chat access is disabled')
+    return user
+
+
 # Response Models
-####################
 
 
 class ModelAnalyticsEntry(BaseModel):
     model_id: str
+    name: Optional[str] = None
     count: int
     unique_users: int = 0
     unique_chats: int = 0
@@ -44,8 +52,8 @@ class ModelAnalyticsResponse(BaseModel):
 
 class UserAnalyticsEntry(BaseModel):
     user_id: str
-    name: str | None = None
-    email: str | None = None
+    name: Optional[str] = None
+    email: Optional[str] = None
     count: int
     input_tokens: int = 0
     output_tokens: int = 0
@@ -57,16 +65,14 @@ class UserAnalyticsResponse(BaseModel):
     total: int
 
 
-####################
 # Endpoints
-####################
 
 
 @router.get('/models', response_model=ModelAnalyticsResponse)
 async def get_model_analytics(
-    start_date: int | None = Query(None, description='Start timestamp (epoch)'),
-    end_date: int | None = Query(None, description='End timestamp (epoch)'),
-    group_id: str | None = Query(None, description='Filter by user group ID'),
+    start_date: Optional[int] = Query(None, description='Start timestamp (epoch)'),
+    end_date: Optional[int] = Query(None, description='End timestamp (epoch)'),
+    group_id: Optional[str] = Query(None, description='Filter by user group ID'),
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -125,14 +131,14 @@ async def get_user_analytics(
 
 @router.get('/messages', response_model=list[ChatMessageModel])
 async def get_messages(
-    model_id: str | None = Query(None, description='Filter by model ID'),
-    user_id: str | None = Query(None, description='Filter by user ID'),
-    chat_id: str | None = Query(None, description='Filter by chat ID'),
-    start_date: int | None = Query(None, description='Start timestamp (epoch)'),
-    end_date: int | None = Query(None, description='End timestamp (epoch)'),
+    model_id: Optional[str] = Query(None, description='Filter by model ID'),
+    user_id: Optional[str] = Query(None, description='Filter by user ID'),
+    chat_id: Optional[str] = Query(None, description='Filter by chat ID'),
+    start_date: Optional[int] = Query(None, description='Start timestamp (epoch)'),
+    end_date: Optional[int] = Query(None, description='End timestamp (epoch)'),
     skip: int = Query(0),
     limit: int = Query(50, le=100),
-    user=Depends(get_admin_user),
+    user=Depends(require_admin_chat_access),
     db: AsyncSession = Depends(get_async_session),
 ):
     """Query messages with filters."""
@@ -163,9 +169,9 @@ class SummaryResponse(BaseModel):
 
 @router.get('/summary', response_model=SummaryResponse)
 async def get_summary(
-    start_date: int | None = Query(None, description='Start timestamp (epoch)'),
-    end_date: int | None = Query(None, description='End timestamp (epoch)'),
-    group_id: str | None = Query(None, description='Filter by user group ID'),
+    start_date: Optional[int] = Query(None, description='Start timestamp (epoch)'),
+    end_date: Optional[int] = Query(None, description='End timestamp (epoch)'),
+    group_id: Optional[str] = Query(None, description='Filter by user group ID'),
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -262,9 +268,9 @@ class TokenUsageResponse(BaseModel):
 
 @router.get('/tokens', response_model=TokenUsageResponse)
 async def get_token_usage(
-    start_date: int | None = Query(None),
-    end_date: int | None = Query(None),
-    group_id: str | None = Query(None, description='Filter by user group ID'),
+    start_date: Optional[int] = Query(None),
+    end_date: Optional[int] = Query(None),
+    group_id: Optional[str] = Query(None, description='Filter by user group ID'),
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -289,16 +295,14 @@ async def get_token_usage(
     )
 
 
-####################
 # Model Chats Browser
-####################
 
 
 class ModelChatEntry(BaseModel):
     chat_id: str
-    user_id: str | None = None
-    user_name: str | None = None
-    first_message: str | None = None
+    user_id: Optional[str] = None
+    user_name: Optional[str] = None
+    first_message: Optional[str] = None
     updated_at: int
 
 
@@ -312,25 +316,22 @@ MODEL_CHAT_ORDER_FIELDS = {'title', 'updated_at', 'user_name'}
 
 @router.get('/models/{model_id:path}/chats', response_model=ModelChatsResponse)
 async def get_model_chats(
-    request: Request,
     model_id: str,
-    start_date: int | None = Query(None),
-    end_date: int | None = Query(None),
+    start_date: Optional[int] = Query(None),
+    end_date: Optional[int] = Query(None),
     skip: int = Query(0),
     limit: int = Query(50, le=100),
-    group_id: str | None = Query(None),
     order_by: str = Query('updated_at'),
     direction: str = Query('desc'),
-    user: UserModel = Depends(get_admin_user),
+    group_id: Optional[str] = Query(None, description='Filter by user group ID'),
+    user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
-) -> ModelChatsResponse:
+):
     """Get chats that used a specific model, with preview and feedback info."""
     if not ENABLE_ADMIN_CHAT_ACCESS:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
-    filter: dict[str, str | int] = {}
-    if group_id:
-        filter['group_id'] = group_id
+    filter = {}
     if start_date is not None:
         filter['start_date'] = start_date
     if end_date is not None:
@@ -356,9 +357,7 @@ async def get_model_chats(
     )
 
 
-####################
 # Model Overview
-####################
 
 
 class HistoryEntry(BaseModel):
@@ -411,21 +410,19 @@ async def get_model_overview(
             counts = history_counts.get(date, {'won': 0, 'lost': 0})
             history.append(HistoryEntry(date=date, **counts))
             current += dt.timedelta(days=1)
-    tags = await model_tag_counts(db, model_id, start, end, group_id)
-    return ModelOverviewResponse(history=history, tags=[TagEntry(**tag) for tag in tags])
+    chats = visible_messages(select(ChatMessage.chat_id)).where(
+        ChatMessage.model_id == model_id, ChatMessage.role == 'assistant', ChatMessage.created_at < end
+    )
+    if start is not None:
+        chats = chats.where(ChatMessage.created_at >= start)
+    if group_id:
+        chats = chats.where(ChatMessage.user_id.in_(select(GroupMember.user_id).where(GroupMember.group_id == group_id)))
+    counts = await Tags.get_tag_counts('chat', chats, db=db)
+    tags = sorted(counts, key=lambda tag: (-tag['count'], tag['id']))[:10]
+    return ModelOverviewResponse(history=history, tags=[TagEntry(tag=tag['id'], count=tag['count']) for tag in tags])
 
 
-####################
 # Session Explorer
-####################
-
-
-def require_session_access(user=Depends(get_admin_user)):
-    from open_webui.config import ENABLE_ADMIN_CHAT_ACCESS
-
-    if not ENABLE_ADMIN_CHAT_ACCESS:
-        raise HTTPException(403, detail='Admin chat access is disabled')
-    return user
 
 
 def validate_session_range(start_date, end_date):
@@ -448,7 +445,7 @@ async def get_sessions(
     token_max: int | None = Query(None, ge=1),
     skip: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=50),
-    user=Depends(require_session_access),
+    user=Depends(require_admin_chat_access),
     db: AsyncSession = Depends(get_async_session),
 ):
     from open_webui.models.analytics_sessions import list_sessions
@@ -482,7 +479,7 @@ async def get_session_messages(
     group_id: str | None = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=50),
-    user=Depends(require_session_access),
+    user=Depends(require_admin_chat_access),
     db: AsyncSession = Depends(get_async_session),
 ):
     from open_webui.models.analytics_sessions import session_messages
@@ -505,7 +502,7 @@ async def get_session_events(
     group_id: str | None = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
-    user=Depends(require_session_access),
+    user=Depends(require_admin_chat_access),
     db: AsyncSession = Depends(get_async_session),
 ):
     from open_webui.models.analytics_sessions import message_events
@@ -529,7 +526,7 @@ async def get_session_trace(
     limit: int = Query(50, ge=1, le=50),
     view: Literal['all', 'tools', 'errors'] = 'all',
     include_chart: bool = False,
-    user=Depends(require_session_access),
+    user=Depends(require_admin_chat_access),
     db: AsyncSession = Depends(get_async_session),
 ):
     from open_webui.models.analytics_sessions import session_trace

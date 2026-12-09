@@ -533,9 +533,9 @@
 			<div class="space-y-2">
 				<div>
 					<div class=" mb-2 text-sm font-normal flex items-center gap-1.5">
-						<div>
+						<label for="pull-model-tag">
 							{$i18n.t('Pull a model from Ollama.com')}
-						</div>
+						</label>
 
 						<div>
 							<Tooltip content={$i18n.t('Update All Models')} placement="top">
@@ -564,8 +564,9 @@
 						</div>
 					</div>
 					<div class="flex w-full">
-						<div class="flex-1 mr-2">
+						<div class="flex-1 me-2">
 							<input
+								id="pull-model-tag"
 								class={inputClass}
 								placeholder={$i18n.t('Enter model tag (e.g. {{modelTag}})', {
 									modelTag: 'mistral:7b'
@@ -576,6 +577,7 @@
 						<Tooltip content={$i18n.t('Pull Model')} placement="top">
 							<button
 								class={iconButtonClass}
+								aria-label={$i18n.t('Pull Model')}
 								on:click={() => {
 									pullModelHandler();
 								}}
@@ -630,10 +632,10 @@
 						</Tooltip>
 					</div>
 
-					<div class="mt-2 mb-1 text-xs text-gray-400 dark:text-gray-500">
+					<div class="mt-2 mb-1 text-xs text-base-500 dark:text-base-400">
 						{$i18n.t('To access the available model names for downloading,')}
 						<a
-							class=" text-gray-500 dark:text-gray-300 font-normal underline"
+							class=" text-base-500 dark:text-base-300 font-normal underline"
 							href="https://ollama.com/library"
 							target="_blank">{$i18n.t('click here.')}</a
 						>
@@ -648,14 +650,14 @@
 
 							<Tooltip content={$i18n.t('Cancel')}>
 								<button
-									class="text-gray-800 dark:text-gray-100"
+									class="text-base-800 dark:text-base-100"
 									aria-label={$i18n.t('Cancel')}
 									on:click={() => {
 										cancelUpdateModelHandler(updateModelId);
 									}}
 								>
 									<svg
-										class="w-4 h-4 text-gray-800 dark:text-white"
+										class="w-4 h-4 text-base-800 dark:text-base-0"
 										aria-hidden="true"
 										xmlns="http://www.w3.org/2000/svg"
 										width="24"
@@ -682,10 +684,10 @@
 								<div class="flex flex-col">
 									<div class="font-normal mb-1">{model}</div>
 									<div class="">
-										<div class="flex flex-row justify-between space-x-4 pr-2">
+										<div class="flex flex-row justify-between space-x-4 pe-2">
 											<div class=" flex-1">
 												<div
-													class="dark:bg-gray-600 bg-gray-500 text-xs font-normal text-gray-100 text-center p-0.5 leading-none rounded-full"
+													class="dark:bg-base-600 bg-base-500 text-xs font-normal text-base-100 text-center p-0.5 leading-none rounded-full"
 													style="width: {Math.max(
 														15,
 														$MODEL_DOWNLOAD_POOL[model].pullProgress ?? 0
@@ -697,14 +699,14 @@
 
 											<Tooltip content={$i18n.t('Cancel')}>
 												<button
-													class="text-gray-800 dark:text-gray-100"
+													class="text-base-800 dark:text-base-100"
 													aria-label={$i18n.t('Cancel')}
 													on:click={() => {
 														cancelModelPullHandler(model);
 													}}
 												>
 													<svg
-														class="w-4 h-4 text-gray-800 dark:text-white"
+														class="w-4 h-4 text-base-800 dark:text-base-0"
 														aria-hidden="true"
 														xmlns="http://www.w3.org/2000/svg"
 														width="24"
@@ -724,7 +726,7 @@
 											</Tooltip>
 										</div>
 										{#if 'digest' in $MODEL_DOWNLOAD_POOL[model]}
-											<div class="mt-1 text-xs dark:text-gray-500" style="font-size: 0.5rem;">
+											<div class="mt-1 text-xs dark:text-base-500" style="font-size: 0.5rem;">
 												{$MODEL_DOWNLOAD_POOL[model].digest}
 											</div>
 										{/if}
@@ -738,7 +740,7 @@
 				<div>
 					<div class=" mb-2 text-sm font-normal">{$i18n.t('Delete a model')}</div>
 					<div class="flex w-full">
-						<div class="flex-1 mr-2">
+						<div class="flex-1 me-2">
 							<SettingsSelect
 								bind:value={deleteModelTag}
 								className="w-full"
@@ -747,7 +749,7 @@
 								<option value="" disabled selected>{$i18n.t('Select a model')}</option>
 
 								{#each ollamaModels as model}
-									<option value={model.id} class="bg-gray-50 dark:bg-gray-700"
+									<option value={model.id} class="bg-base-50 dark:bg-base-700"
 										>{model.name + ' (' + (model.size / 1024 ** 3).toFixed(1) + ' GB)'}</option
 									>
 								{/each}
@@ -780,10 +782,13 @@
 				</div>
 
 				<div>
-					<div class=" mb-2 text-sm font-normal">{$i18n.t('Create a model')}</div>
+					<label for="create-model-tag" class="block mb-2 text-sm font-normal"
+						>{$i18n.t('Create a model')}</label
+					>
 					<div class="flex w-full">
-						<div class="flex-1 mr-2 flex flex-col gap-2">
+						<div class="flex-1 me-2 flex flex-col gap-2">
 							<input
+								id="create-model-tag"
 								class={inputClass}
 								placeholder={$i18n.t('Enter model tag (e.g. {{modelTag}})', {
 									modelTag: 'my-modelfile'
@@ -796,6 +801,7 @@
 								bind:value={createModelObject}
 								class="{textareaClass} resize-none scrollbar-hidden"
 								rows="6"
+								aria-label={$i18n.t('Model JSON')}
 								placeholder={`e.g. {"model": "my-modelfile", "from": "ollama:7b"})`}
 								disabled={createModelLoading}
 							></textarea>
@@ -835,10 +841,10 @@
 						<div class="flex flex-col mt-1">
 							<div class="font-normal mb-1">{createModelName}</div>
 							<div class="">
-								<div class="flex flex-row justify-between space-x-4 pr-2">
+								<div class="flex flex-row justify-between space-x-4 pe-2">
 									<div class=" flex-1">
 										<div
-											class="dark:bg-gray-600 bg-gray-500 text-xs font-normal text-gray-100 text-center p-0.5 leading-none rounded-full"
+											class="dark:bg-base-600 bg-base-500 text-xs font-normal text-base-100 text-center p-0.5 leading-none rounded-full"
 											style="width: {Math.max(15, createModelPullProgress ?? 0)}%"
 										>
 											{createModelPullProgress ?? 0}%
@@ -846,7 +852,7 @@
 									</div>
 								</div>
 								{#if createModelDigest}
-									<div class="mt-1 text-xs dark:text-gray-500" style="font-size: 0.5rem;">
+									<div class="mt-1 text-xs dark:text-base-500" style="font-size: 0.5rem;">
 										{createModelDigest}
 									</div>
 								{/if}
@@ -859,7 +865,7 @@
 					<div class="flex justify-between items-center text-xs">
 						<div class="text-sm font-normal"><ExperimentalBadge /></div>
 						<button
-							class=" text-xs font-normal text-gray-500"
+							class=" text-xs font-normal text-base-500"
 							type="button"
 							on:click={() => {
 								showExperimentalOllama = !showExperimentalOllama;
@@ -889,9 +895,9 @@
 								type="button"
 							>
 								{#if modelUploadMode === 'file'}
-									<span class="ml-2 self-center">{$i18n.t('File Mode')}</span>
+									<span class="ms-2 self-center">{$i18n.t('File Mode')}</span>
 								{:else}
-									<span class="ml-2 self-center">{$i18n.t('URL Mode')}</span>
+									<span class="ms-2 self-center">{$i18n.t('URL Mode')}</span>
 								{/if}
 							</button>
 						</div>
@@ -899,7 +905,7 @@
 						<div class="flex w-full mb-1.5">
 							<div class="flex flex-col w-full">
 								{#if modelUploadMode === 'file'}
-									<div class="flex-1 {modelInputFile && modelInputFile.length > 0 ? 'mr-2' : ''}">
+									<div class="flex-1 {modelInputFile && modelInputFile.length > 0 ? 'me-2' : ''}">
 										<input
 											id="model-upload-input"
 											bind:this={modelUploadInputElement}
@@ -928,12 +934,13 @@
 										</button>
 									</div>
 								{:else}
-									<div class="flex-1 {modelFileUrl !== '' ? 'mr-2' : ''}">
+									<div class="flex-1 {modelFileUrl !== '' ? 'me-2' : ''}">
 										<input
 											class={inputClass}
 											type="url"
 											required
 											bind:value={modelFileUrl}
+											aria-label={$i18n.t('Type Hugging Face Resolve (Download) URL')}
 											placeholder={$i18n.t('Type Hugging Face Resolve (Download) URL')}
 										/>
 									</div>
@@ -942,7 +949,12 @@
 
 							{#if (modelUploadMode === 'file' && modelInputFile && modelInputFile.length > 0) || (modelUploadMode === 'url' && modelFileUrl !== '')}
 								<Tooltip content={$i18n.t('Upload Model')} placement="top">
-									<button class={iconButtonClass} type="submit" disabled={modelLoading}>
+									<button
+										class={iconButtonClass}
+										type="submit"
+										aria-label={$i18n.t('Upload Model')}
+										disabled={modelLoading}
+									>
 										{#if modelLoading}
 											<div class="self-center">
 												<svg
@@ -1010,7 +1022,7 @@
 						<div class=" mt-1 text-xs text-gray-400 dark:text-gray-500">
 							{$i18n.t('To access the GGUF models available for downloading,')}
 							<a
-								class=" text-gray-500 dark:text-gray-300 font-normal underline"
+								class=" text-base-500 dark:text-base-300 font-normal underline"
 								href="https://huggingface.co/models?search=gguf"
 								target="_blank">{$i18n.t('click here.')}</a
 							>
@@ -1020,15 +1032,15 @@
 							<div class="mt-2">
 								<div class=" mb-2 text-xs">{$i18n.t('Upload Progress')}</div>
 
-								<div class="w-full rounded-full dark:bg-gray-800">
+								<div class="w-full rounded-full dark:bg-base-800">
 									<div
-										class="dark:bg-gray-600 bg-gray-500 text-xs font-normal text-gray-100 text-center p-0.5 leading-none rounded-full"
+										class="dark:bg-base-600 bg-base-500 text-xs font-normal text-base-100 text-center p-0.5 leading-none rounded-full"
 										style="width: 100%"
 									>
 										{uploadMessage}
 									</div>
 								</div>
-								<div class="mt-1 text-xs dark:text-gray-500" style="font-size: 0.5rem;">
+								<div class="mt-1 text-xs dark:text-base-500" style="font-size: 0.5rem;">
 									{modelFileDigest}
 								</div>
 							</div>
@@ -1036,15 +1048,15 @@
 							<div class="mt-2">
 								<div class=" mb-2 text-xs">{$i18n.t('Upload Progress')}</div>
 
-								<div class="w-full rounded-full dark:bg-gray-800">
+								<div class="w-full rounded-full dark:bg-base-800">
 									<div
-										class="dark:bg-gray-600 bg-gray-500 text-xs font-normal text-gray-100 text-center p-0.5 leading-none rounded-full"
+										class="dark:bg-base-600 bg-base-500 text-xs font-normal text-base-100 text-center p-0.5 leading-none rounded-full"
 										style="width: {Math.max(15, uploadProgress ?? 0)}%"
 									>
 										{uploadProgress ?? 0}%
 									</div>
 								</div>
-								<div class="mt-1 text-xs dark:text-gray-500" style="font-size: 0.5rem;">
+								<div class="mt-1 text-xs dark:text-base-500" style="font-size: 0.5rem;">
 									{modelFileDigest}
 								</div>
 							</div>

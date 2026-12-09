@@ -104,7 +104,10 @@ class ChromaClient(VectorDBBase):
                     }
                 )
             return None
+        except NotFoundError:
+            return None
         except Exception:
+            log.exception('Error searching collection %s', collection_name)
             return None
 
     def query(self, collection_name: str, filter: dict, limit: int | None = None) -> GetResult | None:

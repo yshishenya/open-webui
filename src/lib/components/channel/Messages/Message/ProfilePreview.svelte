@@ -14,8 +14,10 @@
 	import { getContext, onDestroy, type ComponentProps } from 'svelte';
 	import type { SessionUser } from '$lib/stores';
 	import { user as sessionUser } from '$lib/stores';
+	import type { AppLayoutContext } from '$lib/types';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
+	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 	import UserStatusLinkPreview from './UserStatusLinkPreview.svelte';
 
 	export let user: Pick<SessionUser, 'id'> & Partial<Pick<SessionUser, 'name'>> | null | undefined = null;
@@ -26,6 +28,8 @@
 	export let sideOffset = 8;
 
 	export let openPreview = false;
+	// Replaces opening the profile.
+	export let onClick: ((userId: string) => void) | null = null;
 
 	const closeProfilePreview = (): void => {
 		if (openPreview) {
@@ -59,7 +63,15 @@
 					{...props}
 					type="button"
 					aria-label={user.name || $i18n.t('User')}
-					onclick={() => (openPreview = !openPreview)}
+					aria-haspopup={undefined}
+					aria-expanded={undefined}
+					aria-controls={undefined}
+					onfocus={undefined}
+					onclick={() => {
+						const open = onClick ?? appLayout?.openProfile;
+						openPreview = open ? false : !openPreview;
+						if (user.id) open?.(user.id);
+					}}
 				>
 					<slot />
 				</button>

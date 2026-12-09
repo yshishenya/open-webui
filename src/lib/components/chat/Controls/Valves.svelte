@@ -26,6 +26,9 @@
 
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Valves from '$lib/components/common/Valves.svelte';
+	import { getChatContext } from '$lib/components/chat/context';
+
+	const { models } = getChatContext();
 
 	const dispatch = createEventDispatcher();
 
@@ -175,16 +178,17 @@
 					<div class="flex-1">
 						<select
 							class="w-full rounded-sm py-1 px-1 text-xs bg-transparent outline-hidden"
+							aria-label={$i18n.t('Type')}
 							bind:value={tab}
 							placeholder={$i18n.t('Select')}
 						>
 							{#if $config?.features?.enable_tools}
-								<option value="tools" class="bg-gray-100 dark:bg-gray-800"
+								<option value="tools" class="bg-base-100 dark:bg-base-800"
 									>{$i18n.t('Tools')}</option
 								>
 							{/if}
 							{#if $config?.features?.enable_functions}
-								<option value="functions" class="bg-gray-100 dark:bg-gray-800"
+								<option value="functions" class="bg-base-100 dark:bg-base-800"
 									>{$i18n.t('Functions')}</option
 								>
 							{/if}
@@ -194,10 +198,11 @@
 					<div class="flex-1">
 						<select
 							class="w-full rounded-sm py-1 px-1 text-xs bg-transparent outline-hidden"
+							aria-label={tab === 'tools' ? $i18n.t('Select a tool') : $i18n.t('Select a function')}
 							bind:value={selectedId}
 						>
 							{#if tab === 'tools'}
-								<option value="" selected disabled class="bg-gray-100 dark:bg-gray-800"
+								<option value="" selected disabled class="bg-base-100 dark:bg-base-800"
 									>{$i18n.t('Select a tool')}</option
 								>
 
@@ -209,7 +214,7 @@
 									>
 								{/each}
 							{:else if tab === 'functions'}
-								<option value="" selected disabled class="bg-gray-100 dark:bg-gray-800"
+								<option value="" selected disabled class="bg-base-100 dark:bg-base-800"
 									>{$i18n.t('Select a function')}</option
 								>
 

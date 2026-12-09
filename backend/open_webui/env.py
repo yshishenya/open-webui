@@ -20,9 +20,7 @@ import markdown
 from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives import serialization
 
-####################################
 # Load .env file
-####################################
 
 # Use .resolve() to get the canonical path, removing any '..' or '.' components
 ENV_FILE_PATH = Path(__file__).resolve()
@@ -74,9 +72,7 @@ if not USE_SLIM and sys.platform == 'darwin' and DEVICE_TYPE == 'cpu':
 # Torch MPS inference is not thread-safe and a concurrent call kills the whole process.
 MPS_INFERENCE_LOCK = threading.Lock() if DEVICE_TYPE == 'mps' else nullcontext()
 
-####################################
-# LOGGING
-####################################
+# Logging
 
 _LEVEL_MAP = {
     'DEBUG': 'debug',
@@ -134,9 +130,7 @@ if _cuda_error:
 
 SRC_LOG_LEVELS = {}  # Legacy variable, do not remove
 
-####################################
 # ENV (dev,test,prod)
-####################################
 
 ENV = os.getenv('ENV', 'dev')
 
@@ -223,9 +217,7 @@ for version in soup.find_all('h2'):
 
 CHANGELOG = changelog_json
 
-####################################
-# DATA/FRONTEND BUILD DIR
-####################################
+# Data/frontend build dir
 
 DATA_DIR = Path(os.getenv('DATA_DIR', BACKEND_DIR / 'data')).resolve()
 
@@ -258,9 +250,7 @@ FRONTEND_BUILD_DIR = Path(os.getenv('FRONTEND_BUILD_DIR', BASE_DIR / 'build')).r
 if FROM_INIT_PY:
     FRONTEND_BUILD_DIR = Path(os.getenv('FRONTEND_BUILD_DIR', OPEN_WEBUI_DIR / 'frontend')).resolve()
 
-####################################
 # Database
-####################################
 
 # Check if the file exists
 if os.path.exists(f'{DATA_DIR}/ollama.db'):
@@ -371,17 +361,23 @@ RESET_CONFIG_ON_START = os.getenv('RESET_CONFIG_ON_START', 'False').lower() == '
 ENABLE_REALTIME_CHAT_SAVE = os.getenv('ENABLE_REALTIME_CHAT_SAVE', 'False').lower() == 'true'
 ENABLE_QUERIES_CACHE = os.getenv('ENABLE_QUERIES_CACHE', 'False').lower() == 'true'
 ENABLE_ADMIN_CHAT_ACCESS = os.getenv('ENABLE_ADMIN_CHAT_ACCESS', 'True').lower() == 'true'
-RAG_SYSTEM_CONTEXT = os.getenv('RAG_SYSTEM_CONTEXT', 'False').lower() == 'true'
+RETRIEVAL_SYSTEM_CONTEXT = (
+    os.getenv('RETRIEVAL_SYSTEM_CONTEXT', os.getenv('RAG_SYSTEM_CONTEXT', 'False')).lower() == 'true'
+)
 
 # Empty by default: chunk metadata also holds internal bookkeeping (file hashes, collection names, scores).
-RAG_SOURCE_METADATA_KEYS = [key.strip() for key in os.getenv('RAG_SOURCE_METADATA_KEYS', '').split(',') if key.strip()]
+RETRIEVAL_SOURCE_METADATA_KEYS = [
+    key.strip()
+    for key in os.getenv('RETRIEVAL_SOURCE_METADATA_KEYS', os.getenv('RAG_SOURCE_METADATA_KEYS', '')).split(',')
+    if key.strip()
+]
 
-####################################
-# REDIS
-####################################
+# Redis
 
 REDIS_URL = os.getenv('REDIS_URL', '')
 REDIS_CLUSTER = os.getenv('REDIS_CLUSTER', 'False').lower() == 'true'
+# refresh cluster topology from REDIS_URL, not from node IPs that managed clusters replace during maintenance
+REDIS_CLUSTER_DYNAMIC_STARTUP_NODES = os.getenv('REDIS_CLUSTER_DYNAMIC_STARTUP_NODES', 'False').lower() == 'true'
 
 REDIS_KEY_PREFIX = os.getenv('REDIS_KEY_PREFIX', 'open-webui')
 
@@ -456,9 +452,7 @@ else:
     except Exception:
         REDIS_RECONNECT_DELAY = None
 
-####################################
 # Uvicorn
-####################################
 
 try:
     UVICORN_WORKERS = max(int(os.getenv('UVICORN_WORKERS', '1')), 1)
@@ -468,9 +462,7 @@ except (ValueError, TypeError):
 # tiny delta-stream frames make per-frame websocket compression CPU-bound, allow opting out (true/false)
 UVICORN_WS_PER_MESSAGE_DEFLATE = os.getenv('UVICORN_WS_PER_MESSAGE_DEFLATE', 'True').lower() == 'true'
 
-####################################
-# WEBSOCKET SUPPORT
-####################################
+# Websocket support
 
 ENABLE_WEBSOCKET_SUPPORT = os.getenv('ENABLE_WEBSOCKET_SUPPORT', 'True').lower() == 'true'
 
@@ -675,22 +667,23 @@ try:
 except (ValueError, TypeError):
     AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA = 10
 
-# Terminal requests can provision a container before returning metadata.
-AIOHTTP_CLIENT_TIMEOUT_TERMINAL = os.getenv(
-    'AIOHTTP_CLIENT_TIMEOUT_TERMINAL',
-    os.getenv('AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA', '60'),
+# Machine requests can provision a container before returning metadata.
+# AIOHTTP_CLIENT_TIMEOUT_TERMINAL is the former name, still read as a fallback.
+AIOHTTP_CLIENT_TIMEOUT_MACHINE = os.getenv(
+    'AIOHTTP_CLIENT_TIMEOUT_MACHINE',
+    os.getenv('AIOHTTP_CLIENT_TIMEOUT_TERMINAL', os.getenv('AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA', '60')),
 )
 
-if AIOHTTP_CLIENT_TIMEOUT_TERMINAL == '':
-    AIOHTTP_CLIENT_TIMEOUT_TERMINAL = None
+if AIOHTTP_CLIENT_TIMEOUT_MACHINE == '':
+    AIOHTTP_CLIENT_TIMEOUT_MACHINE = None
 else:
     try:
-        AIOHTTP_CLIENT_TIMEOUT_TERMINAL = int(AIOHTTP_CLIENT_TIMEOUT_TERMINAL)
+        AIOHTTP_CLIENT_TIMEOUT_MACHINE = int(AIOHTTP_CLIENT_TIMEOUT_MACHINE)
     except (ValueError, TypeError):
-        AIOHTTP_CLIENT_TIMEOUT_TERMINAL = 60
+        AIOHTTP_CLIENT_TIMEOUT_MACHINE = 60
 
-if AIOHTTP_CLIENT_TIMEOUT_TERMINAL is not None and AIOHTTP_CLIENT_TIMEOUT_TERMINAL <= 0:
-    AIOHTTP_CLIENT_TIMEOUT_TERMINAL = None
+if AIOHTTP_CLIENT_TIMEOUT_MACHINE is not None and AIOHTTP_CLIENT_TIMEOUT_MACHINE <= 0:
+    AIOHTTP_CLIENT_TIMEOUT_MACHINE = None
 
 AIOHTTP_FILE_STREAM_CHUNK_SIZE = os.getenv('AIOHTTP_FILE_STREAM_CHUNK_SIZE', str(1024 * 1024))
 try:
@@ -717,6 +710,16 @@ else:
     except Exception:
         AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER = AIOHTTP_CLIENT_TIMEOUT
 
+AIOHTTP_CLIENT_TIMEOUT_EMBEDDING = os.getenv('AIOHTTP_CLIENT_TIMEOUT_EMBEDDING', '')
+
+if AIOHTTP_CLIENT_TIMEOUT_EMBEDDING == '':
+    AIOHTTP_CLIENT_TIMEOUT_EMBEDDING = AIOHTTP_CLIENT_TIMEOUT
+else:
+    try:
+        AIOHTTP_CLIENT_TIMEOUT_EMBEDDING = int(AIOHTTP_CLIENT_TIMEOUT_EMBEDDING)
+    except Exception:
+        AIOHTTP_CLIENT_TIMEOUT_EMBEDDING = AIOHTTP_CLIENT_TIMEOUT
+
 # Timeout (in seconds) for each MCP protocol request other than a tool call:
 # the legacy initialize handshake, tool listing and resource reads. Raise it
 # for cold-start servers or servers exposing many tools. The SDK bounds its
@@ -729,9 +732,7 @@ except (ValueError, TypeError):
     MCP_INITIALIZE_TIMEOUT = 10
 
 
-####################################
 # AIOHTTP Connection Pool
-####################################
 
 AIOHTTP_POOL_CONNECTIONS = os.getenv('AIOHTTP_POOL_CONNECTIONS', '')
 if AIOHTTP_POOL_CONNECTIONS == '':
@@ -761,36 +762,40 @@ except ValueError:
 
 # Target chunks buffered before insertion, rounded up to a whole embedding batch.
 try:
-    RAG_EMBEDDING_BUFFER_SIZE = int(os.getenv('RAG_EMBEDDING_BUFFER_SIZE', '1000'))
-    if RAG_EMBEDDING_BUFFER_SIZE <= 0:
+    EMBEDDING_BUFFER_SIZE = int(os.getenv('EMBEDDING_BUFFER_SIZE', os.getenv('RAG_EMBEDDING_BUFFER_SIZE', '1000')))
+    if EMBEDDING_BUFFER_SIZE <= 0:
         raise ValueError
 except ValueError:
-    log.warning('RAG_EMBEDDING_BUFFER_SIZE must be a positive integer. Defaulting to 1000.')
-    RAG_EMBEDDING_BUFFER_SIZE = 1000
+    log.warning('EMBEDDING_BUFFER_SIZE must be a positive integer. Defaulting to 1000.')
+    EMBEDDING_BUFFER_SIZE = 1000
 
-RAG_EMBEDDING_TIMEOUT = os.getenv('RAG_EMBEDDING_TIMEOUT', '')
+try:
+    EMBEDDING_MAX_RETRIES = int(os.getenv('EMBEDDING_MAX_RETRIES', '2'))
+    if EMBEDDING_MAX_RETRIES < 0:
+        raise ValueError
+except ValueError:
+    log.warning('EMBEDDING_MAX_RETRIES must be a non-negative integer. Defaulting to 2.')
+    EMBEDDING_MAX_RETRIES = 2
 
-if RAG_EMBEDDING_TIMEOUT == '':
-    RAG_EMBEDDING_TIMEOUT = None
+EMBEDDING_TIMEOUT = os.getenv('EMBEDDING_TIMEOUT', os.getenv('RAG_EMBEDDING_TIMEOUT', ''))
+
+if EMBEDDING_TIMEOUT == '':
+    EMBEDDING_TIMEOUT = None
 else:
     try:
-        RAG_EMBEDDING_TIMEOUT = int(RAG_EMBEDDING_TIMEOUT)
+        EMBEDDING_TIMEOUT = int(EMBEDDING_TIMEOUT)
     except Exception:
-        RAG_EMBEDDING_TIMEOUT = None
+        EMBEDDING_TIMEOUT = None
 
 
-####################################
 # Auth
-####################################
 
 WEBUI_AUTH = os.getenv('WEBUI_AUTH', 'True').lower() == 'true'
 
 ENABLE_INITIAL_ADMIN_SIGNUP = os.getenv('ENABLE_INITIAL_ADMIN_SIGNUP', 'False').lower() == 'true'
 ENABLE_SIGNUP_PASSWORD_CONFIRMATION = os.getenv('ENABLE_SIGNUP_PASSWORD_CONFIRMATION', 'False').lower() == 'true'
 
-####################################
 # Secret key & cookies
-####################################
 
 # WEBUI_JWT_SECRET_KEY is deprecated; use WEBUI_SECRET_KEY instead.
 # No hardcoded fallback by design: the supported start scripts set/auto-generate it; unset is rejected below.
@@ -824,9 +829,7 @@ if WEBUI_AUTH and WEBUI_SECRET_KEY == '':
 
 ENABLE_COMPRESSION_MIDDLEWARE = os.getenv('ENABLE_COMPRESSION_MIDDLEWARE', 'True').lower() == 'true'
 
-####################################
 # Admin Account Runtime Creation
-####################################
 
 # Optional env vars for creating an admin account on startup
 # Useful for headless/automated deployments
@@ -875,11 +878,14 @@ ENABLE_RETRIEVAL_UNSCOPED_COLLECTIONS = os.getenv('ENABLE_RETRIEVAL_UNSCOPED_COL
 
 # Falls back to the upload size limit, because a document cannot legitimately carry more metadata
 # than the file itself is allowed to be. Left unbounded, a small archive that expands enormously
-# during extraction can exhaust memory. RAG_FILE_MAX_SIZE is in MB.
-RAG_METADATA_MAX_VALUE_CHARS = (
-    int(os.getenv('RAG_METADATA_MAX_VALUE_CHARS'))
-    if os.getenv('RAG_METADATA_MAX_VALUE_CHARS')
-    else ((int(os.getenv('RAG_FILE_MAX_SIZE', '0')) or 0) * 1024 * 1024 or None)
+# during extraction can exhaust memory. FILE_MAX_SIZE is in MB.
+VECTOR_METADATA_MAX_VALUE_CHARS = os.getenv(
+    'VECTOR_METADATA_MAX_VALUE_CHARS', os.getenv('RAG_METADATA_MAX_VALUE_CHARS')
+)
+VECTOR_METADATA_MAX_VALUE_CHARS = (
+    int(VECTOR_METADATA_MAX_VALUE_CHARS)
+    if VECTOR_METADATA_MAX_VALUE_CHARS
+    else ((int(os.getenv('FILE_MAX_SIZE', os.getenv('RAG_FILE_MAX_SIZE', '0'))) or 0) * 1024 * 1024 or None)
 )
 
 MINERU_MAX_MARKDOWN_BYTES = (
@@ -908,9 +914,7 @@ ENABLE_OPENAI_API_PASSTHROUGH = os.getenv('ENABLE_OPENAI_API_PASSTHROUGH', 'Fals
 
 WEBUI_AUTH_SIGNOUT_REDIRECT_URL = os.getenv('WEBUI_AUTH_SIGNOUT_REDIRECT_URL', None)
 
-####################################
 # OAUTH Configuration
-####################################
 ENABLE_OAUTH_EMAIL_FALLBACK = os.getenv('ENABLE_OAUTH_EMAIL_FALLBACK', 'False').lower() == 'true'
 
 ENABLE_OAUTH_ID_TOKEN_COOKIE = os.getenv('ENABLE_OAUTH_ID_TOKEN_COOKIE', 'True').lower() == 'true'
@@ -945,9 +949,7 @@ OAUTH_TOKEN_EXCHANGE_TRUSTED_CLIENT_IDS = [
 # Requires Redis for JWT revocation.
 ENABLE_OAUTH_BACKCHANNEL_LOGOUT = os.getenv('ENABLE_OAUTH_BACKCHANNEL_LOGOUT', 'False').lower() == 'true'
 
-####################################
 # SCIM Configuration
-####################################
 
 ENABLE_SCIM = os.getenv('ENABLE_SCIM', os.getenv('SCIM_ENABLED', 'False')).lower() == 'true'
 SCIM_TOKEN = os.getenv('SCIM_TOKEN', '')
@@ -960,9 +962,7 @@ if ENABLE_SCIM and not SCIM_AUTH_PROVIDER:
         'to enable externalId storage.'
     )
 
-####################################
 # LICENSE_KEY
-####################################
 
 LICENSE_KEY = os.getenv('LICENSE_KEY', '')
 
@@ -983,9 +983,7 @@ if LICENSE_PUBLIC_KEY:
 """.encode())
 
 
-####################################
 # WEBUI Identity
-####################################
 
 # LICENSE covers this Open WebUI branding surface, including name, logo,
 # visual, textual, symbolic identifiers, metadata, and surrounding UI.
@@ -1003,9 +1001,7 @@ WEBUI_FAVICON_URL = 'https://airis.you/static/favicon.png'
 WEBUI_BUILD_HASH = os.getenv('WEBUI_BUILD_HASH', 'dev-build')
 TRUSTED_SIGNATURE_KEY = os.getenv('TRUSTED_SIGNATURE_KEY', '')
 
-####################################
 # Feature flags
-####################################
 
 SAFE_MODE = os.getenv('SAFE_MODE', 'False').lower() == 'true'
 ENABLE_EASTER_EGGS = os.getenv('ENABLE_EASTER_EGGS', 'True').lower() == 'true'
@@ -1027,9 +1023,7 @@ PROFILE_IMAGE_ALLOWED_MIME_TYPES = frozenset(
 _profile_image_max_data_uri_size = os.getenv('PROFILE_IMAGE_MAX_DATA_URI_SIZE', '').strip()
 PROFILE_IMAGE_MAX_DATA_URI_SIZE = int(_profile_image_max_data_uri_size) if _profile_image_max_data_uri_size else None
 
-####################################
 # Forward Headers
-####################################
 
 ENABLE_FORWARD_USER_INFO_HEADERS = os.getenv('ENABLE_FORWARD_USER_INFO_HEADERS', 'False').lower() == 'true'
 
@@ -1052,9 +1046,7 @@ try:
 except ValueError:
     FORWARD_USER_INFO_HEADER_JWT_EXPIRES_SECONDS = 300
 
-####################################
 # Progressive Web App
-####################################
 
 # LICENSE covers this install-time Open WebUI branding surface, including
 # names, logos, manifests, metadata, and surrounding UI.
@@ -1118,18 +1110,14 @@ YOOKASSA_WEBHOOK_ENFORCE_IP_ALLOWLIST = os.getenv('YOOKASSA_WEBHOOK_ENFORCE_IP_A
 YOOKASSA_WEBHOOK_TRUST_X_FORWARDED_FOR = os.getenv('YOOKASSA_WEBHOOK_TRUST_X_FORWARDED_FOR', 'False').lower() == 'true'
 YOOKASSA_WEBHOOK_ALLOWED_IP_RANGES = os.getenv('YOOKASSA_WEBHOOK_ALLOWED_IP_RANGES', '')
 
-####################################
-# GROUP DEFAULTS
-####################################
+# Group defaults
 
 # Controls the default "Who can share to this group" setting for new groups.
 # Env var values: "true" (anyone), "false" (no one), "members" (only group members).
 _default_group_share = os.getenv('DEFAULT_GROUP_SHARE_PERMISSION', 'members').strip().lower()
 DEFAULT_GROUP_SHARE_PERMISSION = 'members' if _default_group_share == 'members' else _default_group_share == 'true'
 
-####################################
-# MODELS
-####################################
+# Models
 
 ENABLE_CUSTOM_MODEL_FALLBACK = os.getenv('ENABLE_CUSTOM_MODEL_FALLBACK', 'False').lower() == 'true'
 
@@ -1143,9 +1131,7 @@ else:
         MODELS_CACHE_TTL = 1
 
 
-####################################
-# CHAT
-####################################
+# Chat
 
 ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION = (
     os.getenv('ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION', 'False').lower() == 'true'
@@ -1183,16 +1169,16 @@ else:
 # The old CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES name is accepted as a fallback.
 CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = os.getenv(
     'CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS',
-    os.getenv('CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES', '256'),
+    os.getenv('CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES', '1024'),
 )
 
 if CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS == '':
-    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 256
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 1024
 else:
     try:
         CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = int(CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS)
     except Exception:
-        CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 256
+        CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 1024
 
 # -1 means unlimited (no cap).
 if CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS == -1:
@@ -1217,9 +1203,7 @@ else:
         CHAT_STREAM_RESPONSE_CHUNK_MAX_BUFFER_SIZE = None
 
 
-####################################
-# SENTENCE TRANSFORMERS
-####################################
+# Sentence transformers
 
 
 SENTENCE_TRANSFORMERS_BACKEND = os.getenv('SENTENCE_TRANSFORMERS_BACKEND', '')
@@ -1258,9 +1242,7 @@ SENTENCE_TRANSFORMERS_CROSS_ENCODER_SIGMOID_ACTIVATION_FUNCTION = (
     os.getenv('SENTENCE_TRANSFORMERS_CROSS_ENCODER_SIGMOID_ACTIVATION_FUNCTION', 'True').lower() == 'true'
 )
 
-####################################
-# KNOWLEDGE TOOLS
-####################################
+# Knowledge tools
 
 
 def _int_env(name: str, default: int) -> int:
@@ -1276,13 +1258,11 @@ KB_EXEC_MAX_OUTPUT_CHARS = _int_env('KB_EXEC_MAX_OUTPUT_CHARS', 30_000)
 KB_EXEC_MAX_GREP_FILES = _int_env('KB_EXEC_MAX_GREP_FILES', 200)
 # Matching lines returned by kb_exec grep and grep_knowledge_files.
 KNOWLEDGE_GREP_MAX_MATCHES = _int_env('KNOWLEDGE_GREP_MAX_MATCHES', 50)
-# Characters returned by view_file / view_knowledge_file.
+# Characters returned by view_file.
 VIEW_FILE_MAX_CHARS = _int_env('VIEW_FILE_MAX_CHARS', 100_000)
 VIEW_FILE_DEFAULT_MAX_CHARS = _int_env('VIEW_FILE_DEFAULT_MAX_CHARS', 10_000)
 
-####################################
-# TOOLS/FUNCTIONS PIP OPTIONS
-####################################
+# Tools/functions pip options
 
 ENABLE_PLUGINS = os.getenv('ENABLE_PLUGINS', 'True').lower() == 'true'
 # Deployment controls: the master switch always overrides all feature switches.
@@ -1298,9 +1278,7 @@ PIP_OPTIONS = os.getenv('PIP_OPTIONS', '').split()
 PIP_PACKAGE_INDEX_OPTIONS = os.getenv('PIP_PACKAGE_INDEX_OPTIONS', '').split()
 
 
-####################################
 # OFFLINE_MODE
-####################################
 
 ENABLE_VERSION_UPDATE_CHECK = os.getenv('ENABLE_VERSION_UPDATE_CHECK', 'true').lower() == 'true'
 OFFLINE_MODE = os.getenv('OFFLINE_MODE', 'false').lower() == 'true'
@@ -1309,15 +1287,11 @@ if OFFLINE_MODE:
     os.environ['HF_HUB_OFFLINE'] = '1'
     ENABLE_VERSION_UPDATE_CHECK = False
 
-####################################
 # Pyodide file persistence
-####################################
 
 ENABLE_PYODIDE_FILE_PERSISTENCE = os.getenv('ENABLE_PYODIDE_FILE_PERSISTENCE', 'false').lower() == 'true'
 
-####################################
 # Audit logging
-####################################
 
 
 ENABLE_AUDIT_STDOUT = os.getenv('ENABLE_AUDIT_STDOUT', 'False').lower() == 'true'
@@ -1327,6 +1301,8 @@ ENABLE_AUDIT_LOGS_FILE = os.getenv('ENABLE_AUDIT_LOGS_FILE', 'True').lower() == 
 # Defaults to the DATA_DIR/audit.log. To set AUDIT_LOGS_FILE_PATH you need to
 # provide the whole path, like: /app/audit.log
 AUDIT_LOGS_FILE_PATH = os.getenv('AUDIT_LOGS_FILE_PATH', f'{DATA_DIR}/audit.log')
+# When enabled, startup fails if audit logging is on and the audit log file cannot be opened
+ENABLE_AUDIT_LOGS_FILE_STARTUP_CHECK = os.getenv('ENABLE_AUDIT_LOGS_FILE_STARTUP_CHECK', 'False').lower() == 'true'
 # Maximum size of a file before rotating into a new log file
 AUDIT_LOG_FILE_ROTATION_SIZE = os.getenv('AUDIT_LOG_FILE_ROTATION_SIZE', '10MB')
 
@@ -1360,10 +1336,11 @@ AUDIT_INCLUDED_PATHS = [
 # When enabled, GET requests are also audited (disabled by default to avoid log noise)
 ENABLE_AUDIT_GET_REQUESTS = os.getenv('ENABLE_AUDIT_GET_REQUESTS', 'False').lower() == 'true'
 
+# When enabled, anonymous requests (no credential) are also audited (disabled by default, anyone can send them)
+ENABLE_AUDIT_ANONYMOUS_REQUESTS = os.getenv('ENABLE_AUDIT_ANONYMOUS_REQUESTS', 'False').lower() == 'true'
 
-####################################
-# OPENTELEMETRY
-####################################
+
+# OpenTelemetry
 
 ENABLE_OTEL = os.getenv('ENABLE_OTEL', 'False').lower() == 'true'
 ENABLE_OTEL_TRACES = os.getenv('ENABLE_OTEL_TRACES', 'False').lower() == 'true'

@@ -61,13 +61,11 @@ def match_budget():
         _active_budget.reset(token)
 
 
-# =============================================================================
-# SHARED REGEX UTILITIES — also used by builtin.py grep_knowledge_files
-# =============================================================================
+# Shared regex utilities — also used by builtin.py grep_knowledge_files
 
 
 def is_regex_pattern(pattern: str) -> bool:
-    r"""Detect if a pattern looks like regex (|, .*, .+, \d, \w, \s, [...])."""
+    r"""Detect if a pattern looks like regex (|, .*, .+, \d, \w, \s, escaped metacharacters, [...])."""
     return (
         '|' in pattern
         or '.*' in pattern
@@ -77,6 +75,7 @@ def is_regex_pattern(pattern: str) -> bool:
         or r'\w' in pattern
         or r'\s' in pattern
         or bool(re.search(r'\[.+\]', pattern))
+        or bool(re.search(r'\\[.^$|?*+()\[\]{}]', pattern))
     )
 
 
@@ -172,9 +171,7 @@ def build_matcher(pattern: str, case_insensitive: bool = False, use_regex: bool 
         return (lambda line: sp in (line.lower() if case_insensitive else line)), None
 
 
-# =============================================================================
-# COMMAND PARSING
-# =============================================================================
+# Command parsing
 
 
 def _parse_pipeline(command: str) -> list[list[str]]:
@@ -246,13 +243,11 @@ def _extract_numeric_flag(tokens: list[str]) -> tuple[int | None, list[str]]:
     return num, remaining
 
 
-# =============================================================================
-# DIRECTORY TREE & PATH RESOLUTION
-# =============================================================================
+# Directory tree & path resolution
 
 
 async def _build_directory_tree(knowledge_id: str) -> dict:
-    """Build an in-memory directory tree for a KB. Returns {dirs, files, path_to_dir_id, dir_id_to_path}."""
+    """Build an in-memory directory tree for a KB. Returns {dirs, files, path_to_dir_id, dir_id_to_path, parent_id_to_subdirs, dir_id_to_files}."""
     from open_webui.models.knowledge import Knowledges
 
     all_dirs = await Knowledges.get_all_directories(knowledge_id)
@@ -260,8 +255,10 @@ async def _build_directory_tree(knowledge_id: str) -> dict:
 
     # Build dir_id -> dir info map
     dir_map = {}
+    parent_id_to_subdirs = {}
     for d in all_dirs:
         dir_map[d.id] = {'name': d.name, 'parent_id': d.parent_id, 'id': d.id}
+        parent_id_to_subdirs.setdefault(d.parent_id, []).append(dir_map[d.id])
 
     # Compute full path for each directory
     dir_id_to_path = {}
@@ -304,11 +301,17 @@ async def _build_directory_tree(knowledge_id: str) -> dict:
             }
         )
 
+    dir_id_to_files = {}
+    for f in files:
+        dir_id_to_files.setdefault(f['directory_id'], []).append(f)
+
     return {
         'dirs': dir_map,
         'files': files,
         'path_to_dir_id': path_to_dir_id,
         'dir_id_to_path': dir_id_to_path,
+        'parent_id_to_subdirs': parent_id_to_subdirs,
+        'dir_id_to_files': dir_id_to_files,
     }
 
 
@@ -320,12 +323,12 @@ def _resolve_path(path: str, tree: dict) -> str | None:
 
 def _get_files_in_dir(tree: dict, dir_id: str | None) -> list[dict]:
     """Get files directly in a directory (None = root)."""
-    return [f for f in tree['files'] if f['directory_id'] == dir_id]
+    return tree['dir_id_to_files'].get(dir_id, [])
 
 
 def _get_subdirs(tree: dict, parent_id: str | None) -> list[dict]:
     """Get immediate child directories."""
-    return sorted([d for d in tree['dirs'].values() if d['parent_id'] == parent_id], key=lambda d: d['name'])
+    return sorted(tree['parent_id_to_subdirs'].get(parent_id, []), key=lambda d: d['name'])
 
 
 def _get_files_under_dir(tree: dict, dir_id: str) -> list[dict]:
@@ -342,9 +345,7 @@ def _get_files_under_dir(tree: dict, dir_id: str) -> list[dict]:
     return [f for f in tree['files'] if f['directory_id'] in target_ids]
 
 
-# =============================================================================
-# FILE RESOLUTION & ACCESS CONTROL
-# =============================================================================
+# File resolution & access control
 
 
 async def _get_accessible_kb_ids(
@@ -571,9 +572,7 @@ async def _get_file_content(file_id: str) -> str | None:
     return None
 
 
-# =============================================================================
-# COMMAND HANDLERS
-# =============================================================================
+# Command handlers
 
 
 async def _kb_ls(args: list[str], flags: set[str], user: dict, model_knowledge: list[dict] | None) -> str:
@@ -1061,9 +1060,7 @@ async def _kb_sed(
     return result
 
 
-# =============================================================================
-# PIPE EXECUTOR
-# =============================================================================
+# Pipe executor
 
 
 async def _kb_tree(args: list[str], flags: set[str], user: dict, model_knowledge: list[dict] | None) -> str:
@@ -1097,6 +1094,8 @@ async def _kb_tree(args: list[str], flags: set[str], user: dict, model_knowledge
                 continue
             output.append(f'  {dir_scope}/')
 
+        entry_counts = {'dir': 0, 'file': 0}
+
         def _render_tree(parent_id, prefix='  '):
             items = []
             subdirs = _get_subdirs(tree, parent_id)
@@ -1104,6 +1103,7 @@ async def _kb_tree(args: list[str], flags: set[str], user: dict, model_knowledge
             entries = [('dir', d) for d in subdirs] + [('file', f) for f in files]
 
             for idx, (etype, entry) in enumerate(entries):
+                entry_counts[etype] += 1
                 is_last = idx == len(entries) - 1
                 connector = '└── ' if is_last else '├── '
                 child_prefix = prefix + ('    ' if is_last else '│   ')
@@ -1118,8 +1118,8 @@ async def _kb_tree(args: list[str], flags: set[str], user: dict, model_knowledge
         output.extend(_render_tree(root_dir_id))
 
         # Summary
-        total_dirs = len(tree['dirs'])
-        total_files = len(tree['files'])
+        total_dirs = entry_counts['dir']
+        total_files = entry_counts['file']
         output.append(f'\n  {total_dirs} directories, {total_files} files')
         output.append('')
 
@@ -1175,9 +1175,7 @@ async def _execute_pipeline(
     return piped_input or ''
 
 
-# =============================================================================
-# ENTRY POINT
-# =============================================================================
+# Entry point
 
 
 async def kb_exec(

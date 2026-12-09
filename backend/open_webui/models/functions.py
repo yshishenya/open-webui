@@ -59,7 +59,7 @@ class FunctionModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)  # allows ORM model binding
 
 
-# --- form / schema definitions ---
+# Form / schema definitions
 class FunctionWithValvesModel(BaseModel):
     version_id: str | None = None
     id: str
@@ -77,9 +77,7 @@ class FunctionWithValvesModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-####################
 # Forms
-####################
 
 
 class FunctionResponse(BaseModel):
@@ -199,6 +197,8 @@ class FunctionsTable:
                     data['valves'] = encrypt_valves(data.get('valves'))
                     data['user_id'] = user_id
                     resource = existing.get(func.id)
+                    if data['created_at'] is None:
+                        data['created_at'] = resource.created_at if resource else int(time.time())
                     if resource is None:
                         resource = Function(**data)
                         session.add(resource)

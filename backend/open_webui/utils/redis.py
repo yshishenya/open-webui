@@ -16,6 +16,7 @@ from urllib.parse import ParseResult, urlparse
 import redis as _redis_sync
 from open_webui.env import (
     REDIS_CLUSTER,
+    REDIS_CLUSTER_DYNAMIC_STARTUP_NODES,
     REDIS_HEALTH_CHECK_INTERVAL,
     REDIS_RECONNECT_DELAY,
     REDIS_SENTINEL_HOSTS,
@@ -114,9 +115,7 @@ def get_redis_client(async_mode: bool = False) -> Any | None:
         return None
 
 
-# ---------------------------------------------------------------------------
 # Sentinel proxy with automatic failover retry
-# ---------------------------------------------------------------------------
 
 
 class SentinelRedisProxy:
@@ -200,7 +199,7 @@ class SentinelRedisProxy:
             exc,
         )
 
-    # -- async wrappers -----------------------------------------------------
+    # Async wrappers
 
     def _wrap_async(self, name: str, attr: Any) -> Any:
         if inspect.isasyncgenfunction(attr):
@@ -255,7 +254,7 @@ class SentinelRedisProxy:
 
         return wrapper
 
-    # -- sync wrapper -------------------------------------------------------
+    # Sync wrapper
 
     def _wrap_sync(self, name: str) -> Any:
         proxy = self
@@ -278,9 +277,7 @@ class SentinelRedisProxy:
         return wrapper
 
 
-# ---------------------------------------------------------------------------
 # Connection factory
-# ---------------------------------------------------------------------------
 
 
 def _socket_options() -> dict[str, Any]:
@@ -363,6 +360,7 @@ def get_redis_connection(
         connection = redis_mod.cluster.RedisCluster.from_url(
             redis_url,
             decode_responses=decode_responses,
+            dynamic_startup_nodes=REDIS_CLUSTER_DYNAMIC_STARTUP_NODES,
             **extra,
         )
     elif redis_url:

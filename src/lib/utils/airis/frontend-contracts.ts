@@ -92,6 +92,7 @@ export type ModelConnectionConfig = {
 	azure?: boolean;
 	api_version?: string;
 	api_type?: string;
+	profile_image_url?: string;
 	passthrough_params?: string[] | string | null;
 	key?: string;
 	[key: string]: unknown;
@@ -164,6 +165,7 @@ export type ToolServerConnection = {
 		id?: string;
 		name?: string;
 		description?: string;
+		profile_image_url?: string;
 		oauth_client_info?: string | null;
 		oauth_client_id?: string;
 		oauth_client_secret?: string;

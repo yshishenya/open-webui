@@ -2,7 +2,7 @@ import { requestJSON } from '$lib/utils/airis/request_json';
 import type { SuggestionPrompt } from '$lib/utils/airis/model-types';
 import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 import type { Banner } from '$lib/types';
-import type { ToolServerConnection } from '$lib/utils/airis/frontend-contracts';
+import type { TerminalServerConnection, ToolServerConnection } from '$lib/utils/airis/frontend-contracts';
 import { requestModelConnection } from '$lib/utils/airis/model_connection_request';
 import type { Visibility } from '$lib/utils/ui-visibility';
 
@@ -141,7 +141,7 @@ export const getToolServerConnections = async (
 	signal?: AbortSignal
 ): Promise<ToolServersConfig> =>
 	requestModelConnection(
-		`${WEBUI_API_BASE_URL}/configs/tool_servers`,
+		`${WEBUI_API_BASE_URL}/configs/connectors`,
 		{
 			method: 'GET',
 			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
@@ -156,7 +156,7 @@ export const setToolServerConnections = async (
 	signal?: AbortSignal
 ): Promise<ToolServersConfig> =>
 	requestModelConnection(
-		`${WEBUI_API_BASE_URL}/configs/tool_servers`,
+		`${WEBUI_API_BASE_URL}/configs/connectors`,
 		{
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -167,14 +167,11 @@ export const setToolServerConnections = async (
 	);
 
 export {
-	getTerminalServerConnections,
-	setTerminalServerConnections,
 	putOrchestratorPolicy,
 	getOrchestratorPolicy,
 	putOrchestratorLifecycle,
 	getOrchestratorLifecycle,
-	refreshOrchestratorTerminals,
-	verifyTerminalServerConnection
+	refreshOrchestratorTerminals
 } from '$lib/utils/airis/terminal_connection_request';
 
 /**
@@ -220,7 +217,7 @@ export const verifyToolServerConnection = async (
 	signal?: AbortSignal
 ): Promise<Record<string, unknown>> =>
 	requestModelConnection(
-		`${WEBUI_API_BASE_URL}/configs/tool_servers/verify`,
+		`${WEBUI_API_BASE_URL}/configs/connectors/verify`,
 		{
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -230,6 +227,7 @@ export const verifyToolServerConnection = async (
 	);
 
 type RegisterOAuthClientForm = {
+	auth_type?: string;
 	url: string;
 	client_id: string;
 	client_name?: string;
@@ -545,4 +543,157 @@ export const setBanners = async (token: string, banners: Banner[]) => {
 	}
 
 	return res;
+};
+
+export const getConnectionsCatalog = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/configs/connections/catalog`, {
+		method: 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const getConnectorsCatalog = async (token: string) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/configs/connectors/catalog`, {
+		method: 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+export const getConnectorAuth = async (token: string, url: string) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/configs/connectors/auth`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify({ url })
+	})
+		.then(async (res) => {
+			if (!res.ok) throw await res.json();
+			return res.json();
+		})
+		.catch((err) => {
+			console.error(err);
+			error = err.detail;
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
+type MachineConnections = { MACHINE_CONNECTIONS: TerminalServerConnection[] };
+type TerminalConnections = { TERMINAL_SERVER_CONNECTIONS: TerminalServerConnection[] };
+
+const requestMachineConnections = async (
+	token: string,
+	body?: object,
+	signal?: AbortSignal
+): Promise<MachineConnections> => {
+	const result = await requestJSON<MachineConnections>(
+		`${WEBUI_API_BASE_URL}/configs/machines`, token, body, signal, 'Machine connections'
+	);
+	if (!Array.isArray(result?.MACHINE_CONNECTIONS) ||
+		!result.MACHINE_CONNECTIONS.every((machine) => typeof machine?.url === 'string')) {
+		throw new Error('Invalid machine connections response');
+	}
+	return result;
+};
+
+export const getMachineConnections = (token: string, signal?: AbortSignal) =>
+	requestMachineConnections(token, undefined, signal);
+
+export const setMachineConnections = (token: string, connections: object, signal?: AbortSignal) =>
+	requestMachineConnections(token, connections, signal);
+
+export const getTerminalServerConnections = async (
+	token: string, signal?: AbortSignal
+): Promise<TerminalConnections> => ({
+	TERMINAL_SERVER_CONNECTIONS: (await getMachineConnections(token, signal)).MACHINE_CONNECTIONS
+});
+
+export const setTerminalServerConnections = async (
+	token: string, connections: TerminalConnections, signal?: AbortSignal
+): Promise<TerminalConnections> => {
+	const result = await setMachineConnections(
+		token, { MACHINE_CONNECTIONS: connections.TERMINAL_SERVER_CONNECTIONS }, signal
+	);
+	return { TERMINAL_SERVER_CONNECTIONS: result.MACHINE_CONNECTIONS };
+};
+
+export const verifyMachineConnection = (token: string, connection: object, signal?: AbortSignal) =>
+	requestJSON<{ status: boolean; type?: 'orchestrator' | 'terminal' }>(
+		`${WEBUI_API_BASE_URL}/configs/machines/verify`, token, connection, signal, 'Verify machine connection'
+	);
+
+export const verifyTerminalServerConnection = verifyMachineConnection;
+
+export const getRouterModelsConfig = async (token: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/configs/router_models`, {
+		method: 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		}
+	});
+	if (!res.ok) throw await res.json();
+	return res.json();
+};
+
+export const setRouterModelsConfig = async (token: string, config: object) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/configs/router_models`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			Authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify(config)
+	});
+	if (!res.ok) throw await res.json();
+	return res.json();
 };

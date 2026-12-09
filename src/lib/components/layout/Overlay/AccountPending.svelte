@@ -1,14 +1,29 @@
 <script lang="ts">
+	import { WEBUI_BASE_URL } from '$lib/constants';
+	import type { Readable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
 	import { sanitizedHtml } from '$lib/utils/airis/sanitized_html';
 	import { marked } from 'marked';
 
 	import { type AdminDetails, getAdminDetails, getLogoutRedirectUrl, userSignOut } from '$lib/apis/auths';
 	import { onMount, getContext } from 'svelte';
-	import { config } from '$lib/stores';
+	import { config, WEBUI_NAME } from '$lib/stores';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<Readable<I18n>>('i18n');
 
-	let adminDetails: AdminDetails | null = null;
+	let adminDetails: { name: string; email: string } | null = null;
+
+	$: title = ($config?.ui?.pending_user_overlay_title ?? '').trim();
+	$: content = ($config?.ui?.pending_user_overlay_content ?? '').trim();
+
+	const signOut = async () => {
+		const res = await userSignOut().catch((err) => {
+			console.error(err);
+			return null;
+		});
+		localStorage.removeItem('token');
+		location.href = getLogoutRedirectUrl(res?.redirect_url);
+	};
 
 	onMount(async () => {
 		adminDetails = await getAdminDetails(localStorage.token).catch((err) => {
@@ -18,27 +33,22 @@
 	});
 </script>
 
-<div class="fixed w-full h-full flex z-999">
-	<div
-		class="absolute w-full h-full backdrop-blur-lg bg-white/10 dark:bg-gray-900/50 flex justify-center"
+<div
+	class="fixed inset-0 z-999 overflow-y-auto bg-base-0 text-base-1000 dark:bg-base-1000 dark:text-base-0"
+>
+	<div class="w-full absolute top-0 start-0 end-0 h-8 drag-region"></div>
+	<main
+		id="main-content"
+		tabindex="-1"
+		class="min-h-dvh w-full p-6 flex flex-col items-center justify-center text-center"
 	>
-		<div class="m-auto pb-10 flex flex-col justify-center">
-			<div class="max-w-md">
-				<div
-					class="text-center dark:text-white text-2xl font-normal z-50"
-					style="white-space: pre-wrap;"
-				>
-					{#if ($config?.ui?.pending_user_overlay_title ?? '').trim() !== ''}
-						{$config?.ui?.pending_user_overlay_title}
-					{:else}
-						{$i18n.t('Account Activation Pending')}<br />
-						{$i18n.t('Contact Admin for Airis Access')}
-					{/if}
-				</div>
+		<div class="my-auto w-full sm:max-w-xl py-20 sm:pb-10 sm:pt-0 dark:text-base-100">
+			<h1 class="text-xl font-normal whitespace-pre-wrap">
+				{title || $i18n.t('Account Activation Pending')}
+			</h1>
 
 				<div
-					class=" mt-4 text-center text-sm dark:text-gray-200 w-full"
-					style="white-space: pre-wrap;"
+				class="mt-3 text-xs leading-5 text-balance text-base-500 dark:text-base-400 [&_a]:underline"
 				>
 					{#if ($config?.ui?.pending_user_overlay_content ?? '').trim() !== ''}
 						<div
@@ -55,34 +65,38 @@
 				</div>
 
 				{#if adminDetails}
-					<div class="mt-4 text-sm font-normal text-center">
-						<div>{$i18n.t('Admin')}: {adminDetails.name} ({adminDetails.email})</div>
-					</div>
+				<p class="mt-1 text-xs leading-5 text-base-500 dark:text-base-400">
+					{$i18n.t('Admin')}: {adminDetails.name} ·
+					<a
+						class="underline hover:text-base-1000 dark:hover:text-base-0 transition"
+						href="mailto:{adminDetails.email}">{adminDetails.email}</a
+					>
+				</p>
 				{/if}
 
-				<div class=" mt-6 mx-auto relative group w-fit">
+			<div class="mt-6 flex justify-center gap-1">
 					<button
-						class="relative z-20 flex px-5 py-2 rounded-full bg-white border border-gray-100 dark:border-none hover:bg-gray-100 text-gray-700 transition font-normal text-sm"
-						on:click={async () => {
-							location.href = '/';
-						}}
+					class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0"
+					on:click={() => (location.href = '/')}
 					>
 						{$i18n.t('Check Again')}
 					</button>
-
 					<button
-						class="text-xs text-center w-full mt-2 text-gray-400 underline"
-						on:click={async () => {
-							const res = await userSignOut().catch((err) => {
-								console.error(err);
-								return null;
-							});
-							localStorage.removeItem('token');
-							location.href = getLogoutRedirectUrl(res?.redirect_url);
-						}}>{$i18n.t('Sign Out')}</button
+					class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-normal text-base-600 transition hover:bg-base-100 hover:text-base-900 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0"
+					on:click={signOut}
 					>
+					{$i18n.t('Sign Out')}
+				</button>
 				</div>
 			</div>
-		</div>
+	</main>
+
+	<div class="fixed top-0 start-0 m-10 z-50">
+		<img
+			crossorigin="anonymous"
+			src="{WEBUI_BASE_URL}/static/favicon.png"
+			class="w-6 rounded-full"
+			alt="{$WEBUI_NAME} logo"
+		/>
 	</div>
 </div>

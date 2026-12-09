@@ -13,9 +13,7 @@ declare global {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Pyodide bootstrap
-// ---------------------------------------------------------------------------
 
 let pyodideReady: Promise<void> | null = null;
 
@@ -43,7 +41,7 @@ async function loadPyodideAndPackages(): Promise<void> {
 		packages: ['micropip']
 	});
 
-	// Create the upload directory and mount IDBFS for persistence
+	// Give uploads an IDBFS home; RAM is a short-term rental.
 	const uploadDir = '/mnt/uploads';
 	self.pyodide.FS.mkdirTree(uploadDir);
 	// Pyodide documents FS.filesystems; the bundled Emscripten declaration omits it.
@@ -55,7 +53,7 @@ async function loadPyodideAndPackages(): Promise<void> {
 	// Load persisted files from IndexedDB
 	await syncFS(true);
 
-	// Ensure /mnt/uploads still exists after sync (first-time init)
+	// First visit? Make sure /mnt/uploads has actually moved in.
 	try {
 		self.pyodide.FS.stat(uploadDir);
 	} catch {
@@ -95,9 +93,7 @@ async function syncFS(populate: boolean): Promise<void> {
 	});
 }
 
-// ---------------------------------------------------------------------------
 // FS operations
-// ---------------------------------------------------------------------------
 
 function fsUploadFiles(files: { name: string; data: ArrayBuffer }[], dir = '/mnt/uploads'): void {
 	if (!Array.isArray(files)) throw new Error('Invalid Python file payload.');
@@ -147,9 +143,7 @@ function fsMkdir(path: string): void {
 	self.pyodide.FS.mkdirTree(path);
 }
 
-// ---------------------------------------------------------------------------
 // Code execution
-// ---------------------------------------------------------------------------
 
 async function executeCode(
 	id: string,
@@ -166,9 +160,9 @@ async function executeCode(
 	}
 
 	try {
-		// check if matplotlib is imported in the code
+		// Install the plotting hook when the source mentions matplotlib and the package is loaded.
 		if (code.includes('matplotlib') && 'matplotlib' in self.pyodide.loadedPackages) {
-			// Override plt.show() to return base64 image
+			// Override plt.show() to print a PNG data URL to stdout and clear the current figure.
 			await self.pyodide.runPythonAsync(`import base64
 import os
 from io import BytesIO
@@ -207,9 +201,7 @@ matplotlib.pyplot.show = show`);
 	self.postMessage({ id, result: self.result, stdout: self.stdout, stderr: self.stderr });
 }
 
-// ---------------------------------------------------------------------------
 // Message handler
-// ---------------------------------------------------------------------------
 
 type ExecuteRequest = {
 	id: string;
@@ -300,9 +292,7 @@ async function handleRequest(data: ExecuteRequest | FSRequest): Promise<void> {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 type ProcessedResult =
 	| string
@@ -314,18 +304,18 @@ type ProcessedResult =
 	| { [key: string]: ProcessedResult };
 
 function processResult(result: unknown): ProcessedResult {
-	// Catch and always return JSON-safe string representations
+	// Convert proxies and nested values to JavaScript data; report conversion failures as text.
 	try {
 		if (result == null) {
-			// Handle null and undefined
+			// Null and undefined share one JSON address: null.
 			return null;
 		}
 		if (typeof result === 'string' || typeof result === 'number' || typeof result === 'boolean') {
-			// Handle primitive types directly
+			// Strings, numbers, and booleans already speak JSON.
 			return result;
 		}
 		if (typeof result === 'bigint') {
-			// Convert BigInt to a string for JSON-safe representation
+			// BigInt needs a string disguise to get past JSON.
 			return result.toString();
 		}
 		if (Array.isArray(result)) {
@@ -333,7 +323,7 @@ function processResult(result: unknown): ProcessedResult {
 			return result.map((item) => processResult(item));
 		}
 		if (typeof (result as { toJs?: () => unknown }).toJs === 'function') {
-			// If it's a Pyodide proxy object (e.g., Pandas DF, Numpy Array), convert to JS and process recursively
+			// Convert Python proxies; stringify if conversion still yields a proxy, otherwise recurse.
 			const converted = (result as { toJs(): unknown }).toJs();
 			return converted && typeof converted === 'object' && 'toJs' in converted && typeof converted.toJs === 'function'
 				? converted.toString()

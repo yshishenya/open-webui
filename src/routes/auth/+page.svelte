@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { applyTetherToken } from '$lib/utils/tether';
 	import ProductEmailChoice from '$lib/components/airis/ProductEmailChoice.svelte';
 	import DOMPurify from 'dompurify';
 	import MfaChallengeForm from '$lib/components/auth/MfaChallenge.svelte';
@@ -130,6 +131,16 @@
 				confirmPassword = '';
 				return;
 			}
+			if (window.tether && sessionUser.token) {
+				try {
+					const access = await window.tether.signedIn(sessionUser.token);
+					sessionUser = { ...sessionUser, token: access.token, expires_at: access.expiresAt };
+					await applyTetherToken(access);
+				} catch (error) {
+					toast.error(String(error));
+					return;
+				}
+			}
 			trackEvent(mode === 'signup' ? 'signup_completed' : 'login_completed', {
 				method: 'auth',
 				source: analyticsSource()
@@ -151,7 +162,7 @@
 			}
 
 			const safeRedirect =
-				sanitizeRedirectPath(redirectPath ?? $page.url.searchParams.get('redirect')) || '/';
+				sanitizeRedirectPath(redirectPath ?? sessionStorage.getItem('auth:continue') ?? $page.url.searchParams.get('redirect')) || '/';
 			await goto(safeRedirect);
 			localStorage.removeItem('redirectPath');
 		}
@@ -403,7 +414,7 @@
 		}
 
 		localStorage.token = token;
-		await setSessionUser(sessionUser, localStorage.getItem('redirectPath') || null);
+		await setSessionUser(sessionUser, sessionStorage.getItem('auth:continue') || localStorage.getItem('redirectPath'));
 	};
 
 	let onboarding = false;
@@ -541,6 +552,7 @@
 />
 
 <div class="w-full min-h-[100dvh] relative font-primary text-white" id="auth-page">
+	<div id="main-content" tabindex="-1" class="sr-only start-0 top-0"></div>
 	<!-- Background: OLED dark with subtle soft glow -->
 	<div
 		class="absolute inset-0 bg-[radial-gradient(900px_650px_at_10%_-10%,rgba(255,255,255,0.10),transparent),radial-gradient(900px_650px_at_90%_110%,rgba(255,255,255,0.06),transparent),linear-gradient(180deg,#0b0b0c_0%,#000000_70%)]"
@@ -1038,7 +1050,11 @@
 													<label for="email" class="sr-only">{$i18n.t('Email')}</label>
 														<input
 															bind:value={email}
-															type="email"
+															type={mode === 'signup' ? 'email' : 'text'}
+															inputmode="email"
+															autocapitalize="off"
+															autocorrect="off"
+															spellcheck="false"
 															id="email"
 															class="w-full min-h-[52px] rounded-2xl border border-white/10 bg-white/5 px-4 text-sm text-white placeholder:text-white/40 outline-none focus-visible:ring-2 focus-visible:ring-white/20 focus-visible:border-white/20"
 															autocomplete="email"

@@ -178,10 +178,14 @@ export const getUsers = async (
 	query?: string,
 	orderBy?: string,
 	direction?: string,
-	page = 1,
-	signal?: AbortSignal
+	roleOrPage?: string | number,
+	groupOrSignal?: string | AbortSignal,
+	page = typeof roleOrPage === 'number' ? roleOrPage : 1,
+	signal = typeof groupOrSignal === 'object' ? groupOrSignal : undefined
 ): Promise<AdminUserList> => {
 	const searchParams = new URLSearchParams();
+	if (typeof roleOrPage === 'string' && roleOrPage) searchParams.set('role', roleOrPage);
+	if (typeof groupOrSignal === 'string' && groupOrSignal) searchParams.set('group_id', groupOrSignal);
 	searchParams.set('page', `${page}`);
 	if (query) searchParams.set('query', query);
 	if (orderBy) searchParams.set('order_by', orderBy);
@@ -354,6 +358,21 @@ export const getUserInfoById = async (
 	return res;
 };
 
+// Sets the session user's profile banner, or removes it when no image is given.
+export const updateUserBanner = async (token: string, image: File | null) => {
+	const data = new FormData();
+	if (image) data.append('file', image);
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/profile/banner`, {
+		method: image ? 'POST' : 'DELETE',
+		headers: { Authorization: `Bearer ${token}` },
+		...(image ? { body: data } : {})
+	});
+	const body = await res.json();
+	if (!res.ok) throw body.detail;
+	return body as { profile_banner_image_url: string | null };
+};
+
 export const updateUserStatus = async (token: string, formData: object) => {
 	let error = null;
 
@@ -410,11 +429,12 @@ export const getUserInfo = async (token: string) => {
 	return res;
 };
 
-export const updateUserInfo = async (token: string, info: object) => {
+export const updateUserInfo = async (token: string, info: object, signal?: AbortSignal) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/users/user/info/update`, {
 		method: 'POST',
+		signal,
 		headers: {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${token}`
@@ -503,7 +523,10 @@ export const getAndUpdateUserLocation = async (token: string) => {
 	});
 
 	if (location) {
-		await updateUserInfo(token, { location: location });
+		// Saving optional context must not hold up sending a message.
+		void updateUserInfo(token, { location }, AbortSignal.timeout(5_000)).catch((error) => {
+			console.error('Error saving user location:', error);
+		});
 		return location;
 	} else {
 		console.info('Failed to get user location');
@@ -687,6 +710,7 @@ export type UserUsageResponse = {
 		current_streak: number;
 		longest_streak: number;
 		total_chats: number;
+		period_chats: number;
 		active_days: number;
 		models_used: number;
 		messages: number;
@@ -716,6 +740,7 @@ export type UserUsageResponse = {
 		end_date: number;
 		days: number;
 	};
+	first_message_at: number | null;
 };
 
 export const getUserUsage = async (

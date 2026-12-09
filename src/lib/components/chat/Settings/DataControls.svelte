@@ -3,7 +3,7 @@
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
-	import { user, visibleControls } from '$lib/stores';
+	import { chatId, user, visibleControls } from '$lib/stores';
 	import { refreshSidebar } from '$lib/stores/chatList';
 
 	import { archiveAllChats, deleteAllChats, getAllChats, importChats } from '$lib/apis/chats';
@@ -32,7 +32,7 @@
 	let showFilesModal = false;
 	let chatImportInputElement: HTMLInputElement | undefined;
 	const actionButtonClass =
-		'text-xs text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-500 dark:hover:text-white';
+		'text-xs text-base-500 transition-colors hover:text-base-900 dark:text-base-500 dark:hover:text-base-0';
 
 	const importFileHandler = async (event: Event): Promise<void> => {
 		const input = event.currentTarget as HTMLInputElement;
@@ -76,7 +76,7 @@
 	const archiveAllChatsHandler = async (): Promise<void> => {
 		const token = localStorage.token;
 		try {
-			await goto('/');
+			if ($chatId) await goto('/', { replaceState: true, state: { settings: true } });
 			if (localStorage.token !== token) return;
 			await archiveAllChats(token);
 			if (localStorage.token === token) await refreshSidebar(token);
@@ -88,7 +88,7 @@
 	const deleteAllChatsHandler = async (): Promise<void> => {
 		const token = localStorage.token;
 		try {
-			await goto('/');
+			if ($chatId) await goto('/', { replaceState: true, state: { settings: true } });
 			if (localStorage.token !== token) return;
 			await deleteAllChats(token);
 			if (localStorage.token === token) await refreshSidebar(token);
@@ -122,11 +122,7 @@
 />
 
 <div id="tab-data-controls" class="flex flex-col h-full text-sm">
-	<h2 class="text-sm font-medium text-gray-900 dark:text-white mb-4">
-		{$i18n.t('settings.personal.dataControls.title')}
-	</h2>
-
-	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
+	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pe-1.5">
 		<input
 			id="chat-import-input"
 			bind:this={chatImportInputElement}

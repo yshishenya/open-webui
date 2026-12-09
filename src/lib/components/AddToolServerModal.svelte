@@ -3,6 +3,9 @@
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
+	import { compressImage } from '$lib/utils';
+	import { uploadFile } from '$lib/apis/files';
+	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy } from 'svelte';
 	import type { Readable } from 'svelte/store';
@@ -45,6 +48,7 @@
 	export let edit = false;
 
 	export let direct = false;
+	export let openapi = false;
 	export let connection: ToolServerConnection | null = null;
 
 	let inputElement: HTMLInputElement | null = null;
@@ -94,11 +98,40 @@
 	let showAccessControlModal = false;
 	let showDeleteConfirmDialog = false;
 
+	let profileImageUrl = '';
+	let profileImageInput: HTMLInputElement;
+	const profileImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+	// Stored as a link to the uploaded file, like model profile images.
+	$: profileImageSrc = profileImageUrl
+		? profileImageUrl.startsWith('/')
+			? `${WEBUI_BASE_URL}${profileImageUrl}`
+			: profileImageUrl
+		: `${WEBUI_BASE_URL}/static/favicon.png`;
+
+	const profileImageHandler = async (event: Event): Promise<void> => {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || !profileImageTypes.includes(file.type)) return;
+
+		const currentSession = session;
+		const dataUrl = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(`${reader.result}`);
+			reader.onerror = reject;
+			reader.readAsDataURL(file);
+		});
+		// Resizing would drop GIF animation, so GIFs are kept as they are.
+		const preview =
+			file.type === 'image/gif' ? dataUrl : `${await compressImage(dataUrl, 250, 250)}`;
+		if (currentSession === session && show && !destroyed) profileImageUrl = preview;
+	};
+
 	const inputClass =
 		'bg-transparent outline-hidden placeholder:text-gray-300 dark:placeholder:text-gray-700';
 	const selectClass =
 		'bg-transparent pr-5 outline-hidden placeholder:text-gray-300 dark:placeholder:text-gray-700';
-	const oauthAuthTypes = ['oauth_2.1', 'oauth_2.1_static'];
+	const oauthAuthTypes = ['oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd'];
 	$: verifyLabel = oauthAuthTypes.includes(auth_type)
 		? $i18n.t('Check OAuth Discovery')
 		: $i18n.t('Verify Connection');
@@ -168,6 +201,7 @@
 				{
 					url,
 					client_id: id,
+					auth_type,
 					...(oauthScope ? { oauth_scope: oauthScope } : {}),
 					...(auth_type === 'oauth_2.1_static'
 						? { client_secret: oauthClientSecret, oauth_server_url: oauthServerUrl }
@@ -185,9 +219,14 @@
 				$i18n.t('Save the connection to keep the OAuth details. Keep the Connection ID unchanged.')
 			);
 			toast.success($i18n.t('Registration successful'));
-		} catch {
-			if (!destroyed && show && currentSession === session)
-				toast.error($i18n.t('Registration failed'));
+		} catch (error) {
+			if (destroyed || !show || currentSession !== session || identity !== registrationIdentity()) return;
+			if (auth_type === 'oauth_2.1') {
+				auth_type = 'oauth_2.1_static';
+				toast.error($i18n.t("This server doesn't allow automatic registration. Enter your own Client ID and Client Secret."));
+			} else {
+				toast.error(getErrorMessage(error));
+			}
 		} finally {
 			if (requestAbort === request) {
 				requestAbort = null;
@@ -275,7 +314,8 @@
 			id,
 			name,
 			description,
-			...(type === 'mcp' && ['oauth_2.1', 'oauth_2.1_static'].includes(auth_type)
+			...(profileImageUrl ? { profile_image_url: profileImageUrl } : {}),
+			...(type === 'mcp' && oauthAuthTypes.includes(auth_type)
 				? {
 						...(oauthScope ? { oauth_scope: oauthScope } : {}),
 						oauth_resource_parameter: oauthResourceParameter
@@ -313,10 +353,28 @@
 				throw new Error('ID cannot contain ":" or "|" characters');
 			if (
 				type === 'mcp' &&
-				['oauth_2.1', 'oauth_2.1_static'].includes(auth_type) &&
+				oauthAuthTypes.includes(auth_type) &&
 				(!oauthClientInfo || oauthIdentity !== registrationIdentity())
 			)
 				throw new Error('Please register the OAuth client');
+			if (profileImageUrl.startsWith('data:')) {
+				const blob = await (await fetch(profileImageUrl)).blob();
+				const uploaded = await uploadFile(
+					localStorage.token,
+					new File([blob], `profile.${blob.type.split('/')[1].split('+')[0]}`, { type: blob.type }),
+					null,
+					false,
+					false
+				).catch((error) => {
+					toast.error(`${error}`);
+					return null;
+				});
+				if (!uploaded?.id || currentSession !== session || !show || destroyed) {
+					loading = false;
+					return;
+				}
+				profileImageUrl = `/api/v1/files/${uploaded.id}/content`;
+			}
 			if (
 				(await onSubmit(formConnection())) !== false &&
 				!destroyed &&
@@ -347,7 +405,8 @@
 
 	const setConnectionFields = (data: ToolServerConnection | null): void => {
 		const c = data ? structuredClone(data) : null;
-		type = c?.type ?? 'openapi';
+		type = c?.type ?? (c || direct || openapi ? 'openapi' : 'mcp');
+		profileImageUrl = c?.info?.profile_image_url ?? '';
 		url = c?.url ?? '';
 		spec_type = c?.spec_type ?? 'url';
 		spec = c?.spec ?? '';
@@ -389,7 +448,7 @@
 	}
 </script>
 
-<Modal size="sm" bind:show>
+<Modal ariaLabel={edit ? $i18n.t('Edit Connection') : $i18n.t('Add Connection')} size="sm" bind:show>
 	<div>
 		<div class=" flex justify-between dark:text-gray-100 px-5 pt-4 pb-2">
 			<h1 class=" text-lg font-medium self-center font-primary">
@@ -478,6 +537,35 @@
 						</div>
 
 						<div class="flex gap-2">
+							<div class="relative shrink-0 self-end mb-0.5">
+								<input
+									bind:this={profileImageInput}
+									type="file"
+									hidden
+									accept={profileImageTypes.join(',')}
+									on:change={profileImageHandler}
+								/>
+								<Tooltip content={$i18n.t('Upload')}>
+									<button
+										class="block size-7 overflow-hidden rounded-lg"
+										type="button"
+										aria-label={$i18n.t('Upload')}
+										on:click={() => profileImageInput.click()}
+									>
+										<img src={profileImageSrc} alt="" class="size-full object-cover" />
+									</button>
+								</Tooltip>
+								{#if profileImageUrl}
+									<button
+										class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
+										type="button"
+										aria-label={$i18n.t('Remove')}
+										on:click={() => (profileImageUrl = '')}
+									>
+										<XMark className="size-2.5" strokeWidth="2.5" />
+									</button>
+								{/if}
+							</div>
 							<div class="flex flex-col flex-1">
 								<div class="flex justify-between mb-0.5">
 									<label for="enter-name" class={`text-xs text-gray-500`}>{$i18n.t('Name')}</label>
@@ -682,6 +770,7 @@
 												{#if type === 'mcp'}
 													<option value="oauth_2.1">{$i18n.t('OAuth 2.1')}</option>
 													<option value="oauth_2.1_static">{$i18n.t('OAuth 2.1 (Static)')}</option>
+													<option value="oauth_2.1_cimd">{$i18n.t('OAuth 2.1 (CIMD)')}</option>
 												{/if}
 											{/if}
 										</select>

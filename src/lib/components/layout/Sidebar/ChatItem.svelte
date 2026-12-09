@@ -19,6 +19,7 @@
 			closeActiveHoverPreview = close;
 		}
 	};
+	let chatMenuOpen = false;
 </script>
 
 <script lang="ts">
@@ -27,7 +28,8 @@
 	import dayjs, { getDayjsLocale } from '$lib/dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 	import type { ChatParticipant } from '$lib/apis/folders';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import { navigating, page } from '$app/stores';
 	import { onMount, getContext, createEventDispatcher, tick } from 'svelte';
 	import { LinkPreview } from 'bits-ui';
 	import { readable, type Readable } from 'svelte/store';
@@ -43,16 +45,24 @@
 		updateChatFolderIdById
 	} from '$lib/apis/chats';
 	import {
+		activeChatTabId,
+		chatTabRequest,
+		openEmbeddedChatIds,
+		selectedFolder,
 		chatId,
+		folders,
+		pinnedChats,
 		chatTitle as _chatTitle,
 		mobile,
 		showSidebar,
 		tags,
-		selectedFolder,
 		settings,
 		user
 	} from '$lib/stores';
-	import { refreshChatList, refreshSidebar } from '$lib/stores/chatList';
+	import { refreshSidebar, setChatTitle } from '$lib/stores/chatList';
+	import { updateFolderChatLists } from '$lib/stores/folderStates';
+	import { getCachedChat, pendingChatRequest, requestChat } from '$lib/stores/chatCache';
+	import { closeChatTabs } from '$lib/stores/chatViewStates';
 
 	import ChatMenu from './ChatMenu.svelte';
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
@@ -95,12 +105,16 @@
 
 	export let className = '';
 
-	export let id: string;
-	export let title = '';
+	export let id;
+	export let title;
+	/** The folder the chat is in, when it is listed under one. */
+	export let folderId: string | null = null;
 	export let createdAt: number | null = null;
 	export let updatedAt: number | null = null;
 	export let lastReadAt: number | null = null;
+	export let archived = false;
 	export let active = false;
+	export let pendingApproval = false;
 
 	export let selected = false;
 	export let shiftKey = false;
@@ -115,7 +129,8 @@
 
 	export let onDragEnd: (event: DragEvent) => void = () => {};
 
-	function formatTimeAgo(timestamp: number): string {
+	// Reactive so the label re-renders on language change: the template calls it untracked.
+	$: formatTimeAgo = (timestamp: number): string => {
 		const now = Date.now();
 		const diff = now - timestamp * 1000; // timestamp is in seconds
 
@@ -132,7 +147,7 @@
 		if (hours > 0) return $i18n.t('{{COUNT}}h', { COUNT: hours, context: 'time_ago' });
 		if (minutes > 0) return $i18n.t('{{COUNT}}m', { COUNT: minutes, context: 'time_ago' });
 		return $i18n.t('1m', { context: 'time_ago' });
-	}
+	};
 
 	let mouseOver = false;
 	let focusWithin = false;
@@ -156,7 +171,7 @@
 	// would overwrite the `lastReadAt` prop with a stale server value.
 	let viewedAt: number | null = null;
 
-	$: if (id === $chatId) {
+	$: if (id === $chatId || id === $activeChatTabId) {
 		viewedAt = updatedAt ?? Date.now() / 1000;
 	}
 
@@ -174,18 +189,24 @@
 		menuOpen ||
 		selected ||
 		multiSelected;
+	// The row clicked shows at once; the chat being left does not stay beside it.
+	$: current =
+		!$navigating?.to?.params?.folderId &&
+		($pendingChatRequest && $pendingChatRequest.id === $page.params.id
+			? id === $page.params.id
+			: (id === $chatId && !$selectedFolder) || id === $activeChatTabId);
 	$: chatItemClass = ` w-full flex justify-between rounded-xl px-2 py-1.5 ${
-		id === $chatId || confirmEdit
+		current || confirmEdit
 			? ($settings?.highContrastMode ?? false)
-				? 'bg-black/[0.035] dark:bg-white/[0.06] selected'
-				: 'bg-black/[0.035] dark:bg-white/[0.045] selected'
+				? 'bg-base-1000/[0.035] dark:bg-base-0/[0.06] selected'
+				: 'bg-base-1000/[0.035] dark:bg-base-0/[0.045] selected'
 			: selected || multiSelected
 				? ($settings?.highContrastMode ?? false)
-					? 'bg-black/[0.035] dark:bg-white/[0.055] selected'
-					: 'bg-black/[0.035] dark:bg-white/[0.045] selected'
+					? 'bg-base-1000/[0.035] dark:bg-base-0/[0.055] selected'
+					: 'bg-base-1000/[0.035] dark:bg-base-0/[0.045] selected'
 				: $mobile
 					? ''
-					: ' hover:bg-gray-100 dark:hover:bg-gray-900 group-hover:bg-gray-100 dark:group-hover:bg-gray-900'
+					: ' hover:bg-base-100 dark:hover:bg-base-900 group-hover:bg-base-100 dark:group-hover:bg-base-900'
 	}  whitespace-nowrap text-ellipsis transition`;
 
 	const selectChatHandler = (event?: MouseEvent) => {
@@ -201,10 +222,6 @@
 		}
 		dispatch('select');
 
-		if ($selectedFolder) {
-			selectedFolder.set(null);
-		}
-
 		// Optimistically mark as read in UI when clicked
 		unread = false;
 		lastReadAt = Date.now() / 1000;
@@ -213,7 +230,27 @@
 			event?.preventDefault();
 			void goto(`/c/${id}`);
 			showSidebar.set(false);
+		} else if (
+			// On its folder's page, the chat opens as a tab there instead of leaving the folder.
+			folderId &&
+			!$chatId &&
+			$selectedFolder?.id === folderId &&
+			!event?.metaKey &&
+			!event?.ctrlKey &&
+			!event?.altKey &&
+			!event?.shiftKey
+		) {
+			event?.preventDefault();
+			chatTabRequest.set({ folderId, chatId: id });
 		}
+	};
+
+	// The press comes before the click that opens the chat.
+	const pressChatHandler = (event: PointerEvent) => {
+		if (event.pointerType !== 'mouse' || event.button !== 0 || selecting) return;
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		if (id === $chatId || $openEmbeddedChatIds.has(id) || getCachedChat(id)) return;
+		void requestChat(id);
 	};
 
 	const renameChatFromDoubleClick = async (e: MouseEvent) => {
@@ -239,6 +276,7 @@
 
 	let showShareChatModal = false;
 	let confirmEdit = false;
+	let menuButtonElement: HTMLButtonElement;
 
 	let chatTitle = '';
 
@@ -251,12 +289,13 @@
 				title: title
 			});
 			if (!saved) throw new Error($i18n.t('Failed to generate title'));
+			setChatTitle(id, title);
 
 			if (id === $chatId) {
 				_chatTitle.set(title);
 			}
 
-			await refreshChatList(localStorage.token, { refreshPinned: true });
+			await refreshSidebar(localStorage.token);
 
 			dispatch('change');
 		}
@@ -286,6 +325,38 @@
 		}
 	};
 
+	const refreshAfterChange = async (folderId: string | null = null, removed = false) => {
+		const restoreFocus =
+			document.activeElement === document.body || itemElement?.contains(document.activeElement);
+		const menus = Array.from(document.getElementsByName('sidebar-chat-menu'));
+		const index = menus.indexOf(menuButtonElement);
+		const neighbors = [...menus.slice(index + 1), ...menus.slice(0, index).reverse()].map(
+			(button) => button.id
+		);
+
+		await Promise.all([
+			refreshSidebar(localStorage.token),
+			getAllTags(localStorage.token).then((value) => tags.set(value))
+		]);
+		await tick();
+		if (!restoreFocus || document.activeElement !== document.body) return;
+
+		const fallback = folderId
+			? 'sidebar-folders-button'
+			: $pinnedChats.some((chat) => chat.id === id)
+				? 'sidebar-pinned-chats-button'
+				: 'sidebar-chats-button';
+		let target = removed
+			? neighbors.map((id) => document.getElementById(id)).find(Boolean)
+			: document.getElementById(`sidebar-chat-menu-${id}`);
+		const folderList: { id: string; parent_id: string | null }[] = $folders;
+		while (!target && folderId) {
+			target = document.getElementById(`folder-${folderId}-expand-button`);
+			folderId = folderList.find((folder) => folder.id === folderId)?.parent_id ?? null;
+		}
+		(target ?? document.getElementById(fallback))?.focus();
+	};
+
 	let deleting = false;
 
 	const deleteChatHandler = async (id: string): Promise<void> => {
@@ -298,7 +369,8 @@
 		});
 
 		if (res) {
-			tags.set(await getAllTags(localStorage.token));
+			updateFolderChatLists({ id }, undefined, true);
+			closeChatTabs(id);
 			if ($chatId === id) {
 				await goto('/');
 
@@ -306,7 +378,7 @@
 				await tick();
 			}
 
-			dispatch('change');
+			await refreshAfterChange(null, true);
 		}
 
 		deleting = false;
@@ -319,15 +391,17 @@
 		archiving = true;
 
 		try {
+			// The endpoint toggles, so an archived chat (shown under Archived or All) is unarchived.
 			await archiveChatById(localStorage.token, id);
+			updateFolderChatLists({ id }, undefined, true);
 
-			if ($chatId === id) {
+			if (!archived && $chatId === id) {
 				await goto('/');
 				chatId.set('');
 			}
 
-			dispatch('change');
-			toast.success($i18n.t('Chat archived.'));
+			await refreshAfterChange(null, true);
+			toast.success(archived ? $i18n.t('Chat unarchived.') : $i18n.t('Chat archived.'));
 		} catch (error) {
 			console.error('Error archiving chat:', error);
 			toast.error($i18n.t('Failed to archive chat.'));
@@ -346,9 +420,8 @@
 			);
 
 			if (res) {
-				await refreshChatList(localStorage.token, { refreshPinned: true });
-
-				dispatch('change');
+				updateFolderChatLists(res, folderId);
+				await refreshAfterChange(folderId);
 
 				toast.success($i18n.t('Chat moved successfully'));
 			}
@@ -383,6 +456,7 @@
 			})
 		);
 		event.dataTransfer.setData('application/x-open-webui-drag', '');
+		event.dataTransfer.setData('application/x-open-webui-chat', id);
 
 		dragged = true;
 		itemElement.style.opacity = '0.5'; // Optional: Visual cue to show it's being dragged
@@ -435,12 +509,13 @@
 			if (closeActiveHoverPreview === closeHoverPreview) {
 				closeActiveHoverPreview = null;
 			}
+			if (menuOpen) chatMenuOpen = false;
 		};
 	});
 
 	let showDeleteConfirm = false;
 
-	const chatTitleInputKeydownHandler = (e: KeyboardEvent) => {
+	const chatTitleInputKeydownHandler = async (e: KeyboardEvent) => {
 		// Let Enter and Escape finish IME composition without saving or cancelling the rename.
 		if (e.isComposing || e.keyCode === 229) {
 			return;
@@ -452,13 +527,14 @@
 			if (chatTitle !== title) {
 				void editChatTitle(id, chatTitle).catch((error: unknown) => toast.error(`${error}`));
 			}
+		}
 
-			confirmEdit = false;
-			chatTitle = '';
-		} else if (e.key === 'Escape') {
+		if (e.key === 'Enter' || e.key === 'Escape') {
 			e.preventDefault();
 			confirmEdit = false;
 			chatTitle = '';
+			await tick();
+			menuButtonElement?.focus();
 		}
 	};
 
@@ -560,25 +636,37 @@
 </script>
 
 {#snippet chatItemContent()}
-	<!-- Loading spinner for active chat (left side) -->
-	{#if active}
-		<div class="shrink-0 self-center pr-2">
+	{#if pendingApproval || active || unread}
+		<div class="shrink-0 self-center pe-2">
+			<div class="size-3 flex items-center justify-center">
+				{#if pendingApproval}
+					<div
+						class="size-1.5 bg-yellow-500 rounded-full"
+						role="status"
+						aria-label={$i18n.t('Waiting for approval')}
+						title={$i18n.t('Waiting for approval')}
+					></div>
+				{:else if active}
 			<Spinner className="size-3" />
+				{:else}
+					<div class="size-1.5 bg-sky-500 rounded-full"></div>
+				{/if}
+			</div>
 		</div>
 	{/if}
 
-	<div class="flex self-center flex-1 w-full min-w-0">
-		{#if unread}
-			<div class="shrink-0 self-center pr-2.5 flex transition-opacity duration-300">
-				<div class="size-1.5 bg-sky-500 rounded-full"></div>
-			</div>
-		{/if}
+	<!-- Room for the actions sits outside the dir="auto" title, so it stays on the UI's end side. -->
+	<div
+		class="flex self-center flex-1 w-full min-w-0 {($mobile || showInlineActions) &&
+		(!readonly || canRename) &&
+		!selecting
+			? 'pe-12'
+			: ''}"
+	>
 		<div
 			dir="auto"
-			class="text-left self-center overflow-hidden w-full h-5 truncate {unread
-				? 'font-normal text-gray-800 dark:text-gray-200'
-				: ''} {($mobile || showInlineActions) && (!readonly || canRename) && !selecting
-				? 'pr-12'
+			class="[text-align:match-parent] self-center overflow-hidden w-full h-5 truncate {unread
+				? 'font-normal text-base-800 dark:text-base-200'
 				: ''}"
 		>
 			{title}
@@ -596,7 +684,7 @@
 	<!-- Time ago indicator -->
 	{#if (updatedAt ?? createdAt) && !showInlineActions && !($mobile && (!readonly || canRename))}
 		<div
-			class="shrink-0 self-center text-[0.625rem] text-gray-400 dark:text-gray-500 pl-2"
+			class="shrink-0 self-center text-[0.625rem] text-base-400 dark:text-base-500 ps-2"
 			aria-hidden="true"
 		>
 			{formatTimeAgo((updatedAt ?? createdAt) as number)}
@@ -613,17 +701,19 @@
 		deleteChatHandler(id);
 	}}
 >
-	<div class=" text-sm text-gray-500 flex-1 line-clamp-3">
+	<div class=" text-sm text-base-500 flex-1 line-clamp-3">
 		{$i18n.t('This will delete')} <span class="  font-normal">{title}</span>.
 	</div>
 </DeleteConfirmDialog>
 
 {#if dragged && x && y}
 	<DragGhost {x} {y}>
-		<div class=" bg-black/80 backdrop-blur-2xl px-2 py-1 rounded-lg w-fit max-w-40">
-			<div class="flex items-center gap-1">
-				<ChatIcon className=" size-[1.125rem]" strokeWidth="1.5" />
-				<div class=" text-xs text-white line-clamp-1">
+		<div
+			class="w-fit max-w-40 rounded-lg bg-base-0/95 px-2.5 py-1.5 text-xs text-base-600 shadow-sm ring-1 ring-base-1000/5 dark:bg-base-850/95 dark:text-base-300 dark:ring-base-0/10"
+		>
+			<div class="flex items-center gap-1.5">
+				<ChatIcon className="size-3.5 shrink-0" strokeWidth="1.5" />
+				<div class="min-w-0 truncate">
 					{title}
 				</div>
 			</div>
@@ -657,20 +747,21 @@
 			id="sidebar-chat-item"
 			class=" w-full flex justify-between rounded-xl px-2 py-1.5 {id === $chatId || confirmEdit
 				? ($settings?.highContrastMode ?? false)
-					? 'bg-black/[0.035] dark:bg-white/[0.06] selected'
-					: 'bg-black/[0.035] dark:bg-white/[0.045] selected'
+					? 'bg-base-1000/[0.035] dark:bg-base-0/[0.06] selected'
+					: 'bg-base-1000/[0.035] dark:bg-base-0/[0.045] selected'
 				: selected || multiSelected
 					? ($settings?.highContrastMode ?? false)
-						? 'bg-black/[0.035] dark:bg-white/[0.055] selected'
-						: 'bg-black/[0.035] dark:bg-white/[0.045] selected'
-					: 'hover:bg-gray-100 dark:hover:bg-gray-900 group-hover:bg-gray-100 dark:group-hover:bg-gray-900'}  whitespace-nowrap text-ellipsis relative transition {generating
+						? 'bg-base-1000/[0.035] dark:bg-base-0/[0.055] selected'
+						: 'bg-base-1000/[0.035] dark:bg-base-0/[0.045] selected'
+					: 'hover:bg-base-100 dark:hover:bg-base-900 group-hover:bg-base-100 dark:group-hover:bg-base-900'}  whitespace-nowrap text-ellipsis relative transition {generating
 				? 'cursor-not-allowed'
 				: ''}"
 		>
 			<input
+				aria-label={$i18n.t('Rename')}
 				id="chat-title-input-{id}"
 				bind:value={chatTitle}
-				class=" bg-transparent w-full outline-hidden mr-10"
+				class=" bg-transparent w-full outline-hidden me-10"
 				placeholder={generating ? $i18n.t('Generating...') : ''}
 				disabled={generating}
 				on:keydown={chatTitleInputKeydownHandler}
@@ -700,16 +791,16 @@
 					aria-checked={multiSelected}
 					disabled={readonly || $selectionBusy}
 					aria-label={$i18n.t('Select {{name}}', { name: title })}
-					class="mr-2 flex size-3.5 shrink-0 self-center items-center justify-center rounded border disabled:opacity-40 {multiSelected
-						? 'border-gray-900 bg-gray-900 text-white dark:border-gray-200 dark:bg-gray-200 dark:text-gray-900'
-						: 'border-gray-300 dark:border-gray-600'}"
+					class="me-2 flex size-3.5 shrink-0 self-center items-center justify-center rounded border disabled:opacity-40 {multiSelected
+						? 'border-base-900 bg-base-900 text-base-0 dark:border-base-200 dark:bg-base-200 dark:text-base-900'
+						: 'border-base-300 dark:border-base-600'}"
 					on:click|stopPropagation={(event) => chatSelection?.select(id, event.shiftKey)}
 				>
 					{#if multiSelected}<CheckIcon className="size-2.5" strokeWidth="2" />{/if}
 				</button>
 			{/if}
 			{#if ownerUserId || participants.length > 1}
-				<div class="flex items-center self-center shrink-0 mr-2">
+				<div class="flex items-center self-center shrink-0 me-2">
 					<ChatParticipants
 						{participants}
 						owner={ownerUserId ? { id: ownerUserId, name: ownerName } : null}
@@ -723,6 +814,7 @@
 				<a
 					class="flex min-w-0 flex-1 items-center"
 					href="/c/{id}"
+					aria-label={chatTitle || title}
 					aria-current={id === $chatId ? 'page' : undefined}
 					on:click={selectChatHandler}
 					draggable="false"
@@ -740,7 +832,9 @@
 						!($settings?.chatHoverPreview ?? true)}
 					bind:open={openPreview}
 					onOpenChange={(open) => {
-						if (open) {
+						if (open && chatMenuOpen) {
+							openPreview = false;
+						} else if (open) {
 							activeProfileId = null;
 							overflowOpen = false;
 						}
@@ -749,7 +843,10 @@
 					<LinkPreview.Trigger
 						class="flex min-w-0 flex-1 -my-1.5 py-1.5 items-center"
 						href="/c/{id}"
+						data-sveltekit-keepfocus
+						aria-label={chatTitle || title}
 						aria-current={id === $chatId ? 'page' : undefined}
+						onpointerdown={pressChatHandler}
 						onclick={selectChatHandler}
 						ondblclick={renameChatFromDoubleClick}
 						draggable="false"
@@ -776,9 +873,9 @@
 				? 'selected'
 				: showInlineActions
 					? 'selected'
-					: 'hover-reveal'} absolute {className === 'pr-2'
-				? 'right-[0.5rem]'
-				: 'right-1'} inset-y-0 mr-1.5 flex items-center"
+					: 'hover-reveal'} absolute {className === 'pe-2'
+				? 'end-[0.5rem]'
+				: 'end-1'} inset-y-0 me-1.5 flex items-center"
 		>
 			{#if confirmEdit}
 				<div
@@ -786,7 +883,8 @@
 				>
 					<Tooltip content={$i18n.t('Generate')}>
 						<button
-							class="flex size-5 items-center justify-center self-center dark:hover:text-white transition disabled:cursor-not-allowed"
+							aria-label={$i18n.t('Generate')}
+							class="flex size-5 items-center justify-center self-center dark:hover:text-base-0 transition disabled:cursor-not-allowed"
 							id="generate-title-button"
 							disabled={generating}
 							on:click={() => {
@@ -797,12 +895,16 @@
 						</button>
 					</Tooltip>
 				</div>
-			{:else if !readonly && shiftKey && mouseOver && !chatSelection}
+			{:else if !readonly && shiftKey && mouseOver}
 				<div class=" flex items-center self-center space-x-1.5">
 					{#if $visibleControls['chat.archive']}
-						<Tooltip content={$i18n.t('Archive')} className="flex items-center">
+						<Tooltip
+							content={archived ? $i18n.t('Unarchive') : $i18n.t('Archive')}
+							className="flex items-center"
+						>
 							<button
-								class="flex size-5 items-center justify-center self-center dark:hover:text-white transition disabled:cursor-not-allowed"
+								aria-label={archived ? $i18n.t('Unarchive') : $i18n.t('Archive')}
+								class="flex size-5 items-center justify-center self-center dark:hover:text-base-0 transition disabled:cursor-not-allowed"
 								disabled={archiving}
 								on:click={() => {
 									archiveChatHandler(id);
@@ -817,7 +919,8 @@
 					{#if $user?.role === 'admin' || ($user?.permissions?.chat?.delete ?? true)}
 						<Tooltip content={$i18n.t('Delete')}>
 							<button
-								class=" self-center dark:hover:text-white transition disabled:cursor-not-allowed"
+								aria-label={$i18n.t('Delete')}
+								class=" self-center dark:hover:text-base-0 transition disabled:cursor-not-allowed"
 								disabled={deleting}
 								on:click={() => {
 									deleteChatHandler(id);
@@ -833,6 +936,7 @@
 				<div class="flex self-center z-10 items-end">
 					<ChatMenu
 						{readonly}
+						{archived}
 						chatId={id}
 						cloneChatHandler={() => {
 							cloneChatHandler(id);
@@ -851,22 +955,26 @@
 						{markUnreadHandler}
 						onOpen={() => {
 							menuOpen = true;
+							chatMenuOpen = true;
+							closeActiveHoverPreview?.();
 							dispatch('select');
 						}}
 						onClose={() => {
 							menuOpen = false;
+							chatMenuOpen = false;
 							dispatch('unselect');
 						}}
-						onPinChange={async () => {
-							dispatch('change');
-						}}
+						onPinChange={(chat) => refreshAfterChange(chat.pinned ? null : chat.folder_id)}
 					>
 						<button
 							type="button"
+							bind:this={menuButtonElement}
+							id="sidebar-chat-menu-{id}"
+							name="sidebar-chat-menu"
 							aria-label={$i18n.t('Chat Menu')}
 							class="flex {($settings?.highContrastMode ?? false)
 								? 'size-6'
-								: 'size-5'} items-center justify-center self-center dark:hover:text-white transition m-0"
+								: 'size-5'} items-center justify-center self-center dark:hover:text-base-0 transition m-0"
 						>
 							<MoreHorizontalIcon className="size-3.5" strokeWidth="2" />
 						</button>

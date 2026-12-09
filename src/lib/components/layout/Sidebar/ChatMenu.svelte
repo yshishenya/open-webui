@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { toast } from 'svelte-sonner';
-	import { getContext, tick } from 'svelte';
+	import { getChatExportHistory, getChatExportText } from '$lib/utils/airis/chat-export';
+	import type { SavedChat } from '$lib/utils/airis/frontend-contracts';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
-	import type { SavedChat } from '$lib/utils/airis/frontend-contracts';
-	import { getChatExportHistory, getChatExportText } from '$lib/utils/airis/chat-export';
+	import { toast } from 'svelte-sonner';
+	import { getContext, setContext, tick } from 'svelte';
 
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
@@ -18,13 +18,15 @@
 		getChatPinnedStatusById,
 		toggleChatPinnedStatusById
 	} from '$lib/apis/chats';
-	import { folders, settings, user, visibleControls } from '$lib/stores';
-
+	import { chats, config, folders, settings, theme, user, visibleControls } from '$lib/stores';
+	import { createMessagesList, removeAllDetails } from '$lib/utils';
+	import { saveChatPdf, saveTextPdf } from '$lib/utils/pdf';
+	import { getOutputText } from '$lib/components/chat/Messages/structuredOutput';
 	import ArchiveBoxIcon from '$lib/components/icons/ArchiveBox.svelte';
 	import CopyIcon from './icons/Copy.svelte';
 	import DownloadIcon from './icons/Download.svelte';
 	import EditPencilIcon from './icons/EditPencil.svelte';
-	import FolderIcon from './icons/Folder.svelte';
+	import FolderIcon from '$lib/components/icons/Folder.svelte';
 	import Messages from '$lib/components/chat/Messages.svelte';
 	import PinIcon from './icons/Pin.svelte';
 	import PinSlashIcon from './icons/PinSlash.svelte';
@@ -32,7 +34,8 @@
 	import TrashIcon from './icons/Trash.svelte';
 	import ChatCheckIcon from '$lib/components/icons/ChatCheck.svelte';
 
-	const i18n = getContext<Writable<I18n>>('i18n');
+	const i18n = getContext('i18n');
+	setContext('exporting', true);
 
 	export let shareHandler: () => void | Promise<void>;
 	export let moveChatHandler: (chatId: string, folderId: string) => void | Promise<void>;
@@ -50,12 +53,16 @@
 	export let readonly = false;
 
 	let show = false;
+	let dropdown: Dropdown;
 	let pinned = false;
 
 	let chat: SavedChat | null = null;
 	let showFullMessages = false;
 
-	export let onPinChange: () => void = () => {};
+	export let onPinChange: (chat: {
+		pinned: boolean;
+		folder_id: string | null;
+	}) => void | Promise<void> = () => {};
 
 	const pinHandler = async (): Promise<void> => {
 		await toggleChatPinnedStatusById(localStorage.token, chatId);
@@ -88,205 +95,18 @@
 			return;
 		}
 
-		const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
-			import('jspdf'),
-			import('html2canvas-pro')
-		]);
+		const filename = `chat-${chat.chat.title}.pdf`;
+		if (!($settings?.stylizedPdfExport ?? true)) {
+			await saveTextPdf(await getChatAsText(chat), filename);
+			return;
+		}
 
-		if ($settings?.stylizedPdfExport ?? true) {
-			let clonedElement: HTMLElement | null = null;
-			try {
-				showFullMessages = true;
-				await tick();
-				const containerElement = document.getElementById('full-messages-container');
-				if (!containerElement) throw new Error('Missing PDF preview');
-				const isDarkMode = document.documentElement.classList.contains('dark');
-				const virtualWidth = 800; // px, fixed width for cloned element
-
-				// Clone and style
-				clonedElement = containerElement.cloneNode(true) as HTMLElement;
-				clonedElement.classList.add('text-black');
-				clonedElement.classList.add('dark:text-white');
-				clonedElement.style.width = `${virtualWidth}px`;
-				clonedElement.style.position = 'absolute';
-				clonedElement.style.left = '-9999px';
-				clonedElement.style.height = 'auto';
-				document.body.appendChild(clonedElement);
-
-					// Override content-visibility so html2canvas can capture all messages
-					clonedElement.querySelectorAll<HTMLElement>('.message-virtualized').forEach((el) => {
-						el.style.contentVisibility = 'visible';
-					});
-
-					// Let the browser compute layout for the cloned element
-					await new Promise((r) => requestAnimationFrame(r));
-
-					const pdf = new jsPDF('p', 'mm', 'a4');
-					const pageWidthMM = 210;
-					const pageHeightMM = 297;
-
-					const pagePixelHeight = Math.floor((virtualWidth * pageHeightMM) / pageWidthMM);
-					const rootTop = clonedElement.getBoundingClientRect().top;
-					const contentHeight = Math.ceil(clonedElement.getBoundingClientRect().height);
-
-					const blocks: { element: Element; top: number; bottom: number }[] = [];
-					const trackedElements = new Set<Element>();
-					const collectBlocks = (element: Element): void => {
-						const children = Array.from(element.children);
-						const splittable =
-							children.length > 0 &&
-							(getComputedStyle(element).display === 'contents' ||
-								(element.getBoundingClientRect().height > pagePixelHeight / 4 &&
-									!Array.from(element.childNodes).some(
-										(childNode) =>
-											childNode.nodeType === Node.TEXT_NODE && childNode.textContent?.trim()
-									) &&
-									children.every(
-										(child) => !getComputedStyle(child).display.startsWith('inline')
-									)));
-
-						if (element !== clonedElement) trackedElements.add(element);
-
-						if (splittable) {
-							children.forEach(collectBlocks);
-						} else {
-							const { top, bottom } = element.getBoundingClientRect();
-							blocks.push({ element, top: top - rootTop, bottom: bottom - rootTop });
-						}
-					};
-					collectBlocks(clonedElement);
-
-					clonedElement.setAttribute('data-pdf-root', '');
-
-					let offsetY = 0;
-					let page = 0;
-
-					while (offsetY < contentHeight) {
-						const sliceHeight = Math.min(pagePixelHeight, contentHeight - offsetY);
-						const sliceBlocks = blocks.filter(
-							(block) => block.bottom > offsetY && block.top < offsetY + sliceHeight
-						);
-
-						const keptElements = new Set<Element>();
-						for (const { element } of sliceBlocks) {
-							for (
-								let current: Element | null = element;
-								current && current !== clonedElement;
-								current = current.parentElement
-							) {
-								keptElements.add(current);
-							}
-						}
-
-						const anchor = sliceBlocks.find((block) => block.bottom > block.top);
-						anchor?.element.setAttribute('data-pdf-anchor', '');
-
-						const canvas = await html2canvas(clonedElement, {
-							backgroundColor: isDarkMode ? '#000' : '#fff',
-							useCORS: true,
-							logging: false,
-							scale: 2, // increase resolution
-							width: virtualWidth,
-							height: sliceHeight,
-							y: offsetY,
-							ignoreElements: (element) =>
-								(element.parentElement === document.body &&
-									element !== clonedElement &&
-									!['STYLE', 'LINK'].includes(element.tagName)) ||
-								(trackedElements.has(element) && !keptElements.has(element)),
-							onclone: (clonedDocument) => {
-								const clonedRoot = clonedDocument.querySelector<HTMLElement>('[data-pdf-root]');
-								const clonedAnchor = clonedDocument.querySelector<HTMLElement>('[data-pdf-anchor]');
-								if (!clonedRoot || !clonedAnchor || !anchor) return;
-
-								const spacer = clonedDocument.createElement('div');
-								clonedRoot.prepend(spacer);
-
-								let spacerHeight = 0;
-								for (let pass = 0; pass < 2; pass++) {
-									spacerHeight +=
-										anchor.top -
-										(clonedAnchor.getBoundingClientRect().top -
-											clonedRoot.getBoundingClientRect().top);
-									spacer.style.height = `${spacerHeight}px`;
-								}
-							}
-						});
-
-						anchor?.element.removeAttribute('data-pdf-anchor');
-
-						const imgData = canvas.toDataURL('image/jpeg', 0.7);
-						const imgHeightMM = (sliceHeight * pageWidthMM) / virtualWidth;
-
-						if (page > 0) pdf.addPage();
-
-						if (isDarkMode) {
-							pdf.setFillColor(0, 0, 0);
-							pdf.rect(0, 0, pageWidthMM, pageHeightMM, 'F'); // black bg
-						}
-
-						pdf.addImage(imgData, 'JPEG', 0, 0, pageWidthMM, imgHeightMM);
-
-						offsetY += sliceHeight;
-						page++;
-					}
-
-					document.body.removeChild(clonedElement);
-
-					pdf.save(`chat-${chat.chat.title}.pdf`);
-
-			} catch (error) {
-				console.error('Error generating PDF', error);
-				toast.error($i18n.t('Something went wrong :/'));
-			} finally {
-				clonedElement?.remove();
-				showFullMessages = false;
-			}
-		} else {
-			console.log('Downloading PDF');
-
-			const chatText = await getChatAsText(chat);
-
-			const doc = new jsPDF();
-
-			// Margins
-			const left = 15;
-			const top = 20;
-			const right = 15;
-			const bottom = 20;
-
-			const pageWidth = doc.internal.pageSize.getWidth();
-			const pageHeight = doc.internal.pageSize.getHeight();
-			const usableWidth = pageWidth - left - right;
-
-			// Font size and line height
-			const fontSize = 8;
-			doc.setFontSize(fontSize);
-			const lineHeight = fontSize * 1; // adjust if needed
-
-			// Split the markdown into lines (handles \n)
-			const paragraphs = chatText.split('\n');
-
-			let y = top;
-
-			for (let paragraph of paragraphs) {
-				// Wrap each paragraph to fit the width
-				const lines = doc.splitTextToSize(paragraph, usableWidth);
-
-				for (let line of lines) {
-					// If the line would overflow the bottom, add a new page
-					if (y + lineHeight > pageHeight - bottom) {
-						doc.addPage();
-						y = top;
-					}
-					doc.text(line, left, y);
-					y += lineHeight * 0.5;
-				}
-				// Add empty line at paragraph breaks
-				y += lineHeight * 0.1;
-			}
-
-			doc.save(`chat-${chat.chat.title}.pdf`);
+		showFullMessages = true;
+		await tick();
+		try {
+			await saveChatPdf(document.getElementById('full-messages-container')!, filename);
+		} finally {
+			showFullMessages = false;
 		}
 	};
 
@@ -331,6 +151,7 @@
 {/if}
 
 <Dropdown
+	bind:this={dropdown}
 	closeOnSelect
 	bind:show
 	onOpenChange={(state) => {
@@ -351,7 +172,7 @@
 				<button
 					role="menuitem"
 					draggable="false"
-					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 					on:click={() => {
 						shareHandler();
 					}}
@@ -367,7 +188,7 @@
 						role="menuitem"
 						slot="trigger"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 					>
 						<DownloadIcon className="size-3.5" strokeWidth="1.5" />
 						<div class="flex items-center">{$i18n.t('Download')}</div>
@@ -376,8 +197,9 @@
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 						on:click={() => {
+							dropdown.close();
 							downloadJSONExport();
 						}}
 					>
@@ -387,8 +209,9 @@
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 						on:click={() => {
+							dropdown.close();
 							downloadTxt();
 						}}
 					>
@@ -398,9 +221,13 @@
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 select-none w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 select-none w-full"
 						on:click={() => {
-							downloadPdf();
+							dropdown.close();
+							toast.promise(downloadPdf(), {
+								loading: $i18n.t('Preparing download...'),
+								error: $i18n.t('Download failed')
+							});
 						}}
 					>
 						<div class="flex items-center line-clamp-1">{$i18n.t('PDF document (.pdf)')}</div>
@@ -411,7 +238,7 @@
 			<button
 				role="menuitem"
 				draggable="false"
-				class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+				class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 				on:click={() => {
 					renameHandler();
 				}}
@@ -424,7 +251,7 @@
 				<button
 					role="menuitem"
 					draggable="false"
-					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 					on:click={() => {
 						markUnreadHandler();
 					}}
@@ -433,12 +260,12 @@
 					<div class="flex items-center">{$i18n.t('Mark as unread')}</div>
 				</button>
 
-				<hr class="border-gray-50/30 dark:border-gray-800/30 mx-1 my-0.5" />
+				<hr class="border-base-50/30 dark:border-base-800/30 mx-1 my-0.5" />
 
 				<button
 					role="menuitem"
 					draggable="false"
-					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 					on:click={() => {
 						pinHandler();
 					}}
@@ -456,7 +283,7 @@
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 						on:click={() => {
 							cloneChatHandler();
 						}}
@@ -472,7 +299,7 @@
 							role="menuitem"
 							slot="trigger"
 							draggable="false"
-							class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 select-none w-full"
+							class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 select-none w-full"
 						>
 							<FolderIcon className="size-3.5" />
 							<div class="flex items-center">{$i18n.t('Move')}</div>
@@ -482,8 +309,9 @@
 							<button
 								role="menuitem"
 								draggable="false"
-								class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 overflow-hidden w-full"
+								class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 overflow-hidden w-full"
 								on:click={() => {
+									dropdown.close();
 									moveChatHandler(chatId, folder.id);
 								}}
 							>
@@ -501,7 +329,7 @@
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 						on:click={() => {
 							archiveChatHandler();
 						}}
@@ -512,12 +340,17 @@
 						</div>
 					</button>
 				{/if}
+			{/if}
 
-				{#if $user?.role === 'admin' || ($user?.permissions?.chat?.delete ?? true)}
+			{#if $user?.role === 'admin' ? !readonly || $config?.features?.enable_admin_chat_access : !readonly && ($user?.permissions?.chat?.delete ?? true)}
+				{#if readonly}
+					<hr class="border-base-50/30 dark:border-base-800/30 mx-1 my-0.5" />
+				{/if}
+
 					<button
 						role="menuitem"
 						draggable="false"
-						class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
+					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-base-100 dark:hover:bg-base-900 w-full"
 						on:click={() => {
 							deleteHandler();
 						}}
@@ -526,7 +359,6 @@
 						<div class="flex items-center">{$i18n.t('Delete')}</div>
 					</button>
 				{/if}
-			{/if}
 		</DropdownMenu>
 	</div>
 </Dropdown>

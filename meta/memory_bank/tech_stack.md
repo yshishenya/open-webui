@@ -35,22 +35,24 @@
   contracts require separate upgrade acceptance; do not mix those upgrades
   with the upstream migration.
 
+The Open WebUI v0.14.0 integration follows upstream pins for pydantic-monty 1.6.0, asyncssh 2.24.1, icalendar 7.3.0, olefile 0.47 and redis-py 8.2.0. The Airis production CPU lock retains the native Torch trio listed above.
+
 ## Core Stack
 
 ### Backend
 
 - **Language**: Python 3.12 (Debian 13/trixie candidate base)
-- **Web Framework**: FastAPI 0.136.3 (async-first, high-performance API framework)
+- **Web Framework**: FastAPI 0.163.2 (async-first, high-performance API framework)
 - **Server**: Uvicorn 0.54.0 (ASGI server)
 - **Async Runtime**: asyncio with async/await patterns
 
 ### Frontend
 
-- **Framework**: SvelteKit 2.5.27 (meta-framework for Svelte)
-- **Language**: TypeScript 5.5.4
-- **UI Library**: Svelte 5.0.0 (reactive UI framework)
-- **Build Tool**: Vite 5.4.14
-- **Styling**: Tailwind CSS 4.0.0 + PostCSS
+- **Framework**: SvelteKit 2.68.0 (meta-framework for Svelte)
+- **Language**: TypeScript 5.9.3
+- **UI Library**: Svelte 5.59.2 (reactive UI framework)
+- **Build Tool**: Vite 5.4.21
+- **Styling**: Tailwind CSS 4.2.1 + PostCSS
 - **Node**: 18.13.0 - 22.x.x (required range)
 
 ### Database
@@ -515,4 +517,4 @@ repo-root/
 **Date**: 2026-02-05
 **Python Version**: 3.12
 **Node Version**: 18.13.0 - 22.x.x
-**Framework**: FastAPI 0.136.3 + SvelteKit 2.5.27
+**Framework**: FastAPI 0.163.2 + SvelteKit 2.68.0

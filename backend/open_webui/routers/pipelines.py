@@ -16,13 +16,9 @@ from pydantic import BaseModel
 log = logging.getLogger(__name__)
 
 
-##################################
-#
 # Pipeline Middleware
 # Every hand this passes through can corrupt it or
 # improve it. Let each stage leave it better than it found.
-#
-##################################
 
 
 def get_sorted_filters(model_id, models):
@@ -179,11 +175,7 @@ async def process_pipeline_outlet_filter(request, payload, user, models):
     return payload
 
 
-##################################
-#
 # Pipelines Endpoints
-#
-##################################
 
 router = APIRouter()
 

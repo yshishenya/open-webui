@@ -26,9 +26,9 @@ from open_webui.utils.plugin import (
     get_function_module_from_cache,
     get_functions_cache,
     load_function_module_by_id,
-    replace_imports,
     resolve_valves_schema_options,
     set_function_module_in_cache,
+    upgrade_source,
 )
 from pydantic import BaseModel, HttpUrl
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,11 +38,9 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-############################
-# GetFunctions
-# Our daily functions give us, and forgive us
-# our deprecated methods, as we refactor those who depend on us.
-############################
+# Get Functions
+# Let the work begun here be faithful to its promise,
+# and let it serve those who call upon it, quietly and well.
 
 
 @router.get('/', response_model=list[FunctionResponse], name='get_functions')
@@ -63,9 +61,7 @@ async def get_function_list(user=Depends(get_admin_user), db: AsyncSession = Dep
     return await Functions.get_function_list(db=db)
 
 
-############################
-# ExportFunctions
-############################
+# Export Functions
 
 
 @router.get('/export', response_model=list[FunctionModel | FunctionWithValvesModel])
@@ -80,9 +76,7 @@ async def get_functions(
     return await Functions.get_functions(include_valves=include_valves, db=db)
 
 
-############################
-# LoadFunctionFromLink
-############################
+# Load Function From Link
 
 
 class LoadUrlForm(BaseModel):
@@ -151,13 +145,16 @@ async def load_function_from_url(request: Request, form_data: LoadUrlForm, user=
         )
 
 
-############################
-# SyncFunctions
-############################
+# Sync Functions
+
+
+class SyncFunctionForm(FunctionWithValvesModel):
+    updated_at: int | None = None
+    created_at: int | None = None
 
 
 class SyncFunctionsForm(BaseModel):
-    functions: list[FunctionWithValvesModel] = []
+    functions: list[SyncFunctionForm] = []
 
 
 @router.post('/sync', response_model=list[FunctionWithValvesModel])
@@ -172,7 +169,7 @@ async def sync_functions(
         source_modules = {}
         previous_ids = {entry.id for entry in await Functions.get_functions(db=db)}
         for function in form_data.functions:
-            function.content = replace_imports(function.content)
+            function.content = upgrade_source(function.content)
             module, function.type, frontmatter, source_module = await load_function_module_by_id(
                 function.id, content=function.content
             )
@@ -197,9 +194,7 @@ async def sync_functions(
         )
 
 
-############################
-# CreateNewFunction
-############################
+# Create New Function
 
 
 @router.post('/create', response_model=FunctionResponse | None)
@@ -220,7 +215,7 @@ async def create_new_function(
     function = await Functions.get_function_by_id(form_data.id, db=db)
     if function is None:
         try:
-            form_data.content = replace_imports(form_data.content)
+            form_data.content = upgrade_source(form_data.content)
             function_module, function_type, frontmatter, source_module = await load_function_module_by_id(
                 form_data.id,
                 content=form_data.content,
@@ -265,9 +260,7 @@ async def create_new_function(
         )
 
 
-############################
-# GetFunctionById
-############################
+# Get Function By Id
 
 
 @router.get('/id/{id}', response_model=FunctionModel | None)
@@ -283,9 +276,7 @@ async def get_function_by_id(id: str, user=Depends(get_admin_user), db: AsyncSes
         )
 
 
-############################
-# ToggleFunctionById
-############################
+# Toggle Function By Id
 
 
 @router.post('/id/{id}/toggle', response_model=FunctionModel | None)
@@ -299,16 +290,15 @@ async def toggle_function_by_id(
     if function:
         lifecycle_event = build_event(
             request,
-            EVENTS.FUNCTION_DISABLE_STARTED if function.is_active else EVENTS.FUNCTION_ENABLE_STARTED,
+            EVENTS.FUNCTION_DISABLING if function.is_active else EVENTS.FUNCTION_ENABLING,
             actor=user,
             subject_id=function.id,
             subject_type='function',
             data={'type': function.type, 'name': function.name},
         )
         await dispatch_event_functions(
-            request.app,
+            request,
             lifecycle_event,
-            request=request,
             extra_function_ids=[function.id] if not function.is_active else None,
         )
         schedule_webhook_dispatch(request.app, lifecycle_event)
@@ -337,9 +327,7 @@ async def toggle_function_by_id(
         )
 
 
-############################
-# ToggleGlobalById
-############################
+# Toggle Global By Id
 
 
 @router.post('/id/{id}/toggle/global', response_model=FunctionModel | None)
@@ -374,9 +362,7 @@ async def toggle_global_by_id(
         )
 
 
-############################
-# UpdateFunctionById
-############################
+# Update Function By Id
 
 
 @router.post('/id/{id}/update', response_model=FunctionModel | None)
@@ -393,7 +379,7 @@ async def update_function_by_id(
 async def _update_function(request, id, form_data, user, db, version_id=None):
     try:
         if version_id is None:
-            form_data.content = replace_imports(form_data.content)
+            form_data.content = upgrade_source(form_data.content)
         function_module, function_type, frontmatter, source_module = await load_function_module_by_id(
             id, content=form_data.content
         )
@@ -432,9 +418,7 @@ async def _update_function(request, id, form_data, user, db, version_id=None):
         )
 
 
-############################
-# DeleteFunctionById
-############################
+# Delete Function By Id
 
 
 @router.delete('/id/{id}/delete', response_model=bool)
@@ -461,9 +445,7 @@ async def delete_function_by_id(
     return result
 
 
-############################
-# GetFunctionValves
-############################
+# Get Function Valves
 
 
 @router.get('/id/{id}/valves', response_model=dict | None)
@@ -487,9 +469,7 @@ async def get_function_valves_by_id(
         )
 
 
-############################
-# GetFunctionValvesSpec
-############################
+# Get Function Valves Spec
 
 
 @router.get('/id/{id}/valves/spec', response_model=dict | None)
@@ -517,9 +497,7 @@ async def get_function_valves_spec_by_id(
         )
 
 
-############################
-# UpdateFunctionValves
-############################
+# Update Function Valves
 
 
 @router.post('/id/{id}/valves/update', response_model=dict | None)
@@ -569,9 +547,7 @@ async def update_function_valves_by_id(
         )
 
 
-############################
-# FunctionUserValves
-############################
+# Function User Valves
 
 
 @router.get('/id/{id}/valves/user', response_model=dict | None)

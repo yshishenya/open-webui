@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { WEBUI_BASE_URL } from '$lib/constants';
-	import { settings, playingNotificationSound, isLastActiveTab } from '$lib/stores';
+	import { settings, isLastActiveTab } from '$lib/stores';
+	import { playNotificationSound } from '$lib/utils/audio';
 	import DOMPurify from 'dompurify';
 	import { sanitizedHtml } from '$lib/utils/airis/sanitized_html';
 	import { marked } from 'marked';
@@ -15,6 +16,7 @@
 	export let onClick: () => unknown = () => {};
 	export let title: string = 'HI';
 	export let content: string;
+	export let playSound = true;
 
 	let startX = 0,
 		startY = 0;
@@ -73,20 +75,8 @@
 	}
 
 	onMount(() => {
-		if (!navigator.userActivation.hasBeenActive) {
-			return;
-		}
-
-		if ($settings?.notificationSound ?? true) {
-			if (!$playingNotificationSound && $isLastActiveTab) {
-				playingNotificationSound.set(true);
-
-				const audio = new Audio(`/audio/notification.mp3`);
-				audio.play().finally(() => {
-					// Ensure the global state is reset after the sound finishes
-					playingNotificationSound.set(false);
-				});
-			}
+		if (playSound && ($settings?.notificationSound ?? true) && $isLastActiveTab) {
+			void playNotificationSound($settings?.notificationSoundType);
 		}
 	});
 </script>
@@ -94,30 +84,21 @@
 <div
 	role="status"
 	aria-live="polite"
-	class="group relative flex gap-2.5 text-left min-w-[var(--width)] w-full dark:bg-gray-850 dark:text-white bg-white text-black border border-gray-100 dark:border-gray-800 rounded-3xl px-4 py-3.5 cursor-pointer select-none"
+	data-toast-custom
+	class="flex w-full items-start gap-2.5 rounded-[inherit] p-3 text-start cursor-pointer select-none"
 	on:dragstart|preventDefault
 	on:pointerdown={onPointerDown}
 	on:pointermove={onPointerMove}
 	on:pointerup={onPointerUp}
 	on:pointercancel={onPointerCancel}
 	on:lostpointercapture={(e: PointerEvent): void => {
-		if (e.target === e.currentTarget) onPointerCancel(e);
+		if (e.target !== e.currentTarget) return;
+		onPointerCancel(e);
 	}}
 >
-	<!-- Close button (visible on hover) -->
-	<button
-		bind:this={closeButtonElement}
-		type="button"
-		class="absolute -top-0.5 -left-0.5 p-0.5 rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 group-focus-within:opacity-100 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-opacity z-10"
-		on:click|stopPropagation={closeHandler}
-		aria-label={$i18n.t('Dismiss notification')}
-	>
-		<XMark className="size-3" />
-	</button>
-
 	<button
 		type="button"
-		class="shrink-0 self-top -translate-y-0.5"
+		class="-mt-0.5 shrink-0"
 		on:click={(e: MouseEvent): void => {
 			// Keyboard activation is native; pointer gestures use the root threshold.
 			if (e.detail === 0) clickHandler();
@@ -130,16 +111,26 @@
 		<img src="{WEBUI_BASE_URL}/static/favicon.svg" alt="" class="size-6 rounded-full" />
 	</button>
 
-	<div>
+	<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 		{#if title}
-			<div class=" text-[0.8125rem] font-normal mb-0.5 line-clamp-1">{title}</div>
+			<div class="line-clamp-1 font-medium text-base-900 dark:text-base-50">{title}</div>
 		{/if}
 
 		<div
-			class=" line-clamp-2 text-xs self-center dark:text-gray-300 font-normal"
+			class="line-clamp-2 text-xs text-base-500 dark:text-base-400"
 			use:sanitizedHtml={marked.parse(DOMPurify.sanitize(content, { ALLOWED_TAGS: [] }), {
 				async: false
 			})}
 		></div>
 	</div>
+
+	<button
+		type="button"
+		bind:this={closeButtonElement}
+		class="-me-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-base-400 transition hover:bg-base-100 hover:text-base-700 dark:text-base-500 dark:hover:bg-base-800 dark:hover:text-base-200"
+		on:click|stopPropagation={closeHandler}
+		aria-label={$i18n.t('Dismiss notification')}
+	>
+		<XMark className="size-3.5" />
+	</button>
 </div>

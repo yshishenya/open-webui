@@ -7,9 +7,14 @@
 	import Skills from './Commands/Skills.svelte';
 	import Emojis from './Commands/Emojis.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
+	import { readable, writable, type Readable, type Writable } from 'svelte/store';
 
 	export let char = '';
 	export let query = '';
+	export let selectedMachineId: Readable<string | null> = readable(null);
+	export let machineSkills: Writable<import('$lib/apis/machines').MachineSkill[]> = writable([]);
+	export let modelId: string | null | (() => string | null) = null;
+	$: selectedModelId = typeof modelId === 'function' ? modelId() : modelId;
 	export let command: (payload: {
 		id: string;
 		label: string;
@@ -21,6 +26,9 @@
 	export let onUpload: (e: unknown) => void = () => {};
 	export let onCompact: () => void = () => {};
 	export let onStatus: () => void = () => {};
+	export let onComments: () => void = () => {};
+	export let onRecord: (() => void) | null = null;
+	export let onSide: () => void = () => {};
 	export let onFork: () => void = () => {};
 	export let onModel: () => void = () => {};
 	export let onCompare: (() => void) | null = null;
@@ -29,36 +37,43 @@
 	export let onCreateSkill: () => void = () => {};
 	export let insertTextHandler: (text: string) => void = () => {};
 	export let canCompact: boolean | (() => boolean) = false;
-	export let compactDisabled: boolean | (() => boolean) = false;
+	export let compactDisabled: boolean | (() => boolean) | Readable<boolean> = false;
 	export let canStatus: boolean | (() => boolean) = false;
+	export let canComments: boolean | (() => boolean) = false;
+	export let canSide: boolean | (() => boolean) = false;
 	export let canFork: boolean | (() => boolean) = false;
-	export let forkDisabled: boolean | (() => boolean) = false;
+	export let forkDisabled: boolean | (() => boolean) | Readable<boolean> = false;
 	export let canTemporary: boolean | (() => boolean) = false;
 	export let temporaryEnabled: boolean | (() => boolean) = false;
 	export let hasChatContent = false;
 	export let canCreateSkill: boolean | (() => boolean) = false;
-	export let contextUsage: ContextUsage | null | (() => ContextUsage | null) = null;
+	export let contextUsage: ContextUsage | null | (() => ContextUsage | null) | Readable<ContextUsage | null> = null;
 	export let fileUploadEnabled: boolean | (() => boolean) = true;
 
 	$: compactAvailable = typeof canCompact === 'function' ? canCompact() : canCompact;
-	$: isCompactDisabled =
-		typeof compactDisabled === 'function' ? compactDisabled() : compactDisabled;
 	$: statusAvailable = typeof canStatus === 'function' ? canStatus() : canStatus;
+	$: commentsAvailable = typeof canComments === 'function' ? canComments() : canComments;
+	$: sideAvailable = typeof canSide === 'function' ? canSide() : canSide;
 	$: forkAvailable = typeof canFork === 'function' ? canFork() : canFork;
-	$: isForkDisabled = typeof forkDisabled === 'function' ? forkDisabled() : forkDisabled;
 	$: temporaryAvailable = typeof canTemporary === 'function' ? canTemporary() : canTemporary;
 	$: isTemporaryEnabled =
 		typeof temporaryEnabled === 'function' ? temporaryEnabled() : temporaryEnabled;
 	$: createSkillAvailable =
 		typeof canCreateSkill === 'function' ? canCreateSkill() : canCreateSkill;
-	let resolvedContextUsage: ContextUsage | null = null;
-	// The editor updates query while keeping the same getter instance.
+	// Svelte subscribes to stores passed by the composer. Older suggestion renderers
+	// pass a value or a getter and refresh the getter by changing the query.
+	$: compactStore = typeof compactDisabled === 'object' ? compactDisabled : readable(false);
+	$: forkStore = typeof forkDisabled === 'object' ? forkDisabled : readable(false);
+	$: usageStore = contextUsage && typeof contextUsage === 'object' && 'subscribe' in contextUsage
+		? contextUsage : readable<ContextUsage | null>(null);
+	let usage: ContextUsage | null = null;
 	$: if (query !== undefined) {
-		resolvedContextUsage = typeof contextUsage === 'function' ? contextUsage() : contextUsage;
+		usage = typeof contextUsage === 'function' ? contextUsage()
+			: contextUsage && 'subscribe' in contextUsage ? $usageStore : contextUsage;
 	}
-	$: contextHasThreshold = Number(resolvedContextUsage?.threshold) > 0;
+	$: contextHasThreshold = Number(usage?.threshold) > 0;
 	$: contextPercent = contextHasThreshold
-		? Math.max(0, Math.round(resolvedContextUsage?.percent ?? 0))
+		? Math.max(0, Math.round(usage?.percent ?? 0))
 		: null;
 	$: isFileUploadEnabled =
 		typeof fileUploadEnabled === 'function' ? fileUploadEnabled() : fileUploadEnabled;
@@ -119,15 +134,21 @@
 		<div class="max-h-60 overflow-y-auto overflow-x-hidden scrollbar-thin">
 			{#if char === '/'}
 				<SlashCommands
+					{selectedMachineId}
+					{machineSkills}
+					modelId={selectedModelId}
 					bind:this={suggestionElement}
 					{query}
 					canCompare={onCompare !== null}
 					bind:filteredItems={slashItems}
 					canCompact={compactAvailable}
-					compactDisabled={isCompactDisabled}
+					compactDisabled={typeof compactDisabled === 'function' ? compactDisabled() : typeof compactDisabled === 'boolean' ? compactDisabled : $compactStore}
 					canStatus={statusAvailable}
+					canComments={commentsAvailable}
+					canRecord={onRecord !== null}
+					canSide={sideAvailable}
 					canFork={forkAvailable}
-					forkDisabled={isForkDisabled}
+					forkDisabled={typeof forkDisabled === 'function' ? forkDisabled() : typeof forkDisabled === 'boolean' ? forkDisabled : $forkStore}
 					canTemporary={temporaryAvailable}
 					temporaryEnabled={isTemporaryEnabled}
 					contextPercent={contextPercent ?? 0}
@@ -150,6 +171,15 @@
 						} else if (type === 'command' && data.id === 'status') {
 							command({ id: data.id, label: data.id });
 							onStatus();
+						} else if (type === 'command' && data.id === 'comments') {
+							command({ id: data.id, label: data.id });
+							onComments();
+						} else if (type === 'command' && data.id === 'record') {
+							command({ id: data.id, label: data.id });
+							onRecord?.();
+						} else if (type === 'command' && data.id === 'side') {
+							command({ id: data.id, label: data.id });
+							onSide();
 						} else if (type === 'command' && data.id === 'fork') {
 							command({ id: data.id, label: data.id });
 							onFork();
@@ -209,6 +239,8 @@
 				/>
 			{:else if char === '@'}
 				<AtCommands
+					{selectedMachineId}
+					modelId={selectedModelId}
 					bind:this={suggestionElement}
 					{query}
 					fileUploadEnabled={isFileUploadEnabled}
@@ -249,6 +281,9 @@
 				/>
 			{:else if char === '$'}
 				<Skills
+					{selectedMachineId}
+					{machineSkills}
+					modelId={selectedModelId}
 					bind:this={suggestionElement}
 					{query}
 					bind:filteredItems={skillItems}

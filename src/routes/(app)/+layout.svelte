@@ -1,45 +1,82 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { onMount, onDestroy, tick, getContext } from 'svelte';
+	import { onMount, onDestroy, tick, getContext, setContext } from 'svelte';
 	import { openDB, deleteDB, type IDBPDatabase } from 'idb';
 	import type { i18n as I18n } from 'i18next';
 	import type { Readable } from 'svelte/store';
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
+	import type { AppLayoutContext } from '$lib/types';
 
-	import { goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, pushState, replaceState } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { fade } from 'svelte/transition';
 
 	import { getBackendConfig, getModels, getToolServersData, getVersionUpdates } from '$lib/apis';
 	import { getTools } from '$lib/apis/tools';
 	import { getSkills } from '$lib/apis/skills';
+	import { getFunctions } from '$lib/apis/functions';
+	import { getFolders } from '$lib/apis/folders';
 	import { getSessionUser } from '$lib/apis/auths';
 	import { getBanners } from '$lib/apis/configs';
-	import { getTerminalServers } from '$lib/apis/terminal';
-	import { getUserSettings } from '$lib/apis/users';
+	import type { getUserSettings as fetchUserSettings } from '$lib/apis/users';
 	import {
 		getLegalRequirements,
 		getLegalStatus,
 		LegalApiError,
 		type LegalStatusResponse
 	} from '$lib/apis/legal';
+	import { getMachines } from '$lib/apis/machines';
 	import { setAppFontFamily, setTextScale } from '$lib/utils/text-scale';
 
 	import { WEBUI_VERSION, WEBUI_API_BASE_URL, WEBUI_BUILD_CHANNEL } from '$lib/constants';
 	import { compareVersion } from '$lib/utils';
 
-	import { config, user, settings, models, tools, skills, socket, banners, showSettings, showChangelog, temporaryChatEnabled, toolServers, terminalServers, selectedTerminalId, showSearch, showSidebar, showControls, mobile, chatId, chats } from '$lib/stores';
+	import {
+		config,
+		user,
+		settings,
+		models,
+		knowledge,
+		tools,
+		skills,
+		socket,
+		onSocketRestored,
+		functions,
+		tags,
+		banners,
+		showSettings,
+		showChangelog,
+		temporaryChat,
+		toolServers,
+		terminalServers,
+		selectedTerminalId,
+		machines,
+		selectedMachineId,
+		showSearch,
+		showSidebar,
+		showTabs,
+		mobile,
+		chatId,
+		chats,
+		folders,
+		refreshActivity,
+		refreshActiveFolders
+	} from '$lib/stores';
 
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
-	import SettingsModal from '$lib/components/chat/SettingsModal.svelte';
+	import Chat from '$lib/components/chat/Chat.svelte';
+	import { pageTabKey } from '$lib/components/chat/Tabs/tabs';
 	import ChangelogModal from '$lib/components/ChangelogModal.svelte';
+	import UserProfileModal from '$lib/components/UserProfileModal.svelte';
 	import AccountPending from '$lib/components/layout/Overlay/AccountPending.svelte';
 	import LegalAcceptanceGate from '$lib/components/layout/Overlay/LegalAcceptanceGate.svelte';
 	import UpdateInfoToast from '$lib/components/layout/UpdateInfoToast.svelte';
+	import SettingsModal from '$lib/components/chat/SettingsModal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { loadKeybindings, matchKeybinding, Shortcut } from '$lib/shortcuts';
 	import { canUseTemporaryChats } from '$lib/utils/settings-access';
+	import { parseSettingsPath, settingsPath } from '$lib/utils/settings-routes';
 
 	const i18n = getContext<Readable<I18n>>('i18n');
 
@@ -48,6 +85,22 @@
 	const bootstrapCleanup: (() => void)[] = [];
 	let DB: IDBPDatabase<unknown> | null = null;
 	let localDBChats: unknown[] = [];
+	const getUserSettings = getContext<typeof fetchUserSettings>('getUserSettings');
+	let profileUserId: string | null = null;
+	const appLayout = setContext<AppLayoutContext>('appLayout', {
+		openProfile: (userId) => (profileUserId = userId)
+	});
+
+	// Settings (including the admin panels) mount on first open, then stay mounted.
+	let settingsRequested = false;
+	$: if ($showSettings) settingsRequested = true;
+	$: routeHasTabs = [
+		'/(app)',
+		'/(app)/c/[id]',
+		'/(app)/folders/[folderId]',
+		'/(app)/teams/[id]'
+	].includes($page.route.id ?? '');
+	$: usePageTabs = !routeHasTabs && !!pageTabKey($page.url);
 
 	onDestroy(() => {
 		appDestroyed = true;
@@ -161,9 +214,6 @@
 			$config?.features?.enable_direct_integrations ? (terminalSettings?.terminalServers ?? []) : []
 		).filter((s) => s.enabled || s.url === $selectedTerminalId);
 
-		// Fetch terminal servers the user has access to (for FileNav + terminal_id)
-		const systemTerminals = await getTerminalServers(localStorage.token);
-		if (appDestroyed) return;
 		const terminalData = [
 			...(enabledTerminals.length > 0
 				? (
@@ -199,17 +249,29 @@
 							return true;
 						})
 				: []),
-			// Store with proxy URL and session key for FileNav file browsing
-			...systemTerminals.map((t) => ({
-				id: t.id,
-				url: `${WEBUI_API_BASE_URL}/terminals/${t.id}`,
-				name: t.name,
-				key: localStorage.token,
-				contexts: t.contexts ?? {},
-				config: t.config ?? {}
-			}))
 		];
-		if (!appDestroyed) terminalServers.set(terminalData);
+		if (!appDestroyed) {
+			terminalServers.update((current) => [...terminalData, ...(current ?? []).filter((t) => t.id)]);
+		}
+	};
+
+	const refreshMachines = async () => {
+		if (!$config?.features?.enable_tool_servers) {
+			machines.set([]);
+			terminalServers.set([]);
+			return;
+		}
+		const userId = $user?.id;
+		if (!userId || !localStorage.token) return;
+		const systemMachines = await getMachines(localStorage.token);
+		if (appDestroyed || $user?.id !== userId || !$config?.features?.enable_tool_servers) return;
+		const servers = systemMachines.map((machine) => ({
+			...machine,
+			url: `${WEBUI_API_BASE_URL}/machines/${encodeURIComponent(machine.id)}`,
+			key: localStorage.token
+		}));
+		machines.set(servers);
+		terminalServers.update((current) => [...(current ?? []).filter((t) => !t.id), ...servers]);
 	};
 
 	const setBanners = async () => {
@@ -226,12 +288,23 @@
 		if (!localStorage.token) return;
 		try {
 			user.set(await getSessionUser(localStorage.token));
+			if (
+				$user?.role !== 'admin' &&
+				$user?.permissions?.chat?.temporary &&
+				$user?.permissions?.chat?.temporary_enforced &&
+				!$chatId
+			) {
+				temporaryChat.set(true);
+			}
 			const results = await Promise.allSettled([
-				getBackendConfig().then((value) => config.set(value)),
+				getBackendConfig(localStorage.token).then((value) => config.set(value)),
 				setModels(),
 				setTools(),
-				setToolServers(),
-				getSkills(localStorage.token).then((value) => skills.set(value))
+				refreshMachines(),
+				getSkills(localStorage.token).then((value) => { if (!appDestroyed) skills.set(value); }),
+				getFolders(localStorage.token)
+					.catch(() => [])
+					.then((value) => folders.set(value))
 			]);
 			for (const result of results) {
 				if (result.status === 'rejected') console.error('Unable to refresh access', result.reason);
@@ -243,14 +316,22 @@
 
 	onMount(() => {
 		const socketInstance = $socket;
-		const scheduleAccessRefresh = () => {
-			socketInstance?.off('connect', refreshAccess);
-			socketInstance?.once('connect', refreshAccess);
+		const changed = () => {
+			void refreshMachines().catch((error) => console.error('Unable to refresh terminals', error));
 		};
-		socketInstance?.on('access:updated', scheduleAccessRefresh);
+		const eventHandler = (event: { data?: { type?: string } }) => {
+			if (event?.data?.type === 'machines:changed') {
+				changed();
+				// Tether devices also bring the user's own models and tool servers.
+				void setModels().catch((error) => console.error('Unable to refresh models', error));
+				void setTools().catch((error) => console.error('Unable to refresh tools', error));
+			} else if (event?.data?.type === 'access:updated') void refreshAccess();
+		};
+		socketInstance?.on('events', eventHandler);
+		const unsubscribe = onSocketRestored(changed);
 		return () => {
-			socketInstance?.off('access:updated', scheduleAccessRefresh);
-			socketInstance?.off('connect', refreshAccess);
+			socketInstance?.off('events', eventHandler);
+			unsubscribe();
 		};
 	});
 
@@ -269,25 +350,105 @@
 		}
 		handledSettingsUrl = urlKey;
 
-		showSettings.set(
+		const tab =
 			requestedSettings.startsWith('admin:') && $user?.role !== 'admin'
 				? 'general'
-				: requestedSettings
-		);
+				: requestedSettings;
+		const itemId = $page.url.searchParams.get('item');
 
+		// Strip the params before opening: opening adds the settings address to history, and
+		// this replace would otherwise overwrite it.
 		const params = new URLSearchParams($page.url.searchParams);
 		params.delete('settings');
+		params.delete('item');
 		const query = params.toString();
 		await goto(`${$page.url.pathname}${query ? `?${query}` : ''}${$page.url.hash}`, {
 			replaceState: true,
 			noScroll: true,
 			keepFocus: true
 		});
+
+		showSettings.set(itemId ? { tab, state: { id: itemId } } : tab);
 	};
+
+	// Settings has its own address. Opening it adds one history entry, switching tabs replaces
+	// it, and closing steps back off it, so Back closes settings in one step.
+	let settingsEntry = false;
+	let settingsOpen = false;
+	let stepBackPending = false;
+	let leavingSettings = false;
+
+	const syncSettingsUrl = (tab: string) => {
+		const path = settingsPath(tab);
+		if (settingsEntry) {
+			// Keep the home page's address if a removed chat moved the page here (see below).
+			if (parseSettingsPath(location.pathname) && location.pathname !== path)
+				replaceState(path, { ...$page.state, settings: true });
+		} else {
+			pushState(path, { ...$page.state, settings: true });
+			// $page only reports this push on the next history change, so record the entry now.
+			settingsEntry = true;
+		}
+	};
+
+	$: onSettingsEntry(!!$page.state.settings);
+	const onSettingsEntry = (entry: boolean) => {
+		if (entry === settingsEntry) return;
+		settingsEntry = entry;
+		if (!entry) {
+			// Left the settings entry: Back, or the step back taken when settings closed.
+			if (stepBackPending) stepBackPending = false;
+			else if ($showSettings) showSettings.set(false);
+		} else if (!$showSettings) {
+			// Forward (or Back) onto a settings entry reopens it on that tab.
+			showSettings.set(parseSettingsPath(location.pathname)?.tab ?? 'general');
+		}
+	};
+
+	$: onSettingsOpen(!!$showSettings);
+	const onSettingsOpen = (open: boolean) => {
+		if (open === settingsOpen) return;
+		settingsOpen = open;
+		if (!open && settingsEntry && !leavingSettings) {
+			// Removing the open chat moves the page under settings onto this entry, and the
+			// entry behind it is that removed chat: stay here and only drop the settings state.
+			if (parseSettingsPath(location.pathname)) {
+				stepBackPending = true;
+				history.back();
+			} else {
+				replaceState('', { ...$page.state, settings: false });
+			}
+		}
+	};
+
+	// Following a link out of settings keeps the settings entry behind it in history.
+	beforeNavigate((navigation) => {
+		if (navigation.type !== 'popstate' && settingsEntry) leavingSettings = true;
+	});
+	afterNavigate(() => {
+		leavingSettings = false;
+	});
 
 	const gotoAuth = async () => {
 		const currentUrl = `${$page.url.pathname}${$page.url.search}`;
 		await goto(`/auth?redirect=${encodeURIComponent(currentUrl)}`);
+	};
+
+	// Chat shortcuts act on the chat that has focus, otherwise the main chat. Chat tabs sit
+	// inside the main chat, so an element belongs to the nearest [data-chat] around it.
+	const chatElements = <T extends HTMLElement = HTMLElement>(selector: string): T[] => {
+		const chat =
+			document.activeElement?.closest('[data-chat]') ??
+			document.querySelector('[data-chat="main"]');
+		if (chat?.querySelector('[data-main-chat-pane]')?.classList.contains('hidden')) return [];
+		return [...document.querySelectorAll<T>(selector)].filter(
+			(el) => !chat || el.closest('[data-chat]') === chat
+		);
+	};
+
+	const chatInput = () => {
+		const id = chatElements('[data-composer-id]')[0]?.dataset.composerId;
+		return id ? document.getElementById(id) : null;
 	};
 
 	const navigateChat = async (direction: -1 | 1) => {
@@ -304,15 +465,28 @@
 	const bootstrapApp = async (): Promise<void> => {
 		if (appDestroyed) return;
 		clearChatInputStorage();
+		// Requested beside settings. The page is drawn once settings are in;
+		// each of these shows up when it arrives.
+		void setBanners().catch((e) => console.error('Failed to load banners:', e));
+		// The new-chat page lists these under the composer; started now so they're in before it draws.
+		void refreshActivity(localStorage.token);
+		void refreshActiveFolders(localStorage.token);
+		const loadMachines = refreshMachines().catch((e) => console.error('Failed to load machines:', e));
+		const lists = Promise.all([
+			checkLocalDBChats(),
+			setTools().catch((e) => console.error('Failed to load tools:', e)),
+			loadMachines,
+			// The chat needs these to apply a model's defaults; without them here it
+			// fetches them one after the other during set-up.
+			getFunctions(localStorage.token)
+				.then((value) => { if (!appDestroyed) functions.set(value); })
+				.catch((e) => console.error('Failed to load functions:', e)),
+			getSkills(localStorage.token)
+				.then((value) => { if (!appDestroyed) skills.set(value); })
+				.catch((e) => console.error('Failed to load skills:', e))
+		]);
 		try {
-			await Promise.all([
-				checkLocalDBChats(),
-				setBanners().catch((e) => console.error('Failed to load banners:', e)),
-				setTools().catch((e) => console.error('Failed to load tools:', e)),
-				setUserSettings(async () => {
-					await setModels().catch((e) => console.error('Failed to load models:', e));
-				})
-			]);
+			await setUserSettings();
 		} catch (e) {
 			console.error('Failed to load user settings:', e);
 			toast.error($i18n.t('Failed to load Interface settings'));
@@ -326,13 +500,13 @@
 
 		const loadToolServers = setToolServers().catch((e) => {
 			console.error('Failed to load tool servers:', e);
-			if (!appDestroyed) terminalServers.set([]);
+			if (!appDestroyed) terminalServers.update((current) => (current ?? []).filter((t) => t.id));
 		});
 		if (
 			$page.url.searchParams.get('q') &&
 			($page.url.searchParams.get('submit') ?? 'true') === 'true'
 		) {
-			await loadToolServers;
+			await Promise.all([loadMachines, loadToolServers]);
 		}
 		if (appDestroyed) return;
 
@@ -354,19 +528,19 @@
 				} else if (shortcut === Shortcut.FOCUS_INPUT) {
 					console.log('Shortcut triggered: FOCUS_INPUT');
 					event.preventDefault();
-					document.getElementById('chat-input')?.focus();
+					(
+						chatElements('[data-composer-id]')
+							.map((el) => document.getElementById(el.dataset.composerId ?? ''))
+							.find((el) => el?.offsetParent) ?? chatInput()
+					)?.focus();
 				} else if (shortcut === Shortcut.COPY_LAST_CODE_BLOCK) {
 					console.log('Shortcut triggered: COPY_LAST_CODE_BLOCK');
 					event.preventDefault();
-					([...document.getElementsByClassName('copy-code-button')] as HTMLElement[])
-						?.at(-1)
-						?.click();
+					chatElements('.copy-code-button').at(-1)?.click();
 				} else if (shortcut === Shortcut.COPY_LAST_RESPONSE) {
 					console.log('Shortcut triggered: COPY_LAST_RESPONSE');
 					event.preventDefault();
-					([...document.getElementsByClassName('copy-response-button')] as HTMLElement[])
-						?.at(-1)
-						?.click();
+					chatElements('.copy-response-button').at(-1)?.click();
 				} else if (shortcut === Shortcut.TOGGLE_SIDEBAR) {
 					console.log('Shortcut triggered: TOGGLE_SIDEBAR');
 					event.preventDefault();
@@ -382,11 +556,11 @@
 				} else if (shortcut === Shortcut.TOGGLE_CONTROLS) {
 					console.log('Shortcut triggered: TOGGLE_CONTROLS');
 					event.preventDefault();
-					showControls.set(!$showControls);
+					showTabs.set(!$showTabs);
 				} else if (shortcut === Shortcut.DELETE_CHAT) {
 					console.log('Shortcut triggered: DELETE_CHAT');
 					event.preventDefault();
-					document.getElementById('delete-chat-button')?.click();
+					chatElements('#delete-chat-button')[0]?.click();
 				} else if (shortcut === Shortcut.OPEN_SETTINGS) {
 					console.log('Shortcut triggered: OPEN_SETTINGS');
 					event.preventDefault();
@@ -398,39 +572,33 @@
 				} else if (shortcut === Shortcut.OPEN_MODEL_SELECTOR) {
 					console.log('Shortcut triggered: OPEN_MODEL_SELECTOR');
 					event.preventDefault();
-					document.getElementById('model-selector-model-button')?.click();
+					chatElements('#model-selector-model-button')[0]?.click();
 				} else if (shortcut === Shortcut.NEW_TEMPORARY_CHAT) {
 					console.log('Shortcut triggered: NEW_TEMPORARY_CHAT');
 					event.preventDefault();
 					if (!canUseTemporaryChats({ user: $user, config: null })) {
 						return;
 					}
-					if ($user?.role !== 'admin' && $user?.permissions?.chat?.temporary_enforced) {
-						temporaryChatEnabled.set(true);
-					} else {
-						temporaryChatEnabled.set(!$temporaryChatEnabled);
-					}
+					const temporary = !$temporaryChat;
 					await goto('/');
-					setTimeout(() => {
-						document.getElementById('new-chat-button')?.click();
-					}, 0);
+					setTimeout(() => appLayout.initNewChat?.({ temporary }), 0);
 				} else if (shortcut === Shortcut.GENERATE_MESSAGE_PAIR) {
 					console.log('Shortcut triggered: GENERATE_MESSAGE_PAIR');
 					event.preventDefault();
-					document.getElementById('generate-message-pair-button')?.click();
+					chatElements('.generate-message-pair-button')[0]?.click();
 				} else if (shortcut === Shortcut.ALLOW_TOOL_CALL) {
-					const button = [...document.getElementsByClassName('tool-call-allow-button')]
+					const button = chatElements<HTMLButtonElement>('.tool-call-allow-button')
 						.reverse()
-						.find((el) => !(el as HTMLButtonElement).disabled) as HTMLButtonElement | undefined;
+						.find((el) => !el.disabled);
 					if (button) {
 						console.log('Shortcut triggered: ALLOW_TOOL_CALL');
 						event.preventDefault();
 						button.click();
 					}
 				} else if (shortcut === Shortcut.DENY_TOOL_CALL) {
-					const button = [...document.getElementsByClassName('tool-call-deny-button')]
+					const button = chatElements<HTMLButtonElement>('.tool-call-deny-button')
 						.reverse()
-						.find((el) => !(el as HTMLButtonElement).disabled) as HTMLButtonElement | undefined;
+						.find((el) => !el.disabled);
 					if (button) {
 						console.log('Shortcut triggered: DENY_TOOL_CALL');
 						event.preventDefault();
@@ -438,13 +606,11 @@
 					}
 				} else if (
 					shortcut === Shortcut.REGENERATE_RESPONSE &&
-					document.activeElement?.id === 'chat-input'
+					document.activeElement === chatInput()
 				) {
 					console.log('Shortcut triggered: REGENERATE_RESPONSE');
 					event.preventDefault();
-					([...document.getElementsByClassName('regenerate-response-button')] as HTMLElement[])
-						?.at(-1)
-						?.click();
+					chatElements('.regenerate-response-button').at(-1)?.click();
 				}
 			};
 			document.addEventListener('keydown', handleKeyDown);
@@ -454,16 +620,6 @@
 
 		if ($user?.role === 'admin' && ($settings?.showChangelog ?? true)) {
 			showChangelog.set($settings?.version !== $config?.version);
-		}
-
-		if ($user?.role === 'admin' || ($user?.permissions?.chat?.temporary ?? true)) {
-			if ($page.url.searchParams.get('temporary-chat') === 'true') {
-				temporaryChatEnabled.set(true);
-			}
-
-			if ($user?.role !== 'admin' && $user?.permissions?.chat?.temporary_enforced) {
-				temporaryChatEnabled.set(true);
-			}
 		}
 
 		// Check for version updates
@@ -484,30 +640,33 @@
 				checkForVersionUpdates();
 			}
 		}
-		// Persist showControls: track open/close state separately from saved size
+		// Persist showTabs: track open/close state separately from saved size
 		// chatControlsSize always retains the last width for openPane()
-		showControls.set(!$mobile ? localStorage.showControls === 'true' : false);
-		bootstrapCleanup.push(
-			showControls.subscribe((value) => {
-				localStorage.showControls = value ? 'true' : 'false';
-			})
-		);
-
-		// Persist selectedTerminalId across page loads
-		bootstrapCleanup.push(
-			selectedTerminalId.subscribe((value) => {
-				if (!$config?.features?.enable_tool_servers) return;
-				if (value === null) {
-					delete localStorage.selectedTerminalId;
-				} else {
-					localStorage.selectedTerminalId = value;
-				}
-			})
-		);
+		showTabs.set(!$mobile ? (localStorage.showTabs ?? localStorage.showControls) === 'true' : false);
+		bootstrapCleanup.push(showTabs.subscribe((value) => {
+			localStorage.showTabs = value ? 'true' : 'false';
+		}));
 
 		await tick();
+		if (appDestroyed) return;
+		loaded = true;
 
-		if (!appDestroyed) loaded = true;
+		await lists;
+		if (appDestroyed) return;
+		// selectedTerminalId is the former key.
+		const storedMachineId = localStorage.selectedMachineId ?? localStorage.selectedTerminalId;
+		delete localStorage.selectedTerminalId;
+		if (storedMachineId) localStorage.selectedMachineId = storedMachineId;
+		selectedMachineId.set(
+			$config?.features?.enable_tool_servers ? (storedMachineId ?? null) : null
+		);
+
+		// Set last: the chat sets itself up once the model list is in, and that set-up
+		// reads tools, machines and the selected machine as well.
+		await setModels().catch((e) => {
+			console.error('Failed to load models', e);
+			if (!appDestroyed) models.set([]);
+		});
 	};
 
 	const handleLegalAccepted = async (
@@ -603,8 +762,11 @@
 	};
 </script>
 
-<SettingsModal bind:show={$showSettings} />
+{#if settingsRequested}
+	<SettingsModal bind:show={$showSettings} onTabChange={syncSettingsUrl} />
+{/if}
 <ChangelogModal bind:show={$showChangelog} />
+<UserProfileModal bind:userId={profileUserId} />
 
 {#if WEBUI_BUILD_CHANNEL === 'main' && version?.latest && compareVersion(version.latest, version.current) && ($settings?.showUpdateToast ?? true)}
 	<div class=" absolute bottom-8 right-8 z-50" in:fade={{ duration: 100 }}>
@@ -621,7 +783,7 @@
 {#if $user}
 	<div class="app relative">
 		<div
-			class=" text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-900 h-screen max-h-[100dvh] overflow-auto flex flex-row justify-end"
+			class=" text-base-700 dark:text-base-100 bg-base-0 dark:bg-base-900 h-screen max-h-[100dvh] overflow-auto flex flex-row justify-end"
 		>
 			{#if !['user', 'admin'].includes($user?.role)}
 				<AccountPending />
@@ -692,8 +854,16 @@
 					<Sidebar />
 
 					{#if loaded}
-						<main id="main-content" class="contents">
-							<slot />
+					<main class="contents">
+						<div id="main-content" tabindex="-1" class="sr-only start-0 top-0"></div>
+						{#if routeHasTabs || usePageTabs}
+							<Chat
+								initialPage={usePageTabs
+									? $page.url.pathname + $page.url.search + $page.url.hash
+									: ''}
+							/>
+						{/if}
+						{#if !usePageTabs}<slot />{/if}
 						</main>
 					{:else}
 						<div

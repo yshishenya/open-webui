@@ -171,13 +171,15 @@ export const getFeedbackItems = async (
 	direction: 'asc' | 'desc',
 	page: number,
 	modelId: string = '',
-	signal?: AbortSignal
+	queryOrSignal?: string | AbortSignal,
+	signal = typeof queryOrSignal === 'string' ? undefined : queryOrSignal
 ): Promise<FeedbackList> => {
 	const searchParams = new URLSearchParams();
 	if (orderBy) searchParams.append('order_by', orderBy);
 	if (direction) searchParams.append('direction', direction);
 	if (page) searchParams.append('page', page.toString());
 	if (modelId) searchParams.append('model_id', modelId);
+	if (typeof queryOrSignal === 'string' && queryOrSignal) searchParams.set('query', queryOrSignal);
 	const res = await requestJSON<FeedbackList>(
 		`${WEBUI_API_BASE_URL}/evaluations/feedbacks/list?${searchParams}`,
 		token,

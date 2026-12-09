@@ -1,6 +1,6 @@
 import type { SessionUser } from '$lib/stores';
 import type { ChatAttachment } from './chat_history';
-import type { OutputItem } from '$lib/components/chat/Messages/structuredOutput';
+import type { applyResponseStreamEvent, OutputItem } from '$lib/components/chat/Messages/structuredOutput';
 import type { ToolListItem } from './frontend-contracts';
 
 // ChannelModel + ChannelListItemResponse (GET /channels/).
@@ -167,6 +167,7 @@ export type ChannelMessageEvent = {
 				type: 'message:reply' | 'message:reaction:add' | 'message:reaction:remove';
 				data: ChannelMessageResponse;
 		  }
+		| { type: 'message:response:completion'; data: { id: string; event: Parameters<typeof applyResponseStreamEvent>[1] } }
 		| { type: 'message:delete'; data: ChannelEventMessage }
 		| { type: 'typing'; data: { typing: boolean } };
 };

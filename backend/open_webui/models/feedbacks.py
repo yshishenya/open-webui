@@ -1,19 +1,18 @@
 import logging
 import time
 import uuid
+from typing import Optional
 
-from open_webui.internal.db import Base, get_async_db_context
-from open_webui.models.users import User
+from open_webui.internal.db import Base, JSONField, get_async_db_context
+from open_webui.models.users import User, UserModel
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import JSON, BigInteger, Column, Text, delete, func, select
+from sqlalchemy import JSON, BigInteger, Boolean, Column, Text, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 
 
-####################
 # Feedback DB Schema
-####################
 
 
 class Feedback(Base):
@@ -34,18 +33,16 @@ class FeedbackModel(BaseModel):
     user_id: str
     version: int
     type: str
-    data: dict | None = None
-    meta: dict | None = None
-    snapshot: dict | None = None
+    data: Optional[dict] = None
+    meta: Optional[dict] = None
+    snapshot: Optional[dict] = None
     created_at: int
     updated_at: int
 
     model_config = ConfigDict(from_attributes=True)
 
 
-####################
 # Forms
-####################
 
 
 class FeedbackResponse(BaseModel):
@@ -53,8 +50,8 @@ class FeedbackResponse(BaseModel):
     user_id: str
     version: int
     type: str
-    data: dict | None = None
-    meta: dict | None = None
+    data: Optional[dict] = None
+    meta: Optional[dict] = None
     created_at: int
     updated_at: int
 
@@ -70,36 +67,36 @@ class LeaderboardFeedbackData(BaseModel):
     """Minimal feedback data for leaderboard computation (excludes snapshot/meta)."""
 
     id: str
-    data: dict | None = None
+    data: Optional[dict] = None
 
 
 class RatingData(BaseModel):
-    rating: str | int | None = None
-    model_id: str | None = None
-    sibling_model_ids: list[str] | None = None
-    reason: str | None = None
-    comment: str | None = None
+    rating: Optional[str | int] = None
+    model_id: Optional[str] = None
+    sibling_model_ids: Optional[list[str]] = None
+    reason: Optional[str] = None
+    comment: Optional[str] = None
     model_config = ConfigDict(extra='allow', protected_namespaces=())
 
 
 class MetaData(BaseModel):
-    arena: bool | None = None
-    chat_id: str | None = None
-    message_id: str | None = None
-    tags: list[str] | None = None
+    strategy: Optional[str] = None
+    chat_id: Optional[str] = None
+    message_id: Optional[str] = None
+    tags: Optional[list[str]] = None
     model_config = ConfigDict(extra='allow')
 
 
 class SnapshotData(BaseModel):
-    chat: dict | None = None
+    chat: Optional[dict] = None
     model_config = ConfigDict(extra='allow')
 
 
 class FeedbackForm(BaseModel):
     type: str
-    data: RatingData | None = None
-    meta: dict | None = None
-    snapshot: SnapshotData | None = None
+    data: Optional[RatingData] = None
+    meta: Optional[dict] = None
+    snapshot: Optional[SnapshotData] = None
     # ignore: drop client-supplied id/user_id/version/timestamps at parse time.
     model_config = ConfigDict(extra='ignore')
 
@@ -118,7 +115,7 @@ class UserResponse(BaseModel):
 
 
 class FeedbackUserResponse(FeedbackResponse):
-    user: UserResponse | None = None
+    user: Optional[UserResponse] = None
 
 
 class FeedbackListResponse(BaseModel):
@@ -145,8 +142,8 @@ class ModelHistoryResponse(BaseModel):
 
 class FeedbackTable:
     async def insert_new_feedback(
-        self, user_id: str, form_data: FeedbackForm, db: AsyncSession | None = None
-    ) -> FeedbackModel | None:
+        self, user_id: str, form_data: FeedbackForm, db: Optional[AsyncSession] = None
+    ) -> Optional[FeedbackModel]:
         async with get_async_db_context(db) as db:
             id = str(uuid.uuid4())
             # Spread form_data first so server-controlled fields win on duplicate keys.
@@ -172,7 +169,7 @@ class FeedbackTable:
                 log.exception(f'Error creating a new feedback: {e}')
                 return None
 
-    async def get_feedback_by_id(self, id: str, db: AsyncSession | None = None) -> FeedbackModel | None:
+    async def get_feedback_by_id(self, id: str, db: Optional[AsyncSession] = None) -> Optional[FeedbackModel]:
         try:
             async with get_async_db_context(db) as db:
                 result = await db.execute(select(Feedback).filter_by(id=id))
@@ -184,8 +181,8 @@ class FeedbackTable:
             return None
 
     async def get_feedback_by_id_and_user_id(
-        self, id: str, user_id: str, db: AsyncSession | None = None
-    ) -> FeedbackModel | None:
+        self, id: str, user_id: str, db: Optional[AsyncSession] = None
+    ) -> Optional[FeedbackModel]:
         try:
             async with get_async_db_context(db) as db:
                 result = await db.execute(select(Feedback).filter_by(id=id, user_id=user_id))
@@ -196,7 +193,7 @@ class FeedbackTable:
         except Exception:
             return None
 
-    async def get_feedbacks_by_chat_id(self, chat_id: str, db: AsyncSession | None = None) -> list[FeedbackModel]:
+    async def get_feedbacks_by_chat_id(self, chat_id: str, db: Optional[AsyncSession] = None) -> list[FeedbackModel]:
         """Get all feedbacks for a specific chat."""
         try:
             async with get_async_db_context(db) as db:
@@ -216,13 +213,25 @@ class FeedbackTable:
         filter: dict = {},
         skip: int = 0,
         limit: int = 30,
-        db: AsyncSession | None = None,
+        db: Optional[AsyncSession] = None,
     ) -> FeedbackListResponse:
         async with get_async_db_context(db) as db:
             stmt = select(Feedback, User).join(User, Feedback.user_id == User.id)
             count_stmt = select(func.count(Feedback.id)).select_from(Feedback).join(User, Feedback.user_id == User.id)
 
             if filter:
+                query_key = filter.get('query')
+                if query_key:
+                    query_filter = or_(
+                        User.name.ilike(f'%{query_key}%'),
+                        User.email.ilike(f'%{query_key}%'),
+                        Feedback.data['model_id'].as_string().ilike(f'%{query_key}%'),
+                        Feedback.data['reason'].as_string().ilike(f'%{query_key}%'),
+                        Feedback.data['comment'].as_string().ilike(f'%{query_key}%'),
+                    )
+                    stmt = stmt.filter(query_filter)
+                    count_stmt = count_stmt.filter(query_filter)
+
                 # Apply model_id filter (exact match)
                 model_id = filter.get('model_id')
                 if model_id:
@@ -257,6 +266,8 @@ class FeedbackTable:
             else:
                 stmt = stmt.order_by(Feedback.created_at.desc())
 
+            stmt = stmt.order_by(Feedback.id)
+
             # Count before pagination without wrapping the ordered item query.
             count_result = await db.execute(count_stmt)
             total = count_result.scalar() or 0
@@ -277,12 +288,25 @@ class FeedbackTable:
 
             return FeedbackListResponse(items=feedbacks, total=total)
 
-    async def get_all_feedbacks(self, db: AsyncSession | None = None) -> list[FeedbackModel]:
+    async def get_all_feedbacks(
+        self,
+        model_id: Optional[str] = None,
+        start_date: Optional[int] = None,
+        end_date: Optional[int] = None,
+        db: Optional[AsyncSession] = None,
+    ) -> list[FeedbackModel]:
         async with get_async_db_context(db) as db:
-            result = await db.execute(select(Feedback).order_by(Feedback.updated_at.desc()))
+            stmt = select(Feedback)
+            if model_id:
+                stmt = stmt.filter(Feedback.data['model_id'].as_string() == model_id)
+            if start_date:
+                stmt = stmt.filter(Feedback.created_at >= start_date)
+            if end_date:
+                stmt = stmt.filter(Feedback.created_at <= end_date)
+            result = await db.execute(stmt.order_by(Feedback.updated_at.desc()))
             return [FeedbackModel.model_validate(feedback) for feedback in result.scalars().all()]
 
-    async def get_all_feedback_ids(self, db: AsyncSession | None = None) -> list[FeedbackIdResponse]:
+    async def get_all_feedback_ids(self, db: Optional[AsyncSession] = None) -> list[FeedbackIdResponse]:
         async with get_async_db_context(db) as db:
             result = await db.execute(
                 select(Feedback.id, Feedback.user_id, Feedback.created_at, Feedback.updated_at).order_by(
@@ -299,7 +323,7 @@ class FeedbackTable:
                 for row in result.all()
             ]
 
-    async def get_distinct_model_ids(self, db: AsyncSession | None = None) -> list[str]:
+    async def get_distinct_model_ids(self, db: Optional[AsyncSession] = None) -> list[str]:
         """Get distinct model_ids from feedback data for filter dropdowns."""
         async with get_async_db_context(db) as db:
             result = await db.execute(
@@ -310,14 +334,14 @@ class FeedbackTable:
             rows = result.all()
             return sorted([row[0] for row in rows if row[0]])
 
-    async def get_feedbacks_for_leaderboard(self, db: AsyncSession | None = None) -> list[LeaderboardFeedbackData]:
+    async def get_feedbacks_for_leaderboard(self, db: Optional[AsyncSession] = None) -> list[LeaderboardFeedbackData]:
         """Fetch only id and data for leaderboard computation (excludes snapshot/meta)."""
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback.id, Feedback.data))
             return [LeaderboardFeedbackData(id=row.id, data=row.data) for row in result.all()]
 
     async def get_model_evaluation_history(
-        self, model_id: str, days: int = 30, db: AsyncSession | None = None
+        self, model_id: str, days: int = 30, db: Optional[AsyncSession] = None
     ) -> list[ModelHistoryEntry]:
         """
         Get daily wins/losses for a specific model over the past N days.
@@ -432,7 +456,7 @@ class FeedbackTable:
             for date_str, counts in sorted(daily_counts.items())
         ]
 
-    async def get_feedbacks_by_type(self, type: str, db: AsyncSession | None = None) -> list[FeedbackModel]:
+    async def get_feedbacks_by_type(self, type: str, db: Optional[AsyncSession] = None) -> list[FeedbackModel]:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback).filter_by(type=type).order_by(Feedback.updated_at.desc()))
             return [FeedbackModel.model_validate(feedback) for feedback in result.scalars().all()]
@@ -442,14 +466,14 @@ class FeedbackTable:
         user_id: str,
         skip: int = 0,
         limit: int = 30,
-        db: AsyncSession | None = None,
+        db: Optional[AsyncSession] = None,
     ) -> FeedbackListResponse:
         async with get_async_db_context(db) as db:
             stmt = (
                 select(Feedback, User)
                 .join(User, Feedback.user_id == User.id)
                 .filter(Feedback.user_id == user_id)
-                .order_by(Feedback.updated_at.desc())
+                .order_by(Feedback.updated_at.desc(), Feedback.id)
             )
 
             count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
@@ -472,8 +496,8 @@ class FeedbackTable:
             return FeedbackListResponse(items=feedbacks, total=total)
 
     async def update_feedback_by_id(
-        self, id: str, form_data: FeedbackForm, db: AsyncSession | None = None
-    ) -> FeedbackModel | None:
+        self, id: str, form_data: FeedbackForm, db: Optional[AsyncSession] = None
+    ) -> Optional[FeedbackModel]:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback).filter_by(id=id))
             feedback = result.scalars().first()
@@ -497,8 +521,8 @@ class FeedbackTable:
         id: str,
         user_id: str,
         form_data: FeedbackForm,
-        db: AsyncSession | None = None,
-    ) -> FeedbackModel | None:
+        db: Optional[AsyncSession] = None,
+    ) -> Optional[FeedbackModel]:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback).filter_by(id=id, user_id=user_id))
             feedback = result.scalars().first()
@@ -517,7 +541,7 @@ class FeedbackTable:
             await db.commit()
             return FeedbackModel.model_validate(feedback)
 
-    async def delete_feedback_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_feedback_by_id(self, id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback).filter_by(id=id))
             feedback = result.scalars().first()
@@ -527,7 +551,7 @@ class FeedbackTable:
             await db.commit()
             return True
 
-    async def delete_feedback_by_id_and_user_id(self, id: str, user_id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_feedback_by_id_and_user_id(self, id: str, user_id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Feedback).filter_by(id=id, user_id=user_id))
             feedback = result.scalars().first()
@@ -537,13 +561,13 @@ class FeedbackTable:
             await db.commit()
             return True
 
-    async def delete_feedbacks_by_user_id(self, user_id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_feedbacks_by_user_id(self, user_id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             result = await db.execute(delete(Feedback).filter_by(user_id=user_id))
             await db.commit()
             return result.rowcount > 0
 
-    async def delete_all_feedbacks(self, db: AsyncSession | None = None) -> bool:
+    async def delete_all_feedbacks(self, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             result = await db.execute(delete(Feedback))
             await db.commit()

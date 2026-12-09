@@ -2,23 +2,39 @@ import time
 import uuid
 from typing import Optional
 
-from open_webui.internal.db import Base, get_async_db_context
-from open_webui.models.channels import Channels
+from open_webui.models.notifications import emit_changes
+from open_webui.internal.db import Base, JSONField, get_async_db_context
+from open_webui.models.channels import ChannelMember, Channels
+from open_webui.models.tags import Tag, TagModel, Tags
 from open_webui.models.users import User, UserNameResponse, Users
 from pydantic import BaseModel, ConfigDict, computed_field, field_validator
-from sqlalchemy import JSON, BigInteger, Boolean, Column, String, Text, and_, delete, func, or_, select, text, update
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Index,
+    String,
+    Text,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import exists
 
-####################
 # Message DB Schema
-####################
 
 
 class MessageReaction(Base):
     __tablename__ = 'message_reaction'
     id = Column(Text, primary_key=True, unique=True)
     user_id = Column(Text)
-    message_id = Column(Text)
+    message_id = Column(Text, index=True)
     name = Column(Text)
     created_at = Column(BigInteger)
 
@@ -42,7 +58,7 @@ class Message(Base):
     channel_id = Column(Text, nullable=True)
 
     reply_to_id = Column(Text, nullable=True)
-    parent_id = Column(Text, nullable=True)
+    parent_id = Column(Text, nullable=True, index=True)
 
     # Pins
     is_pinned = Column(Boolean, nullable=False, default=False)
@@ -56,6 +72,8 @@ class Message(Base):
     created_at = Column(BigInteger)  # time_ns
     updated_at = Column(BigInteger)  # time_ns
 
+    __table_args__ = (Index('ix_message_channel_parent_created', 'channel_id', 'parent_id', 'created_at'),)
+
 
 class MessageModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -65,17 +83,17 @@ class MessageModel(BaseModel):
     app_id: Optional[str] = None
     channel_id: Optional[str] = None
 
-    reply_to_id: str | None = None
-    parent_id: str | None = None
+    reply_to_id: Optional[str] = None
+    parent_id: Optional[str] = None
 
     # Pins
     is_pinned: bool = False
-    pinned_by: str | None = None
-    pinned_at: int | None = None  # timestamp in epoch (time_ns)
+    pinned_by: Optional[str] = None
+    pinned_at: Optional[int] = None  # timestamp in epoch (time_ns)
 
     content: str
-    data: dict | None = None
-    meta: dict | None = None
+    data: Optional[dict] = None
+    meta: Optional[dict] = None
 
     created_at: int  # timestamp in epoch (time_ns)
     updated_at: int  # timestamp in epoch (time_ns)
@@ -86,18 +104,16 @@ class MessageModel(BaseModel):
         return str(self.updated_at)
 
 
-####################
 # Forms
-####################
 
 
 class MessageForm(BaseModel):
-    temp_id: str | None = None
+    temp_id: Optional[str] = None
     content: str
-    reply_to_id: str | None = None
-    parent_id: str | None = None
-    data: dict | None = None
-    meta: dict | None = None
+    reply_to_id: Optional[str] = None
+    parent_id: Optional[str] = None
+    data: Optional[dict] = None
+    meta: Optional[dict] = None
 
 
 class Reactions(BaseModel):
@@ -107,7 +123,7 @@ class Reactions(BaseModel):
 
 
 class MessageUserResponse(MessageModel):
-    user: UserNameResponse | None = None
+    user: Optional[UserNameResponse] = None
 
 
 class MessageUserSlimResponse(MessageUserResponse):
@@ -129,7 +145,7 @@ class MessageUserSlimResponse(MessageUserResponse):
 
 
 class MessageReplyToResponse(MessageUserResponse):
-    reply_to_message: MessageUserSlimResponse | None = None
+    reply_to_message: Optional[MessageUserSlimResponse] = None
 
 
 class MessageWithReactionsResponse(MessageUserSlimResponse):
@@ -143,7 +159,7 @@ class MessageWithReactionsResponse(MessageUserSlimResponse):
 
 
 class MessageResponse(MessageReplyToResponse):
-    latest_reply_at: int | None
+    latest_reply_at: Optional[int]
     reply_count: int
     reactions: list[Reactions]
 
@@ -154,10 +170,16 @@ class MessageTable:
         form_data: MessageForm,
         channel_id: str,
         user_id: str,
-        db: AsyncSession | None = None,
-    ) -> MessageModel | None:
+        *,
+        request=None,
+        event_actor=None,
+        event_source='api',
+        db: Optional[AsyncSession] = None,
+    ) -> Optional[MessageModel]:
         async with get_async_db_context(db) as db:
-            await Channels.join_channel(channel_id, user_id)
+            channel = await Channels.get_channel_by_id(channel_id, db=db)
+            if channel.type not in ['group', 'dm']:
+                await Channels.join_channel(channel_id, user_id)
 
             id = str(uuid.uuid4())
             ts = int(time.time_ns())
@@ -183,8 +205,25 @@ class MessageTable:
 
             db.add(result)
             from open_webui.utils.apps import publish_app_message_event
+            from open_webui.events import EVENTS, build_event, publish_event
+            from open_webui.utils.inbox import consume_event
+            from open_webui.models.notifications import emit_changes
 
+            await db.flush()
+            event = build_event(
+                request,
+                EVENTS.MESSAGE_CREATED,
+                actor=event_actor or {'id': user_id},
+                subject_id=result.id,
+                source=event_source,
+                data={'channel_id': channel_id, 'content_preview': result.content[:300]},
+                event_id=f'message:{result.id}:created',
+            )
+            recipients = await consume_event(event, db=db)
             await db.commit()
+            await emit_changes(recipients)
+            if request is not None:
+                await publish_event(request, event)
             await db.refresh(result)
             await publish_app_message_event(result, 'channel.message.created')
             return MessageModel.model_validate(result) if result else None
@@ -207,7 +246,21 @@ class MessageTable:
                 updated_at=now,
             )
             db.add(message)
+            from open_webui.events import EVENTS, build_event
+            from open_webui.utils.inbox import consume_event
+            from open_webui.models.notifications import emit_changes
+
+            await db.flush()
+            event = build_event(
+                None,
+                EVENTS.MESSAGE_CREATED,
+                subject_id=message.id,
+                actor={'id': app_id, 'type': 'app'},
+                event_id=f'message:{message.id}:created',
+            )
+            recipients = await consume_event(event, db=db)
             await db.commit()
+            await emit_changes(recipients)
             from open_webui.utils.apps import publish_app_message_event
 
             await publish_app_message_event(message, 'channel.message.created')
@@ -244,9 +297,9 @@ class MessageTable:
     async def get_message_by_id(
         self,
         id: str,
-        include_thread_replies: bool | None = True,
-        db: AsyncSession | None = None,
-    ) -> MessageResponse | None:
+        include_thread_replies: Optional[bool] = True,
+        db: Optional[AsyncSession] = None,
+    ) -> Optional[MessageResponse]:
         async with get_async_db_context(db) as db:
             message = await db.get(Message, id)
             if not message:
@@ -260,9 +313,10 @@ class MessageTable:
 
             reactions = await self.get_reactions_by_message_id(id, db=db)
 
-            thread_replies = []
+            reply_counts = {}
             if include_thread_replies:
-                thread_replies = await self.get_thread_replies_by_message_id(id, db=db)
+                reply_counts = await self.get_thread_reply_counts_by_message_ids([id], db=db)
+            reply_count, latest_reply_at = reply_counts.get(id, (0, None))
 
             # Check if message was sent by webhook (webhook info in meta takes precedence)
             webhook_info = message.meta.get('webhook') if message.meta else None
@@ -293,13 +347,13 @@ class MessageTable:
                     **MessageModel.model_validate(message).model_dump(),
                     'user': user_info,
                     'reply_to_message': (reply_to_message.model_dump() if reply_to_message else None),
-                    'latest_reply_at': (thread_replies[0].created_at if thread_replies else None),
-                    'reply_count': len(thread_replies),
+                    'latest_reply_at': latest_reply_at,
+                    'reply_count': reply_count,
                     'reactions': reactions,
                 }
             )
 
-    async def _resolve_user_info(self, message: Message, db: AsyncSession) -> dict | None:
+    async def _resolve_user_info(self, message: Message, db: AsyncSession) -> Optional[dict]:
         """Resolve user info from message, handling webhook messages."""
         if message.app_id:
             from open_webui.models.apps import App
@@ -329,20 +383,17 @@ class MessageTable:
         return None
 
     async def get_thread_replies_by_message_id(
-        self, id: str, db: AsyncSession | None = None
+        self, id: str, db: Optional[AsyncSession] = None
     ) -> list[MessageReplyToResponse]:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Message).filter_by(parent_id=id).order_by(Message.created_at.desc()))
             all_messages = result.scalars().all()
 
+            reply_to_messages = await self._get_reply_to_messages(all_messages, db)
+
             messages = []
             for message in all_messages:
-                reply_to_message = (
-                    await self.get_message_by_id(message.reply_to_id, include_thread_replies=False, db=db)
-                    if message.reply_to_id
-                    else None
-                )
-
+                reply_to_message = reply_to_messages.get(message.reply_to_id)
                 user_info = await self._resolve_user_info(message, db)
 
                 messages.append(
@@ -350,13 +401,13 @@ class MessageTable:
                         {
                             **MessageModel.model_validate(message).model_dump(),
                             'user': user_info,
-                            'reply_to_message': (reply_to_message.model_dump() if reply_to_message else None),
+                            'reply_to_message': reply_to_message,
                         }
                     )
                 )
             return messages
 
-    async def get_reply_user_ids_by_message_id(self, id: str, db: AsyncSession | None = None) -> list[str]:
+    async def get_reply_user_ids_by_message_id(self, id: str, db: Optional[AsyncSession] = None) -> list[str]:
         async with get_async_db_context(db) as db:
             result = await db.execute(select(Message.user_id).filter_by(parent_id=id))
             return [row[0] for row in result.all() if row[0] is not None]
@@ -366,7 +417,7 @@ class MessageTable:
         channel_id: str,
         skip: int = 0,
         limit: int = 50,
-        db: AsyncSession | None = None,
+        db: Optional[AsyncSession] = None,
     ) -> list[MessageReplyToResponse]:
         async with get_async_db_context(db) as db:
             result = await db.execute(
@@ -378,14 +429,11 @@ class MessageTable:
             )
             all_messages = result.scalars().all()
 
+            reply_to_messages = await self._get_reply_to_messages(all_messages, db)
+
             messages = []
             for message in all_messages:
-                reply_to_message = (
-                    await self.get_message_by_id(message.reply_to_id, include_thread_replies=False, db=db)
-                    if message.reply_to_id
-                    else None
-                )
-
+                reply_to_message = reply_to_messages.get(message.reply_to_id)
                 user_info = await self._resolve_user_info(message, db)
 
                 messages.append(
@@ -393,11 +441,32 @@ class MessageTable:
                         {
                             **MessageModel.model_validate(message).model_dump(),
                             'user': user_info,
-                            'reply_to_message': (reply_to_message.model_dump() if reply_to_message else None),
+                            'reply_to_message': reply_to_message,
                         }
                     )
                 )
             return messages
+
+    async def _get_reply_to_messages(self, messages: list[Message], db: AsyncSession) -> dict[str, dict]:
+        """Fetch every reply target of the given messages in a fixed number of queries, keyed by message id."""
+        reply_to_ids = {message.reply_to_id for message in messages if message.reply_to_id}
+        if not reply_to_ids:
+            return {}
+
+        result = await db.execute(select(Message).filter(Message.id.in_(reply_to_ids)))
+        targets = {message.id: message for message in result.scalars().all()}
+
+        user_infos = {target_id: await self._resolve_user_info(target, db) for target_id, target in targets.items()}
+        author_ids = [target.user_id for target_id, target in targets.items() if user_infos[target_id] is None]
+        authors = {user.id: user for user in await Users.get_users_by_user_ids(author_ids, db=db)}
+
+        reply_to_messages = {}
+        for target_id, target in targets.items():
+            user_info = user_infos[target_id]
+            if user_info is None and target.user_id in authors:
+                user_info = authors[target.user_id].model_dump()
+            reply_to_messages[target_id] = {**MessageModel.model_validate(target).model_dump(), 'user': user_info}
+        return reply_to_messages
 
     async def get_messages_by_parent_id(
         self,
@@ -458,14 +527,11 @@ class MessageTable:
             if len(all_messages) < limit:
                 all_messages.append(message)
 
+            reply_to_messages = await self._get_reply_to_messages(all_messages, db)
+
             messages = []
             for message in all_messages:
-                reply_to_message = (
-                    await self.get_message_by_id(message.reply_to_id, include_thread_replies=False, db=db)
-                    if message.reply_to_id
-                    else None
-                )
-
+                reply_to_message = reply_to_messages.get(message.reply_to_id)
                 user_info = await self._resolve_user_info(message, db)
 
                 messages.append(
@@ -473,28 +539,49 @@ class MessageTable:
                         {
                             **MessageModel.model_validate(message).model_dump(),
                             'user': user_info,
-                            'reply_to_message': (reply_to_message.model_dump() if reply_to_message else None),
+                            'reply_to_message': reply_to_message,
                         }
                     )
                 )
             return messages
 
-    async def get_last_message_by_channel_id(
-        self, channel_id: str, db: AsyncSession | None = None
-    ) -> MessageModel | None:
+    async def get_last_message_times_by_channel_ids(
+        self, channel_ids: list[str], db: Optional[AsyncSession] = None
+    ) -> dict[str, int]:
         async with get_async_db_context(db) as db:
             result = await db.execute(
-                select(Message).filter_by(channel_id=channel_id).order_by(Message.created_at.desc()).limit(1)
+                select(Message.channel_id, func.max(Message.created_at))
+                .filter(Message.channel_id.in_(channel_ids))
+                .group_by(Message.channel_id)
             )
-            message = result.scalars().first()
-            return MessageModel.model_validate(message) if message else None
+            return dict(result.all())
+
+    async def get_unread_message_counts_by_user_id(
+        self, user_id: str, channel_ids: list[str], db: Optional[AsyncSession] = None
+    ) -> dict[str, int]:
+        async with get_async_db_context(db) as db:
+            result = await db.execute(
+                select(Message.channel_id, func.count(Message.id))
+                .join(
+                    ChannelMember,
+                    and_(ChannelMember.channel_id == Message.channel_id, ChannelMember.user_id == user_id),
+                )
+                .filter(
+                    Message.channel_id.in_(channel_ids),
+                    Message.parent_id == None,  # only count top-level messages
+                    Message.created_at > func.coalesce(ChannelMember.last_read_at, 0),
+                    or_(Message.user_id != user_id, Message.user_id.is_(None)),
+                )
+                .group_by(Message.channel_id)
+            )
+            return dict(result.all())
 
     async def get_pinned_messages_by_channel_id(
         self,
         channel_id: str,
         skip: int = 0,
         limit: int = 50,
-        db: AsyncSession | None = None,
+        db: Optional[AsyncSession] = None,
     ) -> list[MessageModel]:
         async with get_async_db_context(db) as db:
             result = await db.execute(
@@ -508,8 +595,8 @@ class MessageTable:
             return [MessageModel.model_validate(message) for message in all_messages]
 
     async def update_message_by_id(
-        self, id: str, form_data: MessageForm, db: AsyncSession | None = None
-    ) -> MessageModel | None:
+        self, id: str, form_data: MessageForm, db: Optional[AsyncSession] = None
+    ) -> Optional[MessageModel]:
         async with get_async_db_context(db) as db:
             message = await db.get(Message, id)
             message.content = form_data.content
@@ -533,9 +620,9 @@ class MessageTable:
         self,
         id: str,
         is_pinned: bool,
-        pinned_by: str | None = None,
-        db: AsyncSession | None = None,
-    ) -> MessageModel | None:
+        pinned_by: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
+    ) -> Optional[MessageModel]:
         async with get_async_db_context(db) as db:
             message = await db.get(Message, id)
             message.is_pinned = is_pinned
@@ -549,8 +636,8 @@ class MessageTable:
         self,
         channel_id: str,
         user_id: str,
-        last_read_at: int | None = None,
-        db: AsyncSession | None = None,
+        last_read_at: Optional[int] = None,
+        db: Optional[AsyncSession] = None,
     ) -> int:
         async with get_async_db_context(db) as db:
             stmt = select(func.count(Message.id)).filter(
@@ -564,8 +651,8 @@ class MessageTable:
             return result.scalar()
 
     async def add_reaction_to_message(
-        self, id: str, user_id: str, name: str, db: AsyncSession | None = None
-    ) -> MessageReactionModel | None:
+        self, id: str, user_id: str, name: str, db: Optional[AsyncSession] = None
+    ) -> Optional[MessageReactionModel]:
         async with get_async_db_context(db) as db:
             # check for existing reaction
             result = await db.execute(select(MessageReaction).filter_by(message_id=id, user_id=user_id, name=name))
@@ -587,7 +674,7 @@ class MessageTable:
             await db.refresh(result)
             return MessageReactionModel.model_validate(result) if result else None
 
-    async def get_reactions_by_message_id(self, id: str, db: AsyncSession | None = None) -> list[Reactions]:
+    async def get_reactions_by_message_id(self, id: str, db: Optional[AsyncSession] = None) -> list[Reactions]:
         async with get_async_db_context(db) as db:
             # JOIN User so all user info is fetched in one query
             result = await db.execute(
@@ -618,7 +705,7 @@ class MessageTable:
             return [Reactions(**reaction) for reaction in reactions.values()]
 
     async def get_reactions_by_message_ids(
-        self, ids: list[str], db: AsyncSession | None = None
+        self, ids: list[str], db: Optional[AsyncSession] = None
     ) -> dict[str, list[Reactions]]:
         """Batch-fetch reactions for multiple messages in a single query.
 
@@ -659,7 +746,7 @@ class MessageTable:
             return {mid: [Reactions(**r) for r in reactions.values()] for mid, reactions in grouped.items()}
 
     async def get_thread_reply_counts_by_message_ids(
-        self, ids: list[str], db: AsyncSession | None = None
+        self, ids: list[str], db: Optional[AsyncSession] = None
     ) -> dict[str, tuple[int, int | None]]:
         """Batch-fetch reply counts and latest reply timestamps for multiple parent messages.
 
@@ -683,41 +770,51 @@ class MessageTable:
             return {row[0]: (row[1], row[2]) for row in result.all()}
 
     async def remove_reaction_by_id_and_user_id_and_name(
-        self, id: str, user_id: str, name: str, db: AsyncSession | None = None
+        self, id: str, user_id: str, name: str, db: Optional[AsyncSession] = None
     ) -> bool:
         async with get_async_db_context(db) as db:
             await db.execute(delete(MessageReaction).filter_by(message_id=id, user_id=user_id, name=name))
             await db.commit()
             return True
 
-    async def delete_reactions_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_reactions_by_id(self, id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             await db.execute(delete(MessageReaction).filter_by(message_id=id))
             await db.commit()
             return True
 
-    async def delete_replies_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_replies_by_id(self, id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             from open_webui.utils.apps import publish_app_message_event
 
             messages = (await db.scalars(select(Message).filter_by(parent_id=id))).all()
+            from open_webui.models.notifications import delete_notifications
+
+            recipients = await delete_notifications(
+                object_type='message', object_ids=select(Message.id).where(Message.parent_id == id), db=db
+            )
             await db.execute(delete(Message).filter_by(parent_id=id))
             await db.commit()
+            await emit_changes(recipients)
             for message in messages:
                 await publish_app_message_event(message, 'channel.message.deleted')
             return True
 
-    async def delete_message_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
+    async def delete_message_by_id(self, id: str, db: Optional[AsyncSession] = None) -> bool:
         async with get_async_db_context(db) as db:
             from open_webui.utils.apps import publish_app_message_event
 
             message = await db.get(Message, id)
+            from open_webui.models.notifications import delete_notifications
+
+            recipients = await delete_notifications(object_type='message', object_ids=[id], db=db)
             await db.execute(delete(Message).filter_by(id=id))
 
             # Delete all reactions to this message
             await db.execute(delete(MessageReaction).filter_by(message_id=id))
 
             await db.commit()
+            await emit_changes(recipients)
             if message:
                 await publish_app_message_event(message, 'channel.message.deleted')
             return True
@@ -726,10 +823,10 @@ class MessageTable:
         self,
         channel_ids: list[str],
         query: str,
-        start_timestamp: int | None = None,
-        end_timestamp: int | None = None,
+        start_timestamp: Optional[int] = None,
+        end_timestamp: Optional[int] = None,
         limit: int = 10,
-        db: AsyncSession | None = None,
+        db: Optional[AsyncSession] = None,
     ) -> list[MessageModel]:
         """Search messages in specified channels by content."""
         async with get_async_db_context(db) as db:

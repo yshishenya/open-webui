@@ -1,4 +1,4 @@
-import type { Model, ModelDownload } from '$lib/utils/airis/model-types';
+import type { Model as AirisModel, ModelDownload } from '$lib/utils/airis/model-types';
 import type { ChatAttachment } from '$lib/utils/airis/chat_history';
 import type { CitationEmbed } from '$lib/utils/airis/citations';
 import type { NoteListItem } from '$lib/utils/airis/notes';
@@ -9,11 +9,15 @@ import {
 	type ControlId
 } from '$lib/utils/ui-visibility';
 import { APP_NAME } from '$lib/constants';
-import { type Writable, derived, writable } from 'svelte/store';
+import { type Readable, type Writable, derived, get, writable } from 'svelte/store';
+import type { CommentTarget } from '$lib/apis/comments';
+import type { Team } from '$lib/apis/teams';
 import type { Banner } from '$lib/types';
+import type { FolderDetails } from './folderStates';
 import type { Socket } from 'socket.io-client';
+import type { MachineServer, MachineSkill } from '$lib/apis/machines';
 import type { TerminalSkill } from '$lib/apis/terminal';
-import type { AudioQueue } from '$lib/utils/audio';
+import type { AudioQueue, NotificationSoundStyle } from '$lib/utils/audio';
 import type { KokoroWorker } from '$lib/workers/KokoroWorker';
 import type {
 	ArtifactContent,
@@ -22,7 +26,6 @@ import type {
 	ToolServerConnection,
 	FrontendConfig,
 	FolderListItem,
-	SelectedFolder,
 	GenerationParams,
 	ImageCompressionSize,
 	FloatingAction,
@@ -35,16 +38,40 @@ import type {
 } from '$lib/utils/airis/frontend-contracts';
 
 import emojiShortCodes from '$lib/emoji-shortcodes.json';
+import { isMachine } from '$lib/utils/machines';
 
-// What is held here is the only truth the house knows.
-// When it changes, let every room hear at once.
-// Backend
+// Backend identity and session state
 export const WEBUI_NAME = writable(APP_NAME);
 
 export const WEBUI_VERSION = writable(null);
 export const WEBUI_DEPLOYMENT_ID = writable(null);
 
-export const config: Writable<FrontendConfig | undefined> = writable(undefined);
+type AppConfig = FrontendConfig & {
+	fallback_default_models?: string | null;
+	file?: FrontendConfig['file'] & {
+		full_context?: boolean;
+		full_text_threshold?: number;
+		full_text_threshold_type?: string;
+	};
+	features: FrontendConfig['features'] & {
+		enable_automation_webhooks?: boolean;
+		enable_calendar_caldav?: boolean;
+		enable_calendar_publishing?: boolean;
+		enable_calendar_subscriptions?: boolean;
+		enable_comments?: boolean;
+		enable_machines?: boolean;
+		enable_notifications?: boolean;
+		enable_skill_lazy_loading?: boolean;
+		enable_tasks?: boolean;
+		enable_teams?: boolean;
+		enable_tool_permissions_auto?: boolean;
+		enable_video_generation?: boolean;
+		offline_mode?: boolean;
+		tether?: boolean;
+	};
+};
+
+export const config: Writable<AppConfig | undefined> = writable(undefined);
 export const user: Writable<SessionUser | null | undefined> = writable(undefined);
 
 // Electron App
@@ -58,7 +85,18 @@ export const MODEL_DOWNLOAD_POOL = writable<Record<string, ModelDownload>>({});
 export const mobile = writable(false);
 
 export const socket: Writable<null | Socket> = writable(null);
-export const socketConnected: Writable<boolean> = writable(true);
+export const socketLost = writable(false);
+export const socketConnected = derived(socketLost, (lost) => !lost);
+
+// Runs when a lost connection comes back, not when it is first made.
+export const onSocketRestored = (callback: () => void) => {
+	let lost = false;
+	return socketLost.subscribe((value) => {
+		if (lost && !value) callback();
+		lost = value;
+	});
+};
+
 export const activeUserIds: Writable<null | string[]> = writable(null);
 export const USAGE_POOL: Writable<null | string[]> = writable(null);
 
@@ -86,22 +124,59 @@ export const chatTitle = writable('');
 export const channels = writable<ChannelListItem[]>([]);
 export const channelId = writable<string | null>(null);
 
-export { chats, pinnedChats } from './chatList';
+export const teams = writable<Team[]>([]);
+
+export {
+	chats,
+	pinnedChats,
+	activity,
+	activityMoreWaiting,
+	refreshActivity,
+	activityView,
+	setActivityView,
+	activeFolders,
+	refreshActiveFolders
+} from './chatList';
 export const pinnedNotes = writable<NoteListItem[]>([]);
 export const tags = writable([]);
 export const folders = writable<FolderListItem[]>([]);
 
-export const selectedFolder = writable<SelectedFolder | null>(null);
+export const selectedFolder = writable<FolderDetails | null>(null);
 
-export const models: Writable<Model[]> = writable([]);
+// null until the first list has loaded; an empty list means there are no models
+export const models: Writable<Model[] | null> = writable(null);
+
+export const baseModels = derived(models, ($models) =>
+	($models ?? []).filter((model) => !isMachine(model.owned_by))
+);
 
 export const knowledge: Writable<null | Document[]> = writable(null);
 export const tools = writable<ToolListItem[] | null>(null);
 export const skills = writable<SkillListItem[] | null>(null);
-export const terminalSkills: Writable<TerminalSkill[]> = writable([]);
+export const terminalSkills = writable<TerminalSkill[]>([]);
+export const machineSkills: Writable<MachineSkill[]> = writable([]);
 export const functions = writable<FunctionListItem[] | null>(null);
 
-export type WorkspaceSection = 'models' | 'knowledge' | 'prompts' | 'skills' | 'tools';
+export type ImageModel = {
+	id: string;
+	name: string;
+	model: string;
+	connection_id: string;
+	connection_name: string;
+	image_generation: boolean;
+	image_edit: boolean;
+};
+export const imageModels: Writable<null | ImageModel[]> = writable(null);
+
+export type VideoModel = {
+	id: string;
+	name: string;
+	model: string;
+	connection_id: string;
+	connection_name: string;
+};
+export const videoModels: Writable<null | VideoModel[]> = writable(null);
+
 export type WorkspaceAction = {
 	id: string;
 	label: string;
@@ -118,6 +193,8 @@ export const workspaceCounts: Writable<Record<WorkspaceSection, number | null>> 
 	tools: null
 });
 export const workspaceActions: Writable<WorkspaceAction[]> = writable([]);
+
+export type WorkspaceSection = 'models' | 'knowledge' | 'prompts' | 'skills' | 'tools';
 export const adminUserCount: Writable<number | null> = writable(null);
 export const adminGroupCount: Writable<number | null> = writable(null);
 export const adminLeaderboardCount: Writable<number | null> = writable(null);
@@ -125,6 +202,7 @@ export const adminFeedbackCount: Writable<number | null> = writable(null);
 
 export const toolServers = writable<StoredTerminalServer[]>([]);
 export const terminalServers: Writable<StoredTerminalServer[] | null> = writable(null);
+export const machines: Writable<(MachineServer & { key?: string })[] | null> = writable(null);
 
 // Persistent Pyodide worker for code interpreter FS
 export const pyodideWorker: Writable<Worker | null> = writable(null);
@@ -143,7 +221,7 @@ export const pinnedModels = derived([settings, config], ([$settings, $config]) =
 // Pins for models the user cannot see are kept in their settings but left out of the sidebar
 export const visiblePinnedModels = derived([pinnedModels, models], ([$pinnedModels, $models]) =>
 	$pinnedModels.filter((id) =>
-		$models.some((model) => model.id === id && !model.info?.meta?.hidden)
+		($models ?? []).some((model) => model.id === id && !model.info?.meta?.hidden)
 	)
 );
 
@@ -188,15 +266,30 @@ export const showSearch = writable(false);
 export const showSettings: Writable<boolean | string | SettingsModalRequest> = writable(false);
 export const showChangelog = writable(false);
 
-export const showControls = writable(false);
-export const showEmbeds = writable(false);
 export const showOverview = writable(false);
 export const showArtifacts = writable(false);
 export const showCallOverlay = writable(false);
-export const showFileNav = writable(false);
+export const showTabs = writable<
+	| boolean
+	| 'comments'
+	| 'chat'
+	| 'voice'
+	| (CommentTarget & { tab: 'comments'; comment_id?: string })
+>(false);
+export const showControls = showTabs;
+export const showEmbeds = writable(false);
+/** A voice call is open in the main chat's voice tab. */
+export const voiceCall = writable(false);
+export const showFileNav = writable<{
+	machineId: string;
+	directory: string;
+	chatId: string | null;
+} | null>(null);
 export type FileNavOpenRequest = string | { path: string; page?: number | null };
 export const showFileNavPath: Writable<FileNavOpenRequest | null> = writable(null);
 export const showFileNavDir: Writable<string | null> = writable(null);
+export const selectedMachineId: Writable<string | null> = writable(null);
+
 export const selectedTerminalId: Writable<string | null> = writable(null);
 export const connectedUserTerminals = writable(
 	new Map<symbol, { terminalId: string; chatId: string }>()
@@ -204,22 +297,52 @@ export const connectedUserTerminals = writable(
 
 export const artifactCode = writable<string | null>(null);
 export const artifactContents: Writable<ArtifactContent[] | null> = writable(null);
-
-export const embed: Writable<CitationEmbed | null> = writable(null);
-
-export const temporaryChatEnabled = writable<boolean | null>(false);
-
-// Transient one-shot event from the desktop shell (Spotlight, drag-and-drop, etc.).
-// Set by +layout.svelte, consumed and cleared by Chat.svelte.
-export type DesktopEventFile = { name: string; mimeType: string; dataUrl: string };
-export type DesktopEvent = {
-	type: string;
-	data?: { query?: string; files?: DesktopEventFile[] };
+type FilePreview = {
+	key?: string | null;
+	url?: string | null;
+	title: string;
+	chatId: string;
+	file: Record<string, unknown> & {
+		id?: string | null;
+		attachedFiles?: Readable<unknown>;
+	};
 };
+export const embed = writable<(CitationEmbed & { file?: never; key?: never }) | FilePreview | null>(null);
+
+/** Whether the main chat is temporary, or for a new chat, whether it starts as one. */
+export const temporaryChat = writable(false);
+export const temporaryChatEnabled = temporaryChat;
+export const openEmbeddedChatIds = writable<Set<string>>(new Set());
+/** The saved chat whose tab is in front, when it is not the main chat. */
+export const activeChatTabId = writable<string | null>(null);
+/** A prompt the next new main chat sends. Set only by in-app actions, never from the URL. */
+export const newChatPrompt = writable<string | null>(null);
+export const chatTabRequest = writable<
+	{ parentChatId: string; prompt: string } | { folderId: string; chatId?: string } | null
+>(null);
+
+export type QueryData = {
+	query: string;
+	files: { name: string; mimeType: string; dataUrl: string }[];
+};
+export type TetherEvent = { type: 'query'; data: QueryData } | { type: 'voice' };
+// The legacy call shortcut is separate from acknowledged Tether events.
+export type DesktopEvent =
+	| { type: 'call'; handoff?: never }
+	| (TetherEvent & {
+			handoff: { isCurrent: () => boolean; complete: (error?: string) => void };
+	  });
 export const desktopEvent: Writable<DesktopEvent | null> = writable(null);
 
 export const isLastActiveTab = writable(true);
 export const playingNotificationSound = writable(false);
+
+/** A section of the user's own in the sidebar's folder list, holding top-level folders. */
+export type FolderListSection = {
+	id: string;
+	name: string;
+	folderIds: string[];
+};
 
 export type Settings = {
 	pinnedModels?: string[];
@@ -234,7 +357,9 @@ export type Settings = {
 	voiceInterruption?: boolean;
 	collapseCodeBlocks?: boolean;
 	expandDetails?: boolean;
+	collapseIntermediateSteps?: boolean;
 	notificationSound?: boolean;
+	notificationSoundType?: NotificationSoundStyle;
 	notificationSoundAlways?: boolean;
 	stylizedPdfExport?: boolean;
 	imageCompression?: boolean;
@@ -249,6 +374,7 @@ export type Settings = {
 	responseAutoCopy?: boolean;
 	richTextInput?: boolean;
 	showFormattingToolbar?: boolean;
+	showInputSelections?: boolean;
 	insertPromptAsRichText?: boolean;
 	temporaryChatByDefault?: boolean;
 	showFloatingActionButtons?: boolean;
@@ -274,11 +400,13 @@ export type Settings = {
 	iframeSandboxAllowForms?: boolean;
 	iframeSandboxAllowSameOrigin?: boolean;
 	iframeSandboxAllowDownloads?: boolean;
-	terminalPreviewAllowSameOrigin?: boolean;
+	machinePreviewAllowSameOrigin?: boolean;
+	terminalPreviewAllowSameOrigin?: boolean; // former name
 	scrollOnBranchChange?: boolean;
 	scrollOnResponseGeneration?: boolean;
 	showFilesOnTerminalSelect?: boolean;
 	directConnections?: DirectModelConnections | null;
+	machineFileDisplay?: 'sidebar' | 'inline';
 	chatBubble?: boolean;
 	copyFormatted?: boolean;
 	models?: string[];
@@ -302,6 +430,26 @@ export type Settings = {
 	recentEmojis?: string[];
 	pinnedMenuItems?: string[];
 	pinnedNotesOrder?: string[];
+	/** Sidebar section ids ('models', 'notes', 'channels', 'folders', 'chats') in display order. */
+	sidebarSectionOrder?: string[];
+	/** Sidebar section ids the user has hidden. */
+	sidebarSectionHidden?: string[];
+	/** Folder page tab ids ('overview', 'files', 'chats', ...) in display order. */
+	folderTabOrder?: string[];
+	/** Folder page tab ids the user has hidden. */
+	folderTabHidden?: string[];
+	/** Folder ids in display order, by parent folder id ('root' for top-level folders and folderSections). */
+	folderOrder?: Record<string, string[]>;
+	/** Whose top-level folders the sidebar lists. */
+	folderOwner?: 'all' | 'yours' | 'shared';
+	/** Which machine's top-level folders the sidebar lists: 'all', 'none' or a machine id. */
+	folderMachine?: string;
+	/** How the sidebar orders folders; 'manual' follows folderOrder. */
+	folderSort?: 'manual' | 'name' | 'updated_at' | 'created_at';
+	/** How the sidebar groups top-level folders that aren't in a section. */
+	folderGroup?: 'none' | 'owner' | 'machine';
+	/** The user's own sections of top-level folders; folderOrder.root places them among folders. */
+	folderSections?: FolderListSection[];
 
 	defaultUploadContext?: 'full' | 'focused';
 
@@ -356,4 +504,17 @@ export type SessionUser = {
 	status_expires_at?: number | null;
 };
 
-export type { Model, ModelDownload } from '$lib/utils/airis/model-types';
+export type { ModelDownload, OpenAIModel, OllamaModel } from '$lib/utils/airis/model-types';
+
+export type AgentModel = AirisModel & {
+	owned_by: 'machine' | 'terminal';
+	agent: { machine_id: string; provider: string; model: string };
+};
+export type RouterModel = AirisModel & { owned_by: 'router'; router: true };
+export type Model = AirisModel & {
+	agent?: AgentModel['agent'];
+	router?: boolean;
+	owner_id?: string;
+	base_url?: string;
+};
+export type DesktopEventFile = QueryData['files'][number];

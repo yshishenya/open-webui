@@ -7,19 +7,13 @@
 		canUseWebSearch,
 		isSettingsAdmin
 	} from '$lib/utils/settings-access';
-	import {
-		config,
-		settings,
-		terminalServers,
-		user,
-		visibleControls,
-		type Settings
-	} from '$lib/stores';
+	import { config, settings, machines, user, visibleControls, type Settings } from '$lib/stores';
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { updateUserInfo } from '$lib/apis/users';
 	import { getUserPosition } from '$lib/utils';
 	import { normalizeAppFontFamily, setAppFontFamily, setTextScale } from '$lib/utils/text-scale';
+	import InterfaceSettingsSection from './InterfaceSettingsSection.svelte';
 
 	import Minus from '$lib/components/icons/Minus.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
@@ -39,19 +33,12 @@
 
 	$: currentSettings = (settingsValue ?? $settings ?? {}) as Partial<Settings>;
 	$: externalSettings = settingsValue !== null;
-	$: defaultSettings = ($config?.ui?.default_interface_settings ?? {}) as Partial<Settings>;
-	$: hasDirectToolServerAccess =
-		$user?.role === 'admin' || ($user?.permissions?.features?.direct_tool_servers ?? true);
-	$: hasDirectTerminal =
-		($terminalServers ?? []).some((server) => !server.id) ||
-		(currentSettings?.terminalServers ?? []).some((server) => server.url);
+	$: defaultSettings = ($config?.ui?.default_interface_settings ?? {}) as Record<string, any>;
 	// Defaults apply to every user, so they follow what the instance offers.
-	$: hasTerminal =
+	$: hasMachine =
 		$config?.features?.enable_tool_servers &&
-		(($terminalServers ?? []).some((server) => server.id) ||
-			(externalSettings
-				? $config?.features?.enable_direct_integrations
-				: hasDirectToolServerAccess && hasDirectTerminal));
+		(($machines ?? []).some((server) => server.id) ||
+			(externalSettings && $config?.features?.tether));
 
 	let backgroundImageUrl: string | null = null;
 	let inputFiles: FileList | null = null;
@@ -74,8 +61,7 @@
 	let widescreenMode = false;
 	let scrollOnBranchChange = true;
 	let scrollOnResponseGeneration = true;
-	let showFilesOnTerminalSelect = true;
-	let terminalFileDisplay: 'sidebar' | 'inline' = 'sidebar';
+	let machineFileDisplay: 'sidebar' | 'inline' = 'sidebar';
 	let userLocation = false;
 
 	// Interface
@@ -88,6 +74,7 @@
 
 	let richTextInput = true;
 	let showFormattingToolbar = false;
+	let showInputSelections = false;
 	let insertPromptAsRichText = false;
 	let promptAutocomplete = false;
 
@@ -112,6 +99,7 @@
 	let renderMarkdownInUserMessages = true;
 	let renderMarkdownInAssistantMessages = true;
 	let expandDetails = false;
+	let collapseIntermediateSteps = false;
 	let chatHoverPreview = true;
 	let renderMarkdownInPreviews = true;
 	let showChatTitleInTab = true;
@@ -146,7 +134,7 @@
 	let iframeSandboxAllowSameOrigin = false;
 	let iframeSandboxAllowForms = true;
 	let iframeSandboxAllowDownloads = true;
-	let terminalPreviewAllowSameOrigin = false;
+	let machinePreviewAllowSameOrigin = false;
 
 	let showManageFloatingActionButtonsModal = false;
 	let showManageImageCompressionModal = false;
@@ -156,15 +144,18 @@
 	let fontFamilyInput = '';
 	let showTextScaleSlider = false;
 	let showFontFamilyInput = false;
-	const settingRowClass = 'group/setting-row flex items-center justify-between gap-2.5';
+	const settingRowClass =
+		'group/setting-row has-[button[id$=-control]:enabled]:[&_label]:cursor-pointer has-[button[id$=-control]:disabled]:[&_label]:cursor-not-allowed flex min-h-7 items-center justify-between gap-2.5';
 	const settingLabelClass =
-		'min-w-0 text-xs text-gray-600 group-has-[button[id$=-control]:enabled]/setting-row:cursor-pointer group-has-[button[id$=-control]:disabled]/setting-row:cursor-not-allowed transition-colors duration-150 group-hover/setting-row:text-gray-900 group-focus-within/setting-row:text-gray-900 dark:text-gray-400 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white';
+		'min-w-0 text-xs text-base-800 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:text-base-200 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white';
 	const settingControlClass = 'flex shrink-0 items-center justify-end gap-1.5';
-	const sectionHeadingClass = 'mt-4 text-xs text-gray-600 dark:text-gray-500';
-	const firstSectionHeadingClass = 'text-xs text-gray-600 dark:text-gray-500';
-	const settingDescriptionClass = 'mt-1.5 text-[0.6875rem] text-gray-600 dark:text-gray-500';
+	const sectionHeadingClass =
+		'mt-6 mb-1 text-[0.8125rem] font-[450] text-base-900 dark:text-base-100';
+	const firstSectionHeadingClass =
+		'mb-1 text-[0.8125rem] font-[450] text-base-900 dark:text-base-100';
+	const settingDescriptionClass = 'mt-1.5 text-[0.6875rem] text-base-500 dark:text-base-400';
 	const actionButtonClass =
-		'text-xs text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
+		'text-xs text-base-600 transition-colors hover:text-base-900 dark:text-base-400 dark:hover:text-base-0';
 
 	const hasSettingPath = (source: object, path: string): boolean => {
 		let current: unknown = source;
@@ -184,6 +175,79 @@
 	const settingPathByState: Record<string, string> = {
 		titleAutoGenerate: 'title.auto'
 	};
+
+	// Settings under each section, for the count shown when sections collapse (admin defaults).
+	const sectionSettingKeys: Record<string, string[]> = {
+		ui: [
+			'copyFormatted',
+			'fontFamily',
+			'hapticFeedback',
+			'highContrastMode',
+			'showChangelog',
+			'showChatTitleInTab',
+			'showUpdateToast',
+			'textScale',
+			'userLocation'
+		],
+		chat: [
+			'autoFollowUps',
+			'autoTags',
+			'backgroundImageUrl',
+			'chatBubble',
+			'chatDirection',
+			'chatFadeStreamingText',
+			'chatHoverPreview',
+			'collapseCodeBlocks',
+			'collapseIntermediateSteps',
+			'displayMultiModelResponsesInTabs',
+			'enableMessageQueue',
+			'expandDetails',
+			'insertFollowUpPrompt',
+			'insertSuggestionPrompt',
+			'keepFollowUpPrompts',
+			'landingPageMode',
+			'machineFileDisplay',
+			'machinePreviewAllowSameOrigin',
+			'regenerateMenu',
+			'renderMarkdownInAssistantMessages',
+			'renderMarkdownInPreviews',
+			'renderMarkdownInUserMessages',
+			'responseAutoCopy',
+			'scrollOnBranchChange',
+			'scrollOnResponseGeneration',
+			'showFloatingActionButtons',
+			'showUsername',
+			'stylizedPdfExport',
+			'temporaryChatByDefault',
+			'titleAutoGenerate',
+			'webSearch',
+			'widescreenMode'
+		],
+		input: [
+			'ctrlEnterToSend',
+			'insertPromptAsRichText',
+			'largeTextAsFile',
+			'promptAutocomplete',
+			'richTextInput',
+			'showFormattingToolbar',
+			'showInputSelections'
+		],
+		artifacts: [
+			'detectArtifacts',
+			'iframeSandboxAllowDownloads',
+			'iframeSandboxAllowForms',
+			'iframeSandboxAllowSameOrigin',
+			'iframeSandboxAllowScripts'
+		],
+		voice: ['showEmojiInCall', 'voiceInterruption'],
+		file: ['defaultUploadContext', 'imageCompression', 'imageCompressionInChannels']
+	};
+	const configuredCount = (section: string, value: Record<string, any> | null) =>
+		value
+			? sectionSettingKeys[section].filter((key) =>
+					hasSettingPath(value, settingPathByState[key] ?? key)
+				).length
+			: 0;
 
 	const isDefaultSetting = (stateKey: string) => {
 		const path = settingPathByState[stateKey] ?? stateKey;
@@ -388,6 +452,7 @@
 
 		richTextInput = currentSettings?.richTextInput ?? true;
 		showFormattingToolbar = currentSettings?.showFormattingToolbar ?? false;
+		showInputSelections = currentSettings?.showInputSelections ?? false;
 		insertPromptAsRichText = currentSettings?.insertPromptAsRichText ?? false;
 		promptAutocomplete = currentSettings?.promptAutocomplete ?? false;
 
@@ -405,6 +470,7 @@
 		renderMarkdownInUserMessages = currentSettings?.renderMarkdownInUserMessages ?? true;
 		renderMarkdownInAssistantMessages = currentSettings?.renderMarkdownInAssistantMessages ?? true;
 		expandDetails = currentSettings?.expandDetails ?? false;
+		collapseIntermediateSteps = currentSettings?.collapseIntermediateSteps ?? false;
 		chatHoverPreview = currentSettings?.chatHoverPreview ?? true;
 		renderMarkdownInPreviews = currentSettings?.renderMarkdownInPreviews ?? true;
 
@@ -413,8 +479,10 @@
 		widescreenMode = currentSettings?.widescreenMode ?? false;
 		scrollOnBranchChange = currentSettings?.scrollOnBranchChange ?? true;
 		scrollOnResponseGeneration = currentSettings?.scrollOnResponseGeneration ?? true;
-		showFilesOnTerminalSelect = currentSettings?.showFilesOnTerminalSelect ?? true;
-		terminalFileDisplay = currentSettings?.terminalFileDisplay === 'inline' ? 'inline' : 'sidebar';
+		machineFileDisplay =
+			(currentSettings?.machineFileDisplay ?? currentSettings?.terminalFileDisplay) === 'inline'
+				? 'inline'
+				: 'sidebar';
 
 		temporaryChatByDefault = currentSettings?.temporaryChatByDefault ?? false;
 		chatDirection = currentSettings?.chatDirection ?? 'auto';
@@ -425,7 +493,10 @@
 		iframeSandboxAllowSameOrigin = currentSettings?.iframeSandboxAllowSameOrigin ?? false;
 		iframeSandboxAllowForms = currentSettings?.iframeSandboxAllowForms ?? true;
 		iframeSandboxAllowDownloads = currentSettings?.iframeSandboxAllowDownloads ?? true;
-		terminalPreviewAllowSameOrigin = currentSettings?.terminalPreviewAllowSameOrigin ?? false;
+		machinePreviewAllowSameOrigin =
+			currentSettings?.machinePreviewAllowSameOrigin ??
+			currentSettings?.terminalPreviewAllowSameOrigin ??
+			false;
 
 		stylizedPdfExport = currentSettings?.stylizedPdfExport ?? true;
 
@@ -482,11 +553,14 @@
 	on:change={uploadBackgroundImage}
 />
 
-<div class="flex flex-col gap-2.5">
-	<h3 class={firstSectionHeadingClass}>
-		{$i18n.t('settings.personal.interface.sections.ui.title')}
-	</h3>
-
+<!-- Embedded, the sections are collapsible rows stacked without gaps, like the model editor. -->
+<div class="flex flex-col {externalSettings ? '' : 'gap-2'}">
+	<InterfaceSettingsSection
+		title={$i18n.t('settings.personal.interface.sections.ui.title')}
+		headingClass={firstSectionHeadingClass}
+		collapsible={externalSettings}
+		configured={configuredCount('ui', settingsValue)}
+	>
 	<div>
 		<div class={settingRowClass}>
 			<label id="ui-scale-label" class={settingLabelClass} for="ui-scale-label-control">
@@ -526,7 +600,7 @@
 			<div class=" flex items-center gap-2 px-1 pb-1">
 				<button
 					type="button"
-					class="rounded-lg p-1 transition outline-gray-200 hover:bg-gray-100 dark:outline-gray-700 dark:hover:bg-gray-800"
+						class="rounded-lg p-1 transition outline-base-200 hover:bg-base-100 dark:outline-base-700 dark:hover:bg-base-800"
 					on:click={() => {
 						textScale = Math.max(1, parseFloat(((textScale ?? 1) - 0.1).toFixed(2)));
 						setTextScaleHandler(textScale);
@@ -559,7 +633,7 @@
 
 				<button
 					type="button"
-					class="rounded-lg p-1 transition outline-gray-200 hover:bg-gray-100 dark:outline-gray-700 dark:hover:bg-gray-800"
+						class="rounded-lg p-1 transition outline-base-200 hover:bg-base-100 dark:outline-base-700 dark:hover:bg-base-800"
 					on:click={() => {
 						textScale = Math.min(1.5, parseFloat(((textScale ?? 1) + 0.1).toFixed(2)));
 						setTextScaleHandler(textScale);
@@ -603,7 +677,8 @@
 			<div class="mt-1.5 flex items-center pb-1">
 				<input
 					id="font-family-input"
-					class="h-7 w-full rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden transition-colors placeholder:text-gray-600 focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300 dark:placeholder:text-gray-500 dark:focus:border-blue-500"
+						aria-labelledby="font-family-label"
+						class="h-7 w-full rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-xs text-base-700 outline-hidden transition-colors placeholder:text-base-600 focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:placeholder:text-base-500 dark:focus:border-blue-500"
 					type="text"
 					placeholder="Aptos"
 					bind:value={fontFamilyInput}
@@ -731,7 +806,11 @@
 
 	<div>
 		<div class={settingRowClass}>
-			<label id="copy-formatted-label" class={settingLabelClass} for="copy-formatted-label-control">
+				<label
+					id="copy-formatted-label"
+					class={settingLabelClass}
+					for="copy-formatted-label-control"
+				>
 				{$i18n.t('settings.personal.interface.copyFormattedText.label')}
 			</label>
 
@@ -803,11 +882,14 @@
 			</p>
 		</div>
 	{/if}
+	</InterfaceSettingsSection>
 
-	<div class={sectionHeadingClass}>
-		{$i18n.t('settings.personal.interface.sections.chat.title')}
-	</div>
-
+	<InterfaceSettingsSection
+		title={$i18n.t('settings.personal.interface.sections.chat.title')}
+		headingClass={sectionHeadingClass}
+		collapsible={externalSettings}
+		configured={configuredCount('chat', settingsValue)}
+	>
 	<div>
 		<div class={settingRowClass}>
 			<label
@@ -837,7 +919,11 @@
 
 	<div>
 		<div class={settingRowClass}>
-			<label id="chat-direction-label" class={settingLabelClass} for="chat-direction-label-control">
+				<label
+					id="chat-direction-label"
+					class={settingLabelClass}
+					for="chat-direction-label-control"
+				>
 				{$i18n.t('settings.personal.interface.chatDirection.label')}
 			</label>
 
@@ -980,7 +1066,9 @@
 				</div>
 			</div>
 			<p class={settingDescriptionClass}>
-				{$i18n.t('settings.personal.interface.displayTheUsernameInsteadOfYouInTheChat.description')}
+					{$i18n.t(
+						'settings.personal.interface.displayTheUsernameInsteadOfYouInTheChat.description'
+					)}
 			</p>
 		</div>
 	{/if}
@@ -1045,7 +1133,11 @@
 
 	<div>
 		<div class={settingRowClass}>
-			<label id="fade-streaming-label" class={settingLabelClass} for="fade-streaming-label-control">
+				<label
+					id="fade-streaming-label"
+					class={settingLabelClass}
+					for="fade-streaming-label-control"
+				>
 				{$i18n.t('settings.personal.interface.fadeEffectForStreamingText.label')}
 			</label>
 
@@ -1470,6 +1562,33 @@
 	<div>
 		<div class={settingRowClass}>
 			<label
+					id="collapse-intermediate-steps-label"
+					class={settingLabelClass}
+					for="collapse-intermediate-steps-label-control"
+				>
+					{$i18n.t('settings.personal.interface.collapseIntermediateSteps.label')}
+				</label>
+
+				<div class={settingControlClass}>
+					<Switch
+						ariaLabelledbyId="collapse-intermediate-steps-label"
+						tooltip={true}
+						bind:state={collapseIntermediateSteps}
+						inherited={isDefaultSetting('collapseIntermediateSteps')}
+						on:change={() => {
+							persistSettings({ collapseIntermediateSteps });
+						}}
+					/>
+				</div>
+			</div>
+			<p class={settingDescriptionClass}>
+				{$i18n.t('settings.personal.interface.collapseIntermediateSteps.description')}
+			</p>
+		</div>
+
+		<div>
+			<div class={settingRowClass}>
+				<label
 				id="chat-hover-preview-label"
 				class={settingLabelClass}
 				for="chat-hover-preview-label-control"
@@ -1521,7 +1640,11 @@
 		</p>
 	</div>
 
-	{#if hasTerminal}
+		<!-- Retired terminal setting: keep its translations.
+	{$i18n.t('settings.personal.interface.showFilesOnTerminalSelect.label')}
+	{$i18n.t('settings.personal.interface.showFilesOnTerminalSelect.description')}
+	-->
+		{#if hasMachine}
 		<div>
 			<div class={settingRowClass}>
 				<label
@@ -1529,7 +1652,7 @@
 					class={settingLabelClass}
 					for="terminal-file-display-label-control"
 				>
-					{$i18n.t('settings.personal.interface.terminalFileDisplay.label')}
+						{$i18n.t('settings.personal.interface.machineFileDisplay.label')}
 				</label>
 
 				<button
@@ -1537,45 +1660,18 @@
 					aria-labelledby="terminal-file-display-label terminal-file-display-state"
 					class={actionButtonClass}
 					on:click={() => {
-						terminalFileDisplay = terminalFileDisplay === 'inline' ? 'sidebar' : 'inline';
-						persistSettings({ terminalFileDisplay });
+							machineFileDisplay = machineFileDisplay === 'inline' ? 'sidebar' : 'inline';
+							persistSettings({ machineFileDisplay });
 					}}
 					type="button"
 				>
 					<span id="terminal-file-display-state">
-						{terminalFileDisplay === 'inline' ? $i18n.t('Inline') : $i18n.t('Sidebar')}
+							{machineFileDisplay === 'inline' ? $i18n.t('Inline') : $i18n.t('Sidebar')}
 					</span>
 				</button>
 			</div>
 			<p class={settingDescriptionClass}>
-				{$i18n.t('settings.personal.interface.terminalFileDisplay.description')}
-			</p>
-		</div>
-
-		<div>
-			<div class={settingRowClass}>
-				<label
-					id="show-files-on-terminal-select-label"
-					class={settingLabelClass}
-					for="show-files-on-terminal-select-label-control"
-				>
-					{$i18n.t('settings.personal.interface.showFilesOnTerminalSelect.label')}
-				</label>
-
-				<div class={settingControlClass}>
-					<Switch
-						ariaLabelledbyId="show-files-on-terminal-select-label"
-						tooltip={true}
-						bind:state={showFilesOnTerminalSelect}
-						inherited={isDefaultSetting('showFilesOnTerminalSelect')}
-						on:change={() => {
-							persistSettings({ showFilesOnTerminalSelect });
-						}}
-					/>
-				</div>
-			</div>
-			<p class={settingDescriptionClass}>
-				{$i18n.t('settings.personal.interface.showFilesOnTerminalSelect.description')}
+					{$i18n.t('settings.personal.interface.machineFileDisplay.description')}
 			</p>
 		</div>
 
@@ -1586,23 +1682,23 @@
 					class={settingLabelClass}
 					for="terminal-preview-allow-same-origin-label-control"
 				>
-					{$i18n.t('settings.personal.interface.terminalPreviewAllowSameOrigin.label')}
+						{$i18n.t('settings.personal.interface.machinePreviewAllowSameOrigin.label')}
 				</label>
 
 				<div class={settingControlClass}>
 					<Switch
 						ariaLabelledbyId="terminal-preview-allow-same-origin-label"
 						tooltip={true}
-						bind:state={terminalPreviewAllowSameOrigin}
-						inherited={isDefaultSetting('terminalPreviewAllowSameOrigin')}
+							bind:state={machinePreviewAllowSameOrigin}
+							inherited={isDefaultSetting('machinePreviewAllowSameOrigin')}
 						on:change={() => {
-							persistSettings({ terminalPreviewAllowSameOrigin });
+								persistSettings({ machinePreviewAllowSameOrigin });
 						}}
 					/>
 				</div>
 			</div>
 			<p class={settingDescriptionClass}>
-				{$i18n.t('settings.personal.interface.terminalPreviewAllowSameOrigin.description')}
+					{$i18n.t('settings.personal.interface.machinePreviewAllowSameOrigin.description')}
 			</p>
 		</div>
 	{/if}
@@ -1708,11 +1804,14 @@
 			</p>
 		</div>
 	{/if}
+	</InterfaceSettingsSection>
 
-	<div class={sectionHeadingClass}>
-		{$i18n.t('settings.personal.interface.sections.input.title')}
-	</div>
-
+	<InterfaceSettingsSection
+		title={$i18n.t('settings.personal.interface.sections.input.title')}
+		headingClass={sectionHeadingClass}
+		collapsible={externalSettings}
+		configured={configuredCount('input', settingsValue)}
+	>
 	<div>
 		<div class={settingRowClass}>
 			<label
@@ -1743,6 +1842,33 @@
 			{$i18n.t('settings.personal.interface.enterKeyBehavior.description')}
 		</p>
 	</div>
+
+		<div>
+			<div class={settingRowClass}>
+				<label
+					id="show-input-selections-label"
+					class={settingLabelClass}
+					for="show-input-selections-label-control"
+				>
+					{$i18n.t('settings.personal.interface.showInputSelections.label')}
+				</label>
+
+				<div class={settingControlClass}>
+					<Switch
+						ariaLabelledbyId="show-input-selections-label"
+						tooltip={true}
+						bind:state={showInputSelections}
+						inherited={isDefaultSetting('showInputSelections')}
+						on:change={() => {
+							persistSettings({ showInputSelections });
+						}}
+					/>
+				</div>
+			</div>
+			<p class={settingDescriptionClass}>
+				{$i18n.t('settings.personal.interface.showInputSelections.description')}
+			</p>
+		</div>
 
 	{#if $visibleControls['settings.rich_text_input']}
 		<div>
@@ -1878,11 +2004,15 @@
 			</p>
 		</div>
 	{/if}
+	</InterfaceSettingsSection>
 
-	<div class={sectionHeadingClass}>
-		{$i18n.t('settings.personal.interface.sections.artifacts.title')}
-	</div>
-
+	{#if ['settings.detect_artifacts', 'settings.iframe_sandbox_allow_scripts', 'settings.iframe_sandbox_allow_same_origin', 'settings.iframe_sandbox_allow_forms', 'settings.iframe_sandbox_allow_downloads'].some((id) => $visibleControls[id])}
+		<InterfaceSettingsSection
+			title={$i18n.t('settings.personal.interface.sections.artifacts.title')}
+			headingClass={sectionHeadingClass}
+			collapsible={externalSettings}
+			configured={configuredCount('artifacts', settingsValue)}
+		>
 	{#if $visibleControls['settings.detect_artifacts']}
 		<div>
 			<div class={settingRowClass}>
@@ -2027,12 +2157,16 @@
 			</p>
 		</div>
 	{/if}
+		</InterfaceSettingsSection>
+	{/if}
 
 	{#if canUseCalls({ user: $user, config: $config })}
-		<div class={sectionHeadingClass}>
-			{$i18n.t('settings.personal.interface.sections.voice.title')}
-		</div>
-
+		<InterfaceSettingsSection
+			title={$i18n.t('settings.personal.interface.sections.voice.title')}
+			headingClass={sectionHeadingClass}
+			collapsible={externalSettings}
+			configured={configuredCount('voice', settingsValue)}
+		>
 		<div>
 			<div class={settingRowClass}>
 				<label
@@ -2062,7 +2196,11 @@
 
 		<div>
 			<div class={settingRowClass}>
-				<label id="display-emoji-label" class={settingLabelClass} for="display-emoji-label-control">
+					<label
+						id="display-emoji-label"
+						class={settingLabelClass}
+						for="display-emoji-label-control"
+					>
 					{$i18n.t('settings.personal.interface.displayEmojiInCall.label')}
 				</label>
 
@@ -2082,12 +2220,15 @@
 				{$i18n.t('settings.personal.interface.displayEmojiInCall.description')}
 			</p>
 		</div>
+		</InterfaceSettingsSection>
 	{/if}
 
-	<div class={sectionHeadingClass}>
-		{$i18n.t('settings.personal.interface.sections.file.title')}
-	</div>
-
+	<InterfaceSettingsSection
+		title={$i18n.t('settings.personal.interface.sections.file.title')}
+		headingClass={sectionHeadingClass}
+		collapsible={externalSettings}
+		configured={configuredCount('file', settingsValue)}
+	>
 	<div>
 		<div class={settingRowClass}>
 			<label
@@ -2109,9 +2250,7 @@
 				type="button"
 			>
 				<span id="default-upload-mode-state">
-					{defaultUploadContext === 'full'
-						? $i18n.t('Using Entire Document')
-						: $i18n.t('Using Focused Retrieval')}
+						{defaultUploadContext === 'full' ? $i18n.t('Full text') : $i18n.t('Relevant passages')}
 				</span>
 			</button>
 		</div>
@@ -2190,4 +2329,5 @@
 			</p>
 		</div>
 	{/if}
+	</InterfaceSettingsSection>
 </div>
