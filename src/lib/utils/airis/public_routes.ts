@@ -1,3 +1,5 @@
+import { isIntentPagePath } from './intent_pages';
+
 const PUBLIC_MARKETING_ROUTES = new Set([
 	'/welcome',
 	'/unsubscribe',
@@ -17,5 +19,6 @@ const PUBLIC_MARKETING_ROUTES = new Set([
  */
 export const isPublicMarketingRoute = (pathname: string): boolean =>
 	PUBLIC_MARKETING_ROUTES.has(pathname) ||
+	isIntentPagePath(pathname) ||
 	pathname === '/documents' ||
 	pathname.startsWith('/documents/');

@@ -9,6 +9,7 @@
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import { trackEvent } from '$lib/utils/analytics';
 	import FooterLinks from './FooterLinks.svelte';
+	import IntentPageLinks from './IntentPageLinks.svelte';
 	import { buildSignupUrl, openCta, openPreset } from './welcomeNavigation';
 
 	export let leadMagnetConfig: PublicLeadMagnetConfig | null = null;
@@ -569,6 +570,8 @@
 			</div>
 		</div>
 	</section>
+
+	<IntentPageLinks />
 
 	<section class="final-cta" aria-labelledby="final-cta-title" use:reveal>
 		<div class="shell">

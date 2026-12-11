@@ -4,6 +4,12 @@ Allow: /welcome
 Allow: /guide
 Allow: /features
 Allow: /pricing
+Allow: /claude
+Allow: /chatgpt
+Allow: /gemini
+Allow: /neyroseti
+Allow: /ai-dlya-tekstov
+Allow: /ai-dlya-koda
 Allow: /prices
 Allow: /about
 Allow: /contact
