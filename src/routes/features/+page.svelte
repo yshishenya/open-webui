@@ -8,7 +8,6 @@
 	import type { FeaturePreset } from '$lib/data/features';
 	import { openCta, openPreset } from '$lib/components/landing/welcomeNavigation';
 	import { trackEvent } from '$lib/utils/analytics';
-	import { snapshotRateCard } from '$lib/utils/airis/public_pricing_snapshot';
 
 	const heroImage = '/landing/airis-hero.webp';
 
@@ -34,20 +33,18 @@
 		'stt_transcribe'
 	];
 
-	// Start from the build-time snapshot so the prerendered HTML names real models;
-	// live data replaces it after mount.
-	let rateCard: PublicRateCardResponse | null = snapshotRateCard();
-	let loadingModels = false;
+	let rateCard: PublicRateCardResponse | null = null;
+	let loadingModels = true;
 	let modelsError = false;
 	let selectedFilter: TaskFilter = 'all';
 
 	onMount(async () => {
 		try {
-			rateCard = (await getPublicRateCards()) ?? rateCard;
+			rateCard = await getPublicRateCards();
 			modelsError = !rateCard;
 		} catch (error) {
 			console.error('Failed to load public feature capabilities:', error);
-			modelsError = !rateCard;
+			modelsError = true;
 		} finally {
 			loadingModels = false;
 		}

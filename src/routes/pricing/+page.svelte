@@ -22,20 +22,13 @@
 	} from '$lib/apis/billing';
 	import type { PricingEstimatorConfig } from '$lib/components/pricing/Estimator.svelte';
 	import type { FaqItem } from '$lib/components/pricing/FaqAccordion.svelte';
-	import {
-		snapshotLeadMagnetConfig,
-		snapshotPricingConfig,
-		snapshotRateCard
-	} from '$lib/utils/airis/public_pricing_snapshot';
 
 	const estimatorConfig = pricingEstimatorConfig as PricingEstimatorConfig;
 
-	// Start from the build-time snapshot so the prerendered HTML carries real rates,
-	// top-up amounts and free limits; live data replaces it after mount.
-	let rateCard: PublicRateCardResponse | null = snapshotRateCard();
-	let leadMagnetConfig: PublicLeadMagnetConfig | null = snapshotLeadMagnetConfig();
-	let pricingConfig: PublicPricingConfig | null = snapshotPricingConfig();
-	let loadingRates = false;
+	let rateCard: PublicRateCardResponse | null = null;
+	let leadMagnetConfig: PublicLeadMagnetConfig | null = null;
+	let pricingConfig: PublicPricingConfig | null = null;
+	let loadingRates = true;
 	let ratesError: string | null = null;
 
 	const formatNumber = (value: number): string => {
@@ -135,6 +128,7 @@
 	};
 
 	onMount(async () => {
+		loadingRates = true;
 		ratesError = null;
 		try {
 			const [rateCardResult, leadMagnetResult, pricingConfigResult] = await Promise.all([
@@ -142,18 +136,15 @@
 				getPublicLeadMagnetConfig(),
 				getPublicPricingConfig()
 			]);
-			// A failed request keeps the snapshot instead of blanking the page.
-			rateCard = rateCardResult ?? rateCard;
-			leadMagnetConfig = leadMagnetResult ?? leadMagnetConfig;
-			pricingConfig = pricingConfigResult ?? pricingConfig;
-			if (!rateCard) {
+			rateCard = rateCardResult;
+			leadMagnetConfig = leadMagnetResult;
+			pricingConfig = pricingConfigResult;
+			if (!rateCardResult) {
 				ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
 			}
 		} catch (error) {
 			console.error('Failed to load pricing data:', error);
-			if (!rateCard) {
-				ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
-			}
+			ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
 		} finally {
 			loadingRates = false;
 		}
@@ -311,7 +302,7 @@
 					<div class="space-y-2">
 						{#if hasTopupAmounts}
 							<TopUpAmountsInline amountsRub={topupAmounts} variant="inline" trackId="hero" />
-						{:else}
+						{:else if !loadingRates}
 							<div class="text-xs text-gray-500">Суммы пополнения временно недоступны.</div>
 						{/if}
 						{#if !$user}
@@ -395,7 +386,7 @@
 						</div>
 					{/each}
 				</div>
-			{:else}
+			{:else if !loadingRates}
 				<p class="mt-6 text-sm text-gray-500">
 					Бесплатные функции сейчас недоступны. Актуальные возможности показаны в каталоге моделей.
 				</p>
@@ -468,7 +459,11 @@
 		<div class="mx-auto max-w-[1200px] px-4">
 			<SectionHeader id="faq" title="Часто задаваемые вопросы" />
 			<div class="mt-8 max-w-3xl">
-				<FaqAccordion items={faqItems} topUpAmounts={topupAmounts} />
+				<FaqAccordion
+					items={faqItems}
+					topUpAmounts={topupAmounts}
+					topUpAmountsLoading={loadingRates}
+				/>
 			</div>
 		</div>
 	</section>

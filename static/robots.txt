@@ -14,5 +14,6 @@ Allow: /documents/
 Allow: /landing/
 Allow: /static/
 Allow: /_app/
+Allow: /api/v1/billing/public/
 
 Sitemap: https://chat.airis.you/sitemap.xml

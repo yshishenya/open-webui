@@ -67,4 +67,12 @@ describe('public SEO files', () => {
 			expect(allowed, `${privatePath} must not be allowed`).toBe(false);
 		}
 	});
+
+	// Pages load prices from the database through this public endpoint; crawlers
+	// that run JavaScript need it to see them. Nothing else under /api is open.
+	it('opens only the public pricing API to crawlers', () => {
+		expect(allowRules.filter((rule) => rule.startsWith('/api'))).toEqual([
+			'/api/v1/billing/public/'
+		]);
+	});
 });
