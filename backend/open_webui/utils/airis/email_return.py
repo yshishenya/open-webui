@@ -69,6 +69,7 @@ class ReturnCampaign:
     key: str = ''
     registered_before: int = 0
     holdout_percent: int = 15
+    send_at: int = 0
 
     @classmethod
     def from_env(cls) -> 'ReturnCampaign':
@@ -78,6 +79,7 @@ class ReturnCampaign:
             key=key if KEY_PATTERN.fullmatch(key) else '',
             registered_before=_int_env('AIRIS_EMAIL_RETURN_REGISTERED_BEFORE', 0),
             holdout_percent=min(max(_int_env('AIRIS_EMAIL_RETURN_HOLDOUT_PERCENT', 15), 0), 50),
+            send_at=max(_int_env('AIRIS_EMAIL_RETURN_SEND_AT', 0), 0),
         )
 
     @property
@@ -167,7 +169,11 @@ async def reconcile_return_news(
         if config.dry_run:
             count += 1
             continue
-        job_id = await enqueue_email(session, user.id, 'return_news', campaign.key, now, now + RETURN_WINDOW_DAYS * DAY)
+        # A start time lets the whole audience be planned and checked before the first email leaves.
+        due_at = max(now, campaign.send_at)
+        job_id = await enqueue_email(
+            session, user.id, 'return_news', campaign.key, due_at, due_at + RETURN_WINDOW_DAYS * DAY
+        )
         if job_id is None:
             continue
         count += 1

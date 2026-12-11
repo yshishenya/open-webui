@@ -757,3 +757,25 @@ async def test_pilot_run_ignores_recent_activity(
     assert await decide(database, 'recent') == scenarios.ScenarioDecision('activation')
     monkeypatch.setenv('AIRIS_EMAIL_PILOT_ONLY', 'true')
     assert await decide(database, 'recent') == scenarios.ScenarioDecision()
+
+
+@pytest.mark.asyncio
+async def test_start_time_plans_rows_now_but_keeps_them_unclaimed_until_then(
+    database: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    enable(monkeypatch)
+    now = int(time.time())
+    start = now + 12 * 3600
+    monkeypatch.setenv('AIRIS_EMAIL_RETURN_SEND_AT', str(start))
+    await add_user(database, 'u')
+    assert await scenarios.reconcile_email_candidates(queue_config()) == 1
+    row = (await return_rows(database))['u']
+    assert (row.status, row.due_at, row.expires_at) == ('pending', start, start + 14 * DAY)
+    assert await journal.claim_email(start - 1) is None
+    assert (await journal.claim_email(start)).user_id == 'u'
+
+
+@pytest.mark.parametrize(('raw', 'expected'), [('', 0), ('0', 0), ('-5', 0), ('soon', 0), ('1800000000', 1800000000)])
+def test_start_time_setting(monkeypatch: pytest.MonkeyPatch, raw: str, expected: int) -> None:
+    monkeypatch.setenv('AIRIS_EMAIL_RETURN_SEND_AT', raw)
+    assert ret.ReturnCampaign.from_env().send_at == expected
