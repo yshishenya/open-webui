@@ -4,6 +4,7 @@
 	import { getPublicRateCards } from '$lib/apis/billing';
 	import type { PublicRateCardResponse } from '$lib/apis/billing';
 	import { PublicPageLayout } from '$lib/components/landing';
+	import IntentPageLinks from '$lib/components/landing/IntentPageLinks.svelte';
 	import { featurePresets } from '$lib/data/features';
 	import type { FeaturePreset } from '$lib/data/features';
 	import { openCta, openPreset } from '$lib/components/landing/welcomeNavigation';
@@ -257,6 +258,8 @@
 			</p>
 		</div>
 	</section>
+
+	<IntentPageLinks />
 
 	<section id="faq" class="airis-public-section airis-public-section-muted">
 		<div class="container mx-auto px-4">
