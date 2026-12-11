@@ -14,6 +14,7 @@
 
 	export let items: FaqItem[] = [];
 	export let topUpAmounts: number[] = [];
+	export let topUpAmountsLoading: boolean = false;
 
 	const handleToggle = (event: Event, questionId: string): void => {
 		const target = event.currentTarget;
@@ -47,7 +48,7 @@
 				{#if item.includeTopups}
 					{#if topUpAmounts.length}
 						<TopUpAmountsInline amountsRub={topUpAmounts} variant="block" />
-					{:else}
+					{:else if !topUpAmountsLoading}
 						<p class="text-xs text-gray-500">Суммы пополнения временно недоступны.</p>
 					{/if}
 				{/if}
