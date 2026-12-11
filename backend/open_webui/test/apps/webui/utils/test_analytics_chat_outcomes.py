@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from open_webui.internal.db import Base
+from open_webui.models import chat_messages
 from open_webui.models import task_success as task_success_model
 from open_webui.models.analytics import (
     AnalyticsBinding,
@@ -16,6 +18,7 @@ from open_webui.models.analytics import (
     AnalyticsEvent,
     AnalyticsIdentity,
 )
+from open_webui.models.chats import Chat
 from open_webui.models.users import User
 from open_webui.routers import airis_analytics as router
 from open_webui.utils.airis import analytics as core
@@ -40,21 +43,26 @@ def run_case(monkeypatch: pytest.MonkeyPatch) -> Callable[[RunCase], None]:
                 AnalyticsBinding.__table__,
                 AnalyticsEvent.__table__,
                 AnalyticsDelivery.__table__,
+                Chat.__table__,
+                chat_messages.ChatMessage.__table__,
+                task_success_model.TaskSuccess.__table__,
             ]
             async with engine.begin() as conn:
-                for table in tables:
-                    await conn.run_sync(table.create)
+                await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
             factory = async_sessionmaker(engine, expire_on_commit=False)
             async with factory() as db:
                 db.add(User(id=USER.id, name='Fixture', email='fixture@example.com'))
                 await db.commit()
 
             @asynccontextmanager
-            async def context():
-                async with factory() as db:
+            async def context(db: AsyncSession | None = None):
+                if db is not None:
                     yield db
+                else:
+                    async with factory() as session:
+                        yield session
 
-            for module in (router, core, chat_outcomes):
+            for module in (router, core, chat_outcomes, task_success_model, chat_messages):
                 monkeypatch.setattr(module, 'get_async_db_context', context)
             monkeypatch.setenv('AIRIS_ANALYTICS_ENABLED_AT', '1')
             await test(factory)
@@ -235,5 +243,75 @@ def test_analytics_failure_never_fails_the_success_write(run_case, monkeypatch):
     async def case(factory):
         await grant()
         assert await task_success_model.record_success(USER.id, checkpoint()) is True
+
+    run_case(case)
+
+
+def browser_report(anonymous: uuid.UUID):
+    return router.ingest_event(
+        router.EventForm(
+            anonymous_id=anonymous, event_id=uuid.uuid4(), event_name='first_response_received', has_content=True
+        ),
+        USER,
+    )
+
+
+@pytest.mark.parametrize(
+    'order',
+    [
+        'bs',  # the browser saw the reply first, the server record follows
+        'sb',  # the browser was offline, the server record came first
+        'bbss',
+        'ssbb',
+        'bsbs',
+        'sbsb',
+    ],
+)
+def test_server_and_browser_reports_make_exactly_one_first_response(run_case, order):
+    async def case(factory):
+        anonymous = await grant()
+        for index, step in enumerate(order):
+            if step == 's':
+                await chat_outcomes.record_response_completed(USER.id, checkpoint(f'operation-{index}'))
+            else:
+                await browser_report(anonymous)
+        assert len(await events(factory, 'first_response_received')) == 1
+
+    run_case(case)
+
+
+def test_reply_finished_while_the_browser_was_away_is_reported_by_the_server_once(run_case, monkeypatch):
+    """Closed tab or network switch: the server wrote the reply, the browser never reported it."""
+
+    async def case(factory):
+        await grant()
+        async with factory() as db:
+            db.add(Chat(id='chat', user_id=USER.id, chat={}, created_at=1, updated_at=1))
+            await db.commit()
+        await chat_messages.ChatMessages.upsert_message(
+            'message', 'chat', USER.id, {'role': 'assistant', 'content': 'result'}, success_checkpoint=checkpoint()
+        )
+        real_insert = task_success_model.insert_success
+        monkeypatch.setattr(
+            task_success_model,
+            'insert_success',
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(TimeoutError('database unavailable')),
+        )
+        real_sleep = asyncio.sleep
+
+        async def no_backoff(_delay: float) -> None:
+            await real_sleep(0)
+
+        monkeypatch.setattr(task_success_model.asyncio, 'sleep', no_backoff)
+        # The write is exhausted: nothing is reported yet and the saved checkpoint stays for the sweep.
+        assert not await task_success_model.record_success(USER.id, checkpoint())
+        assert await events(factory, 'first_response_received') == []
+
+        monkeypatch.setattr(task_success_model, 'insert_success', real_insert)
+        assert await task_success_model.reconcile_success() == 1
+        assert await task_success_model.reconcile_success() == 0  # the checkpoint is consumed: nothing to repeat
+        recorded = await events(factory, 'first_response_received')
+        assert len(recorded) == 1
+        assert recorded[0].properties['origin'] == 'server'
 
     run_case(case)
