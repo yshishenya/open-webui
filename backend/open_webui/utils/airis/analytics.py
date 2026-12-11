@@ -36,6 +36,10 @@ LIFETIME_EVENTS = {
     'first_response_received',
     'first_payment_confirmed',
 }
+# A Metrica conversion cannot be linked without a ClientID. The browser may still
+# supply it through /context, so wait this long, then end the delivery visibly.
+METRICA_CLIENT_ID_GRACE_SECONDS = 7 * 24 * 3600
+METRICA_CLIENT_ID_RETRY_SECONDS = 900
 METRICA_GOALS = {
     'signup_completed': 'lead_signup_completed',
     'payment_created': 'billing_topup_payment_created',
@@ -241,7 +245,12 @@ async def deliver_metrica(
 ) -> None:
     delivery_id = delivery.id
     if not identity.client_id:
-        delivery.available_at = int(time.time()) + 180
+        now = int(time.time())
+        if delivery.state == 'pending' and now - event.occurred_at >= METRICA_CLIENT_ID_GRACE_SECONDS:
+            # Terminal and reportable: a measurement gap, not an eternal retry.
+            delivery.state = 'no_client_id'
+        else:
+            delivery.available_at = now + METRICA_CLIENT_ID_RETRY_SECONDS
         await db.commit()
         return
     counter = os.environ['AIRIS_METRICA_COUNTER_ID']

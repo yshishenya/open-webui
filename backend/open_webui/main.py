@@ -1851,6 +1851,11 @@ async def _chat_completion(  # noqa: C901
                 if error_detail is not None:
                     ws_error = ws_error or {'content': error_detail}
                     log.error('Error processing chat payload: %s', error_detail)
+                    from open_webui.utils.airis.analytics_chat import safely_record_chat_failure
+
+                    await safely_record_chat_failure(
+                        user.id, metadata, ws_error, error_detail == ERROR_MESSAGES.MODEL_CONNECTION_CLOSED
+                    )
                     if metadata.get('chat_id') and metadata.get('message_id'):
                         if is_saved_chat_id(metadata['chat_id']):
                             try:

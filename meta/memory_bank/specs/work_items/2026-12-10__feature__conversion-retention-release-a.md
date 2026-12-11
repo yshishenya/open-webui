@@ -1,0 +1,107 @@
+# Рост конверсии. Выпуск A: измерение
+
+## Meta
+
+- Type: feature
+- Status: active
+- Owner: Claude (перенос сессии Codex 01a259af)
+- Branch: codex/feature/conversion-retention-20261210
+- SDD Spec (JSON, required for non-trivial): meta/sdd/specs/pending/conversion-retention-abc-20261-2026-12-10-1304.json
+- Created: 2026-12-10
+- Updated: 2026-12-11
+
+## Context
+
+План: `meta/memory_bank/specs/work_items/2026-12-10__plan__conversion-retention-growth.md` (этап 0, выпуск A).
+Метрика показывает 0 достижений цели первой оплаты, хотя в базе есть подтверждённые зачисления.
+Данные прода (только чтение, без персональных данных): все доставки в Метрику в статусе `pending` относятся к
+пользователям без `client_id`: `first_payment_confirmed` 1/1, `payment_confirmed` 1/1, `payment_created` 2/2,
+`signup_completed` 7/7. `deliver_metrica` откладывал такие доставки на 180 с бесконечно: без терминального статуса
+и без видимости в отчёте.
+
+## Goal / Acceptance Criteria
+
+- [x] Доставка в Метрику без `client_id` получает терминальный статус `no_client_id` после окна ожидания (7 суток).
+- [x] В окне ожидания доставка остаётся `pending`, с интервалом 900 с, без обращений к Метрике.
+- [x] Статус виден в существующем отчёте воронки (группировка `destination/state`), миграция не нужна.
+- [x] Серверные исходы ответа: `first_response_received` (из серверного чекпоинта успеха, `origin=server`),
+      `request_blocked` (код причины биллинга) и `response_failed` (`error` | `connection_closed`). Идемпотентны по операции,
+      только при согласии, без текста запроса, ответа и ошибок.
+- [ ] Серверные события «запрос принят / поставлен в обработку / ответ начат / показан клиенту». `first_prompt_submitted`
+      по-прежнему отправляет клиент (`Chat.svelte`) и срабатывает также для запросов, которые затем блокируются по балансу.
+- [ ] Сверка Метрики с ledger одним отчётом (payment_confirmed / wallet_credited / цель Метрики).
+- [ ] Маркировка бесплатной модели (два ID под названием GPT 6 Luna).
+- [ ] Восстановление ответа после разрыва соединения без дубля `first_response_received`.
+
+## Non-goals
+
+- Эксперименты выпусков B, C, D.
+- Изменение тарифов, пакетов пополнения и правил доступа к моделям.
+- Повторная отправка исторических событий в Метрику.
+
+## Scope (what changes)
+
+- Backend:
+  - `utils/airis/analytics.py`: константы и ветка без `client_id` в `deliver_metrica`.
+  - `utils/airis/analytics_chat.py` (новый): `record_response_completed`, `record_chat_failure`, `classify_failure`.
+  - `models/task_success.py`: хук после `insert_success` в `record_success` и в `reconcile_success`.
+  - `main.py`: хук в блоке `finally` обработки ошибок чата.
+- Frontend: N/A на этом шаге.
+- Config/Env: N/A.
+- Data model / migrations: N/A (`airis_analytics_delivery.state` это `Text` без CHECK).
+
+## Implementation Notes
+
+- Тесты: `backend/open_webui/test/apps/webui/utils/test_analytics_core.py::test_metrica_without_client_id_waits_then_ends_visibly`.
+- Граничный случай: `client_id` может прийти позже через `/context`, поэтому окно ожидания 7 суток. Возобновление уже
+  закрытых `no_client_id` не реализовано.
+- Известные ограничения: ответ с HTTP-кодом >= 400, пришедший не исключением (путь `get_response_error_detail`),
+  классифицируется как `response_failed/error`, а не `request_blocked`.
+- Не связано с этим шагом, но замечено: в PostHog 59 доставок в статусе `failed` (12 попыток). Причина не исследована.
+
+## Upstream impact
+
+- Upstream-owned files touched: `backend/open_webui/main.py` (+5 строк).
+- Why unavoidable: все ошибки чата, включая 402, сходятся только в этом `finally`. Другого общего места нет.
+- Minimization strategy: один вызов `safely_record_chat_failure(...)` с ленивым импортом; вся логика в fork-owned
+  `analytics_chat.py`. Запись не может уронить чат: таймаут 3 с и перехват всех исключений, кроме отмены.
+- Не тронуто: black хотел бы переформатировать два чужих фрагмента `main.py` (~1528, ~1990), они не мои, оставлены.
+
+## Verification
+
+Compose на хосте AIris не использовался: `container_name: airis` и `airis-postgres` совпадают с боевыми контейнерами.
+Тесты запускались в одноразовом контейнере из уже загруженного образа, без сети и без прод-переменных,
+код worktree смонтирован только для чтения (`/tmp/airis_pytest.sh` на хосте).
+
+- До правок: `test_analytics_core.py` + `test_analytics_payments.py` = 29 passed.
+- Связанные наборы (аналитика, отчёты воронки, task_success, task_error_payload, onboarding, chat_dispatch_replay,
+  chat_sparse_save, data_retention): 207 passed, 2 skipped.
+- Новые: 2 теста в `test_analytics_core.py`, 15 в `test_analytics_chat_outcomes.py`.
+- Мутационная проверка: снятие хука в `record_success`, не-идемпотентный ключ, утечка текста ошибки в свойства и снятие
+  предпроверки без блокировки: каждая мутация роняет хотя бы один тест.
+- `black --check` чист для моих файлов. `ruff` в образе отсутствует, не запускался.
+- Хук в `main.py` юнит-тестом не покрыт (огромный обработчик): проверена только компиляция. Нужна проверка на стенде:
+  тестовый пользователь без баланса -> одно событие `request_blocked` в PostHog.
+- Полный backend набор и frontend проверки не выполнялись.
+
+## Task Entry (for branch_updates/current_tasks)
+
+- [ ] **[CONV-A]** Выпуск A: измерение конверсии
+  - Spec: `meta/memory_bank/specs/work_items/2026-12-10__feature__conversion-retention-release-a.md`
+  - Owner: Claude (перенос сессии Codex 01a259af)
+  - Branch: `codex/feature/conversion-retention-20261210`
+  - Started: 2026-12-11
+  - Summary: Метрика больше не держит доставки без client_id вечно в pending: терминальный статус no_client_id.
+  - Tests: 38 passed (analytics core/payments/funnel reports), black чистый.
+  - Risks: исторические pending станут no_client_id при первом проходе диспетчера, это ожидаемо.
+
+## Risks / Rollback
+
+- Risks: доставка, закрытая как `no_client_id`, не возобновится, если `client_id` придёт после окна.
+- Rollback plan: откат коммита. Строки со статусом `no_client_id` вручную вернуть в `pending`.
+
+## Completion Checklist
+
+- [ ] Остальные пункты выпуска A выполнены
+- [ ] SDD: `meta/tools/sdd check-complete <spec_id> --json`, затем `complete-spec`
+- [ ] Запись branch update переведена в Done

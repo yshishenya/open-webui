@@ -304,6 +304,54 @@ def test_metrica_ambiguous_upload_never_blindly_repeats(run_case, monkeypatch):
     run_case(case)
 
 
+@pytest.mark.parametrize(
+    ('age_seconds', 'expected_state'),
+    [
+        (core.METRICA_CLIENT_ID_GRACE_SECONDS - 3600, 'pending'),
+        (core.METRICA_CLIENT_ID_GRACE_SECONDS, 'no_client_id'),
+    ],
+)
+def test_metrica_without_client_id_waits_then_ends_visibly(run_case, monkeypatch, age_seconds, expected_state):
+    monkeypatch.delenv('AIRIS_POSTHOG_KEY', raising=False)
+    monkeypatch.setenv('AIRIS_METRICA_OAUTH_TOKEN', 'test-token')
+    monkeypatch.setenv('AIRIS_METRICA_COUNTER_ID', '1234')
+
+    async def case(factory):
+        user = SimpleNamespace(id='financial-account', created_at=1)
+        await router.set_context(router.ContextForm(consent='granted', anonymous_id=uuid.uuid4()), user)
+        assert await core.record_account_event(
+            user.id, 'first_payment_confirmed', 'first_payment_confirmed', {'amount_kopeks': 50000}, int(time.time())
+        )
+        now = int(time.time())
+        async with factory() as db:
+            event = (await db.execute(select(AnalyticsEvent))).scalar_one()
+            event.occurred_at = now - age_seconds
+            # Consent must precede the event, or delivery is suppressed instead.
+            (await db.execute(select(AnalyticsIdentity))).scalar_one().granted_at = now - age_seconds - 10
+            delivery_id = (await db.execute(select(AnalyticsDelivery.id))).scalar_one()
+            await db.commit()
+        requests = []
+
+        def handler(request):
+            requests.append(request.method)
+            return httpx.Response(500)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await core.deliver_one(delivery_id, client)
+        assert requests == []  # no ClientID: Metrica is never contacted
+        async with factory() as db:
+            delivery = await db.get(AnalyticsDelivery, delivery_id)
+            assert delivery.state == expected_state
+            assert delivery.attempts == 0
+            if expected_state == 'pending':
+                assert delivery.available_at >= now + core.METRICA_CLIENT_ID_RETRY_SECONDS - 5
+            else:
+                # Terminal: the dispatcher selects only pending/uploaded/uncertain jobs.
+                assert delivery.state not in {'pending', 'uploaded', 'uncertain'}
+
+    run_case(case)
+
+
 @pytest.mark.parametrize('state', ['uploaded', 'uncertain'])
 @pytest.mark.parametrize('status', [401, 404, 429])
 def test_metrica_status_errors_never_restart_upload(
