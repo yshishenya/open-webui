@@ -103,6 +103,8 @@ EventName = Literal[
     'billing_wallet_view',
     'billing_wallet_topup_package_click',
     'billing_wallet_topup_custom_submit',
+    'billing_paywall_topup_click',
+    'billing_paywall_free_click',
     'first_prompt_submitted',
     'first_response_received',
 ]

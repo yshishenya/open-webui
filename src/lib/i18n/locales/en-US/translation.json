@@ -6106,5 +6106,15 @@
 	"Topup amount must be positive": "Topup amount must be positive",
 	"Invalid topup amount": "Invalid topup amount",
 	"Wallet not found": "Wallet not found",
-	"Invalid return_url": "Invalid return_url"
+	"Invalid return_url": "Invalid return_url",
+	"Not enough money on your balance": "Not enough money on your balance",
+	"Free limit is over": "Free limit is over",
+	"This model is paid. Top up your balance or continue for free: {{model}} will answer.": "This model is paid. Top up your balance or continue for free: {{model}} will answer.",
+	"This model is paid, and the free limit is over. Top up your balance to continue.": "This model is paid, and the free limit is over. Top up your balance to continue.",
+	"This model is paid. Top up your balance to continue.": "This model is paid. Top up your balance to continue.",
+	"To continue, top up your balance.": "To continue, top up your balance.",
+	"Free limit renews {{time}}.": "Free limit renews {{time}}.",
+	"Needed: up to {{required}}. On balance: {{available}}.": "Needed: up to {{required}}. On balance: {{available}}.",
+	"Only the cost of the reply is charged. Top-ups stay on your balance.": "Only the cost of the reply is charged. Top-ups stay on your balance.",
+	"Continue for free": "Continue for free"
 }

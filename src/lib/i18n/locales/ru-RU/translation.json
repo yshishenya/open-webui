@@ -5718,8 +5718,8 @@
 	"Failed to change plan": "Не удалось изменить план",
 	"Failed to load subscription": "Не удалось загрузить подписку",
 	"Failed to load user groups": "Не удалось загрузить группы пользователя",
-	"Free access eligible": "Участвует в бесплатном доступе",
-	"Free access is subject to remaining quota. Otherwise this request uses your wallet.": "Бесплатный доступ действует в пределах оставшегося лимита. Иначе запрос оплачивается из кошелька.",
+	"Free access eligible": "Бесплатно",
+	"Free access is subject to remaining quota. Otherwise this request uses your wallet.": "Бесплатно, пока не закончится лимит. Дальше оплата с баланса.",
 	"Free allowance remaining": "Остаток бесплатного лимита",
 	"Free allowance. Charged: {{amount}}": "Бесплатный лимит. Списано: {{amount}}",
 	"Charged: {{amount}}": "Списано: {{amount}}",
@@ -6686,5 +6686,15 @@
 	"Topup amount must be positive": "Сумма пополнения должна быть больше нуля",
 	"Invalid topup amount": "Недопустимая сумма пополнения",
 	"Wallet not found": "Кошелёк не найден",
-	"Invalid return_url": "Некорректный адрес возврата после оплаты"
+	"Invalid return_url": "Некорректный адрес возврата после оплаты",
+	"Not enough money on your balance": "Не хватает денег на балансе",
+	"Free limit is over": "Бесплатный лимит закончился",
+	"This model is paid. Top up your balance or continue for free: {{model}} will answer.": "Эта модель платная. Пополните баланс или продолжите бесплатно: ответит {{model}}.",
+	"This model is paid, and the free limit is over. Top up your balance to continue.": "Эта модель платная, а бесплатный лимит закончился. Пополните баланс, чтобы продолжить.",
+	"This model is paid. Top up your balance to continue.": "Эта модель платная. Пополните баланс, чтобы продолжить.",
+	"To continue, top up your balance.": "Чтобы продолжить, пополните баланс.",
+	"Free limit renews {{time}}.": "Бесплатный лимит обновится {{time}}.",
+	"Needed: up to {{required}}. On balance: {{available}}.": "Нужно: до {{required}}. На балансе: {{available}}.",
+	"Only the cost of the reply is charged. Top-ups stay on your balance.": "Спишется только стоимость ответа. Пополнение остаётся на вашем балансе.",
+	"Continue for free": "Продолжить бесплатно"
 }

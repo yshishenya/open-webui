@@ -19,6 +19,7 @@
 		type BillingBlockedDetail
 	} from '$lib/utils/airis/billing_block';
 	import { parseWsBillingBlockedDetail } from '$lib/utils/airis/ws_billing_block';
+	import { isFreeAccessModel, paywallInlineMessageKey } from '$lib/utils/airis/paywall_choice';
 	import type { GoogleDriveFile } from '$lib/utils/google-drive-picker';
 	import { getChatDispatch } from '$lib/apis/airis/chat_dispatch';
 	import {
@@ -341,6 +342,8 @@
 	let billingBlockedOpen = false;
 	let billingReservations: Record<string, ReservationNotice> = {};
 	let billingBlockedDetail: BillingBlockedDetail | null = null;
+	let billingBlockedModelId: string | null = null;
+	let billingBlockedMessageId: string | null = null;
 	$: if (!billingBlockedOpen && billingBlockedDetail) {
 		billingBlockedDetail = null;
 	}
@@ -2522,11 +2525,13 @@
 					const billingBlocked = parseWsBillingBlockedDetail(data?.error);
 					if (billingBlocked) {
 						billingBlockedDetail = billingBlocked;
+						billingBlockedModelId = message.selectedModelId ?? message.model ?? null;
+						billingBlockedMessageId = message.id;
 						billingBlockedOpen = true;
 
 						const inlineMessage =
 							billingBlocked.error === 'insufficient_funds'
-								? $i18n.t('Top up to continue this reply')
+								? $i18n.t(paywallInlineMessageKey(billingBlockedModelId, $models ?? []))
 								: billingBlocked.error === 'daily_cap_exceeded'
 									? $i18n.t('Daily cap reached')
 									: $i18n.t('Max reply cost limit reached');
@@ -3731,8 +3736,14 @@
 					selectedModels.length === 0 ||
 					(selectedModels.length === 1 && selectedModels[0] === '')
 				) {
-					// Only fall back to first available model if default models didn't resolve
-					selectedModels = [availableModels?.at(0) ?? ''];
+					// Only fall back if default models didn't resolve: prefer the free model, then the first one
+					selectedModels = [
+						availableModels.find((id) =>
+							isFreeAccessModel(($models ?? []).find((model) => model.id === id))
+						) ??
+							availableModels?.at(0) ??
+							''
+					];
 				}
 			} else {
 				selectedModels = [''];
@@ -6073,11 +6084,13 @@
 			const billingBlocked = parseWsBillingBlockedDetail(detail);
 			if (billingBlocked) {
 				billingBlockedDetail = billingBlocked;
+				billingBlockedModelId = responseMessage.model ?? null;
+				billingBlockedMessageId = responseMessageId;
 				billingBlockedOpen = true;
 
 				const inlineMessage =
 					billingBlocked.error === 'insufficient_funds'
-						? $i18n.t('Top up to continue this reply')
+						? $i18n.t(paywallInlineMessageKey(billingBlockedModelId, $models ?? []))
 						: billingBlocked.error === 'daily_cap_exceeded'
 							? $i18n.t('Daily cap reached')
 							: $i18n.t('Max reply cost limit reached');
@@ -6357,6 +6370,16 @@
 		}
 
 		await sendMessage(history, userMessageId);
+	};
+
+	// "Continue for free" in the not-enough-money window: the same question, answered by the free model.
+	const continueWithFreeModel = async (modelId: string): Promise<void> => {
+		const message = billingBlockedMessageId ? history.messages[billingBlockedMessageId] : undefined;
+		if (!message) return;
+		atSelectedModel = undefined;
+		selectedModels = [modelId];
+		await tick();
+		await regenerateResponse(message);
 	};
 
 	const regenerateResponse = async (message: ChatHistoryMessage, suggestionPrompt: string | null = null) => {
@@ -7055,6 +7078,9 @@
 <BillingBlockedModal
 	bind:open={billingBlockedOpen}
 	detail={billingBlockedDetail}
+	models={$models ?? []}
+	blockedModelId={billingBlockedModelId}
+	onContinueFree={continueWithFreeModel}
 	returnTo={chatIdProp || $chatId ? `/c/${chatIdProp || $chatId}` : null}
 />
 
