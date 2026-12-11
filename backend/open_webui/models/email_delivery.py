@@ -31,7 +31,17 @@ from sqlalchemy.dialects.sqlite import Insert as SqliteInsert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-EmailType = Literal['welcome', 'activation_24h', 'paid_value_72h', 'payment_help_72h', 'feedback_14d', 'topup_credited']
+EmailType = Literal[
+    'welcome',
+    'activation_24h',
+    'paid_value_72h',
+    'payment_help_72h',
+    'feedback_14d',
+    'topup_credited',
+    'return_news',
+]
+# Reports and observation cover the original scenarios; the one-off return mail is outside observation scopes.
+OBSERVED_EMAIL_TYPES: tuple[str, ...] = tuple(kind for kind in get_args(EmailType) if kind != 'return_news')
 LEASE_SECONDS = 180
 SUBMISSION_WINDOW_SECONDS = 100  # 90-second operation plus SMTP cleanup timeout.
 RETRY_SECONDS = (300, 1800, 7200)
@@ -145,7 +155,9 @@ async def enqueue_email(
             user_id=user_id,
             category='service' if email_type == 'topup_credited' else 'product',
             type=email_type,
-            template_version='credited_v1' if email_type == 'topup_credited' else 'onboarding_v1',
+            template_version={'topup_credited': 'credited_v1', 'return_news': 'return_v1'}.get(
+                email_type, 'onboarding_v1'
+            ),
             scenario_key=scenario_key,
             payment_id=payment_id,
             due_at=due_at,

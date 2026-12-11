@@ -31,6 +31,7 @@ from open_webui.utils.airis.analytics import (
     purge_identity,
 )
 from open_webui.utils.airis.data_retention import ANALYTICS_RETENTION_SECONDS, retained_touch
+from open_webui.utils.airis.email_clicks import record_email_visit
 from open_webui.utils.auth import bearer_security, get_current_user
 from open_webui.utils.rate_limit import RateLimiter
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -163,6 +164,7 @@ async def update_context_fields(
             'occurred_at', 0
         ):
             identity.last_touch = incoming
+    await record_email_visit(db, identity, now)
     if 'device' not in identity.first_touch:
         identity.first_touch = {**identity.first_touch, 'device': form.device}
     if user and 'signup_method' not in identity.first_touch:

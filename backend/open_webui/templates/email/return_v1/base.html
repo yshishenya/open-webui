@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{% block title %}AIRIS{% endblock %}</title>
+	</head>
+	<body
+		style="
+			margin: 0;
+			background: #f7f7fa;
+			color: #20202a;
+			font:
+				16px/1.6 Arial,
+				sans-serif;
+		"
+	>
+		<table role="presentation" style="width: 100%; border-collapse: collapse">
+			<tr>
+				<td style="padding: 24px 12px">
+					<table
+						role="presentation"
+						style="
+							width: 100%;
+							max-width: 600px;
+							margin: auto;
+							background: white;
+							border-collapse: collapse;
+						"
+					>
+						<tr>
+							<td style="padding: 28px">
+								<p style="margin: 0 0 24px; font-weight: bold">AIRIS</p>
+								{% block content %}{% endblock %}
+							</td>
+						</tr>
+					</table>
+				</td>
+			</tr>
+		</table>
+	</body>
+</html>

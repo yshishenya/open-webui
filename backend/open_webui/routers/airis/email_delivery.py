@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from open_webui.internal.db import get_async_db_context
 from open_webui.models.email_delivery import DeliveryView, EmailDelivery, requeue_email
 from open_webui.models.users import UserModel
+from open_webui.utils.airis.email_clicks import EmailClickReport, email_click_report
 from open_webui.utils.airis.onboarding_report import RegistrationReport, registration_report
 from open_webui.utils.auth import get_admin_user
 from pydantic import BaseModel
@@ -67,6 +68,18 @@ async def onboarding_cohorts(
     except (SQLAlchemyError, TimeoutError) as error:
         log.error('Registration report unavailable error_type=%s', type(error).__name__)
         raise HTTPException(503, 'Registration report temporarily unavailable') from error
+
+
+@router.get('/clicks', response_model=EmailClickReport)
+async def email_clicks(response: Response, admin: UserModel = Depends(get_admin_user)) -> EmailClickReport:
+    """How many people each email was sent to and how many of them opened AIRIS from its link."""
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        async with get_async_db_context() as db:
+            return await asyncio.wait_for(email_click_report(db, int(time.time())), timeout=20)
+    except (SQLAlchemyError, TimeoutError) as error:
+        log.error('Email click report unavailable error_type=%s', type(error).__name__)
+        raise HTTPException(503, 'Email click report temporarily unavailable') from error
 
 
 @router.get('', response_model=QueueReport)

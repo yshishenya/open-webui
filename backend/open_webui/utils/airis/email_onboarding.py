@@ -1,11 +1,13 @@
 """First-cycle mail uses the existing public guide and its prepared task."""
 
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from open_webui.models.billing_wallet import Payment
 from open_webui.models.email_delivery import DeliveryView
 from open_webui.models.task_success import TaskSuccess
 from open_webui.models.users import User
+from open_webui.utils.airis.email_return import return_context, safe_greeting
 from open_webui.utils.airis.email_scenarios import credited_condition
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +40,7 @@ def first_email_context(base: str, name: str) -> dict[str, str]:
 async def onboarding_context(session: AsyncSession, user: User, job: DeliveryView, base: str) -> dict[str, str]:
     """Build content from current server facts; never from a return URL or client state."""
     context = first_email_context(base, user.name)
+    context['greeting'] = safe_greeting(user.name)
     context.update(
         history_url='https://chat.airis.you/billing/history?filter=topups',
         pricing_url='https://chat.airis.you/pricing#calculation',
@@ -52,6 +55,9 @@ async def onboarding_context(session: AsyncSession, user: User, job: DeliveryVie
         # Integer minor units avoid floating-point rounding of the credited amount.
         context['amount'] = f'{payment.amount_kopeks // 100},{payment.amount_kopeks % 100:02}'
         context['currency'] = payment.currency
+    elif job.type == 'return_news':
+        # chat_url carries its own campaign UTM; it is not part of the generic UTM list below.
+        context.update(await return_context(session, user, job, int(time.time())))
     elif job.type == 'feedback_14d':
         started = await session.scalar(
             select(TaskSuccess.operation_id)

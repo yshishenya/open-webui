@@ -102,13 +102,15 @@ def test_both_template_formats_escape_html_and_have_one_primary_task() -> None:
     name = '<img src=x onerror=alert(1)>'
     for kind in ['welcome', 'activation_24h']:
         html, text = service.render_template(
-            'onboarding_v1/' + kind, **first_email_context('https://chat.airis.you/', name)
+            'onboarding_v1/' + kind,
+            **{**first_email_context('https://chat.airis.you/', name), 'greeting': f'Здравствуйте, {name}!'},
         )
         assert '<img src=x' not in html and '&lt;img' in html
         assert name in text and 'mailto:support@airis.you' in html
-        assert html.count('https://chat.airis.you/guide#example-letter') == 1
-        assert 'https://chat.airis.you/guide#example-letter' in text
-        assert 'ничего не отправляет автоматически' in text or 'не запускает отправку' in text
+        assert html.count('href="https://chat.airis.you/"') == 1
+        assert 'Открыть AIRIS: https://chat.airis.you/\n' in text
+        assert 'example-letter' not in html + text
+        assert 'автоматически' not in text.lower()
         assert 'пополн' not in text.lower() and 'неогранич' not in text.lower()
 
 
