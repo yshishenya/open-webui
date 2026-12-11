@@ -101,6 +101,9 @@ async def record_success(
     for attempt in range(3):
         try:
             await asyncio.wait_for(insert_success(user_id, checkpoint, message_row_id=message_row_id), timeout=5)
+            from open_webui.utils.airis.analytics_chat import safely_record_response_completed
+
+            await safely_record_response_completed(user_id, checkpoint)
             return True
         except (SQLAlchemyError, TimeoutError) as error:
             log.warning('Foreground success write attempt=%s error_type=%s', attempt + 1, type(error).__name__)
@@ -140,9 +143,12 @@ async def reconcile_success(limit: int = 100) -> int:
                 .limit(min(max(limit, 1), 100))
             )
         ).all()
+    from open_webui.utils.airis.analytics_chat import safely_record_response_completed
+
     for message_id, user_id, proofs in rows:
         for proof in proofs:
             await insert_success(user_id, proof, message_row_id=message_id)
+            await safely_record_response_completed(user_id, proof)
     return len(rows)
 
 

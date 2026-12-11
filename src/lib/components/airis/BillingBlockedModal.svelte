@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { getI18nLocale } from '$lib/utils/airis/i18n_locale';
-	import { getContext } from 'svelte';
+	import { getContext, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import type {
@@ -8,15 +8,30 @@
 		BillingBlockedInsufficientFunds
 	} from '$lib/utils/airis/billing_block';
 	import { buildBillingBalanceHref } from '$lib/utils/airis/billing_block';
-	import { reconcileTopup } from '$lib/apis/billing';
+	import { getLeadMagnetInfo, reconcileTopup } from '$lib/apis/billing';
+	import type { LeadMagnetInfo } from '$lib/apis/billing';
 	import { paymentReturnState, type PaymentReturnState } from '$lib/utils/airis/billing_ui';
+	import {
+		isFreeAccessModel,
+		resolvePaywallChoice,
+		type PaywallChoice,
+		type PaywallModel
+	} from '$lib/utils/airis/paywall_choice';
+	import { trackFunnelEvent } from '$lib/utils/airis/funnelAnalytics';
 
 	const i18n = getContext('i18n');
 
 	export let open = false;
 	export let detail: BillingBlockedDetail | null = null;
 	export let returnTo: string | null = null;
+	/** The chat's models and the one that was refused; used to offer a free alternative. */
+	export let models: PaywallModel[] = [];
+	export let blockedModelId: string | null = null;
+	export let onContinueFree: ((modelId: string) => void) | null = null;
 	let checkingPayment = false;
+	let paywall: PaywallChoice | null = null;
+	let paywallRequest = 0;
+	let primaryButton: HTMLButtonElement | null = null;
 	let checkedPaymentState: PaymentReturnState = 'idle';
 	$: if (!open || detail) checkedPaymentState = 'idle';
 	$: paymentProcessing =
@@ -25,13 +40,87 @@
 			['created', 'pending', 'succeeded', 'unknown', 'failed'].includes(
 				detail.auto_topup_status ?? ''
 			));
+	// A refused free model is known right away, so the title does not change after the limit loads.
+	$: freeModelRefused = isFreeAccessModel(models.find((model) => model.id === blockedModelId));
 	$: dialogTitle = $i18n.t(
 		detail?.error === 'daily_cap_exceeded'
 			? 'Daily cap reached'
 			: detail?.error === 'max_reply_cost_exceeded'
 				? 'Max reply cost limit reached'
-				: 'Insufficient funds'
+				: freeModelRefused
+					? 'Free limit is over'
+					: 'Not enough money on your balance'
 	);
+
+	const loadPaywall = async (): Promise<void> => {
+		const request = ++paywallRequest;
+		paywall = null;
+		let freeInfo: LeadMagnetInfo | null = null;
+		try {
+			freeInfo = await getLeadMagnetInfo(localStorage.token);
+		} catch {
+			freeInfo = null;
+		}
+		if (request !== paywallRequest) return;
+		paywall = resolvePaywallChoice({ blockedModelId, models, freeInfo });
+	};
+
+	const focusPrimaryButton = async (): Promise<void> => {
+		await tick();
+		// The focus trap moves focus on its own timer; ours must run after it.
+		setTimeout(() => primaryButton?.focus(), 0);
+	};
+
+	const syncPaywall = (active: boolean): void => {
+		if (active) {
+			void loadPaywall();
+			void focusPrimaryButton();
+		} else {
+			paywallRequest += 1;
+			paywall = null;
+		}
+	};
+	$: syncPaywall(open && detail?.error === 'insufficient_funds');
+
+	type Translate = (key: string, values?: Record<string, string | null>) => string;
+
+	const withResetDate = (t: Translate, text: string, resetAt: number | null): string =>
+		resetAt ? `${text} ${t('Free limit renews {{time}}.', { time: formatDate(resetAt) })}` : text;
+
+	const buildPaywallText = (t: Translate, choice: PaywallChoice | null): string => {
+		if (!choice) return '';
+		switch (choice.state) {
+			case 'choice':
+				return t(
+					'This model is paid. Top up your balance or continue for free: {{model}} will answer.',
+					{ model: choice.freeModelName }
+				);
+			case 'paid_no_free_limit':
+				return withResetDate(
+					t,
+					t('This model is paid, and the free limit is over. Top up your balance to continue.'),
+					choice.freeResetAt
+				);
+			case 'paid_only':
+				return t('This model is paid. Top up your balance to continue.');
+			case 'free_limit_over':
+				return withResetDate(t, t('To continue, top up your balance.'), choice.freeResetAt);
+		}
+	};
+	$: paywallText = buildPaywallText($i18n.t, paywall);
+
+	const handleTopupClick = (): void => {
+		void trackFunnelEvent('billing_paywall_topup_click');
+		void handleNavigate(topupHref);
+	};
+
+	const continueFree = (): void => {
+		const modelId = paywall?.freeModelId;
+		if (!modelId || !onContinueFree) return;
+		void trackFunnelEvent('billing_paywall_free_click');
+		open = false;
+		onContinueFree(modelId);
+	};
 
 	const checkExistingPayment = async (): Promise<void> => {
 		if (checkingPayment || detail?.error !== 'insufficient_funds') return;
@@ -83,6 +172,10 @@
 		});
 	};
 
+	// The free limit renews on a day, the exact minute would only add noise.
+	const formatDate = (timestamp: number, locale: string = getI18nLocale($i18n)): string =>
+		new Date(timestamp * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'long' });
+
 	const handleNavigate = async (href: string): Promise<void> => {
 		open = false;
 		await goto(href);
@@ -93,10 +186,6 @@
 	$: currency = insufficientFundsDetail?.currency ?? null;
 	$: requiredKopeks = insufficientFundsDetail?.required_kopeks ?? null;
 	$: availableKopeks = insufficientFundsDetail?.available_kopeks ?? null;
-	$: shortfallKopeks =
-		requiredKopeks !== null && availableKopeks !== null
-			? Math.max(requiredKopeks - availableKopeks, 0)
-			: null;
 	$: topupHref =
 		detail?.error === 'insufficient_funds'
 			? buildBillingBalanceHref({
@@ -131,10 +220,12 @@
 			<div class="flex items-start justify-between gap-3">
 				<div>
 					{#if detail.error === 'insufficient_funds'}
-						<h2 class="text-lg font-semibold">{$i18n.t('Insufficient funds')}</h2>
-						<div class="text-sm text-gray-500 mt-1">
-							{$i18n.t('After payment, return to the chat and send your request again')}
-						</div>
+						<h2 class="text-lg font-semibold">{dialogTitle}</h2>
+						{#if paywall}
+							<div class="text-sm text-gray-700 dark:text-gray-200 mt-1" data-testid="paywall-text">
+								{paywallText}
+							</div>
+						{/if}
 					{:else if detail.error === 'daily_cap_exceeded'}
 						<h2 class="text-lg font-semibold">{$i18n.t('Daily cap reached')}</h2>
 						<div class="text-sm text-gray-500 mt-1">
@@ -159,42 +250,17 @@
 
 			<div class="mt-4 space-y-2 text-sm text-gray-700 dark:text-gray-200">
 				{#if detail.error === 'insufficient_funds'}
-					<div class="flex items-center justify-between gap-3">
-						<span class="text-gray-500">{$i18n.t('Available now')}</span>
-						<span class="font-medium">
-							{formatMoney(
-								insufficientFundsDetail?.available_kopeks ?? null,
-								currency,
-								getI18nLocale($i18n)
-							)}
-						</span>
-					</div>
-					<div class="flex items-center justify-between gap-3">
-						<span class="text-gray-500">{$i18n.t('Reserved before starting the reply')}</span>
-						<span class="font-medium">
-							{formatMoney(
-								insufficientFundsDetail?.required_kopeks ?? null,
-								currency,
-								getI18nLocale($i18n)
-							)}
-						</span>
-					</div>
-					{#if shortfallKopeks !== null && shortfallKopeks > 0}
-						<div
-							class="flex items-center justify-between gap-3 rounded-xl bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-200"
-							data-testid="billing-blocked-shortfall"
-						>
-							<span class="font-medium">{$i18n.t('Shortfall')}</span>
-							<span class="font-semibold tabular-nums"
-								>{formatMoney(shortfallKopeks, currency, getI18nLocale($i18n))}</span
-							>
-						</div>
+					{#if requiredKopeks !== null && availableKopeks !== null}
+						<p class="text-xs text-gray-500" data-testid="paywall-amounts">
+							{$i18n.t('Needed: up to {{required}}. On balance: {{available}}.', {
+								required: formatMoney(requiredKopeks, currency, getI18nLocale($i18n)),
+								available: formatMoney(availableKopeks, currency, getI18nLocale($i18n))
+							})}
+						</p>
 					{/if}
-					<div class="mt-3 text-xs text-gray-500">
-						{$i18n.t(
-							'The final charge may be lower. Unused reserved money returns to your balance.'
-						)}
-					</div>
+					<p class="text-xs text-gray-500">
+						{$i18n.t('Only the cost of the reply is charged. Top-ups stay on your balance.')}
+					</p>
 
 					{#if insufficientFundsDetail?.auto_topup_status === 'created' || insufficientFundsDetail?.auto_topup_status === 'pending'}
 						<div
@@ -282,7 +348,11 @@
 				{/if}
 			</div>
 
-			<div class="mt-5 flex flex-wrap gap-2 justify-end">
+			<div
+				class="mt-5 flex gap-2 {detail.error === 'insufficient_funds'
+					? 'flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-end'
+					: 'flex-wrap justify-end'}"
+			>
 				{#if paymentProcessing}
 					<button
 						type="button"
@@ -301,11 +371,27 @@
 						{$i18n.t('Manage limits & auto-topup')}
 					</button>
 				{/if}
+				{#if paywall?.state === 'choice' && onContinueFree}
+					<button
+						type="button"
+						class="min-h-11 px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-200 transition text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-black/10 dark:focus:ring-white/20"
+						data-testid="paywall-continue-free"
+						on:click={continueFree}
+					>
+						{$i18n.t('Continue for free')}
+					</button>
+				{/if}
 				<button
 					type="button"
+					bind:this={primaryButton}
 					class="min-h-11 px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black transition text-sm font-medium focus:outline-none focus:ring-2 focus:ring-black/10 dark:focus:ring-white/20"
 					disabled={checkingPayment}
-					on:click={() => (paymentProcessing ? checkExistingPayment() : handleNavigate(topupHref))}
+					on:click={() =>
+						paymentProcessing
+							? checkExistingPayment()
+							: detail?.error === 'insufficient_funds'
+								? handleTopupClick()
+								: handleNavigate(topupHref)}
 				>
 					{#if paymentProcessing}
 						{checkingPayment ? $i18n.t('Checking payment') : $i18n.t('Check payment')}

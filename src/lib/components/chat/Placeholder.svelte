@@ -33,6 +33,7 @@
 	import { firstNameOf, getGreeting } from '$lib/utils/greeting';
 
 	import Suggestions from './Suggestions.svelte';
+	import { withFirstTaskScenarios } from '$lib/utils/airis/first_task_scenarios';
 	import ContinueFolders from './ContinueFolders.svelte';
 	import Activity from './Activity.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
@@ -153,10 +154,13 @@
 	$: waitingForActivity = !modelSuggestionPrompts?.length && $activity === null;
 	$: selectedSuggestionPrompts =
 		modelSuggestionPrompts ??
-		resolveLocalizedPromptSuggestions(
-			$config?.default_prompt_suggestions,
-			$config?.default_prompt_suggestions_i18n ?? {},
-			$i18n.language,
+		withFirstTaskScenarios(
+			resolveLocalizedPromptSuggestions(
+				$config?.default_prompt_suggestions,
+				$config?.default_prompt_suggestions_i18n ?? {},
+				$i18n.language,
+				(key) => $i18n.t(key)
+			),
 			(key) => $i18n.t(key)
 		);
 

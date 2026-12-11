@@ -1,4 +1,5 @@
 import type { OutputItem } from '$lib/components/chat/Messages/structuredOutput';
+import type { BillingBlockedErrorCode } from '$lib/utils/airis/billing_block';
 
 export type ChatAttachment = Record<string, unknown> & {
 	machine_id?: string | null;
@@ -127,7 +128,7 @@ export type ChatHistoryMessage = {
 	tool_calls?: unknown[];
 	sources?: unknown[];
 	citations?: unknown[];
-	error?: boolean | { content: unknown };
+	error?: boolean | { content: unknown; billing_block?: BillingBlockedErrorCode };
 	output?: OutputItem[];
 	originalContent?: string;
 	status?: ChatStatus;

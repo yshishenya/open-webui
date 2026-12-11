@@ -8,10 +8,18 @@ import type { BillingBlockedDetail } from '$lib/utils/airis/billing_block';
 const mocks = vi.hoisted(() => ({
 	gotoMock: vi.fn(),
 	reconcileTopup: vi.fn(),
+	getLeadMagnetInfo: vi.fn(),
+	trackFunnelEvent: vi.fn(),
 	i18nStore: {
 		locale: 'en',
-		t: (key: string) => key,
-		subscribe: (run: (value: { locale: string; t: (key: string) => string }) => void) => {
+		t: (key: string, values?: Record<string, string>) =>
+			key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => values?.[name] ?? ''),
+		subscribe: (
+			run: (value: {
+				locale: string;
+				t: (key: string, values?: Record<string, string>) => string;
+			}) => void
+		) => {
 			run(mocks.i18nStore);
 			return () => undefined;
 		}
@@ -19,7 +27,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/navigation', () => ({ goto: mocks.gotoMock }));
-vi.mock('$lib/apis/billing', () => ({ reconcileTopup: mocks.reconcileTopup }));
+vi.mock('$lib/apis/billing', () => ({
+	reconcileTopup: mocks.reconcileTopup,
+	getLeadMagnetInfo: mocks.getLeadMagnetInfo
+}));
+vi.mock('$lib/utils/airis/funnelAnalytics', () => ({ trackFunnelEvent: mocks.trackFunnelEvent }));
 vi.mock('focus-trap', () => ({
 	createFocusTrap: () => ({
 		activate: vi.fn(),
@@ -50,6 +62,9 @@ describe('BillingBlockedModal', () => {
 	beforeEach(() => {
 		mocks.gotoMock.mockReset();
 		mocks.reconcileTopup.mockReset();
+		mocks.getLeadMagnetInfo.mockReset();
+		mocks.getLeadMagnetInfo.mockResolvedValue(null);
+		mocks.trackFunnelEvent.mockReset();
 		document.body.innerHTML = '';
 	});
 
@@ -61,13 +76,17 @@ describe('BillingBlockedModal', () => {
 		document.body.innerHTML = '';
 	});
 
-	const renderModal = (detail: BillingBlockedDetail, returnTo: string | null = '/c/123') => {
+	const renderModal = (
+		detail: BillingBlockedDetail,
+		returnTo: string | null = '/c/123',
+		extra: Record<string, unknown> = {}
+	) => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		mounted = mount(BillingBlockedModal, {
 			target,
 			context: createContext(),
-			props: { open: true, detail, returnTo }
+			props: { open: true, detail, returnTo, ...extra }
 		});
 		return document.body;
 	};
@@ -77,15 +96,14 @@ describe('BillingBlockedModal', () => {
 		await Promise.resolve();
 
 		expect(
-			root.querySelector('[role="dialog"][aria-modal="true"][aria-label="Insufficient funds"]')
+			root.querySelector(
+				'[role="dialog"][aria-modal="true"][aria-label="Not enough money on your balance"]'
+			)
 		).toBeTruthy();
 		expect(root.querySelector('button[aria-label="Close"]')).toBeTruthy();
-		expect(root.querySelector('[data-testid="billing-blocked-modal"]')?.textContent).toContain(
-			'Shortfall'
-		);
-		expect(root.querySelector('[data-testid="billing-blocked-shortfall"]')?.textContent).toContain(
-			'20'
-		);
+		const amounts = root.querySelector('[data-testid="paywall-amounts"]')?.textContent ?? '';
+		expect(amounts).toContain('25');
+		expect(amounts).toContain('5');
 
 		const topUp = [...root.querySelectorAll('button')].find((button) =>
 			button.textContent?.includes('Top up balance')
@@ -214,4 +232,125 @@ describe('BillingBlockedModal', () => {
 			expect(root.textContent).not.toContain('Top up balance');
 		}
 	);
+
+	describe('paywall choice', () => {
+		const PAID = { id: 'gpt-5', name: 'GPT 5', info: { meta: {} } };
+		const FREE = {
+			id: 'gpt-6-luna',
+			name: 'GPT 6 Luna',
+			info: { meta: { lead_magnet: { enabled: true } } }
+		};
+		const freeInfo = (input: number, output: number) => ({
+			enabled: true,
+			cycle_start: 1_790_000_000,
+			cycle_end: 1_792_592_000,
+			usage: {},
+			quotas: {},
+			remaining: { tokens_input: input, tokens_output: output },
+			config_version: 1
+		});
+		const find = (root: HTMLElement, text: string) =>
+			[...root.querySelectorAll('button')].find((button) => button.textContent?.trim() === text) as
+				| HTMLButtonElement
+				| undefined;
+
+		it('puts top-up first and focused, and offers the free model as the second choice', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(freeInfo(500, 500));
+			const onContinueFree = vi.fn();
+			const root = renderModal(insufficientFunds(), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-5',
+				onContinueFree
+			});
+			await vi.waitFor(() => expect(find(root, 'Continue for free')).toBeTruthy());
+
+			const text = root.querySelector('[data-testid="paywall-text"]')?.textContent ?? '';
+			expect(text).toContain('This model is paid.');
+			expect(text).toContain('GPT 6 Luna will answer.');
+			await vi.waitFor(() => expect(document.activeElement).toBe(find(root, 'Top up balance')));
+
+			find(root, 'Continue for free')?.click();
+			expect(onContinueFree).toHaveBeenCalledWith('gpt-6-luna');
+			expect(mocks.trackFunnelEvent).toHaveBeenCalledWith('billing_paywall_free_click');
+			expect(mocks.gotoMock).not.toHaveBeenCalled();
+		});
+
+		it('tracks the top-up click and still routes to the balance page', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(freeInfo(500, 500));
+			const root = renderModal(insufficientFunds(), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-5',
+				onContinueFree: vi.fn()
+			});
+			await vi.waitFor(() => expect(find(root, 'Continue for free')).toBeTruthy());
+			find(root, 'Top up balance')?.click();
+			await vi.waitFor(() => expect(mocks.gotoMock).toHaveBeenCalled());
+			expect(mocks.trackFunnelEvent).toHaveBeenCalledWith('billing_paywall_topup_click');
+			expect(mocks.gotoMock.mock.calls[0]?.[0]).toContain('focus=topup');
+		});
+
+		it('offers only payment when the paid model is blocked and the free limit is over', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(freeInfo(0, 0));
+			const root = renderModal(insufficientFunds(), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-5',
+				onContinueFree: vi.fn()
+			});
+			await vi.waitFor(() =>
+				expect(root.querySelector('[data-testid="paywall-text"]')?.textContent).toContain(
+					'the free limit is over'
+				)
+			);
+			expect(root.querySelector('[data-testid="paywall-text"]')?.textContent).toContain(
+				'Free limit renews'
+			);
+			expect(find(root, 'Continue for free')).toBeUndefined();
+			expect(find(root, 'Top up balance')).toBeTruthy();
+		});
+
+		it('offers only payment when the free model itself is blocked', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(freeInfo(0, 0));
+			const root = renderModal(insufficientFunds(), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-6-luna',
+				onContinueFree: vi.fn()
+			});
+			expect(root.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe(
+				'Free limit is over'
+			);
+			await vi.waitFor(() =>
+				expect(root.querySelector('[data-testid="paywall-text"]')?.textContent).toContain(
+					'To continue, top up your balance.'
+				)
+			);
+			expect(find(root, 'Continue for free')).toBeUndefined();
+		});
+
+		it('offers only payment when the free limit cannot be loaded', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(null);
+			const root = renderModal(insufficientFunds(), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-5',
+				onContinueFree: vi.fn()
+			});
+			await vi.waitFor(() =>
+				expect(root.querySelector('[data-testid="paywall-text"]')).toBeTruthy()
+			);
+			expect(find(root, 'Continue for free')).toBeUndefined();
+		});
+
+		it('never shows accounting jargon', async () => {
+			mocks.getLeadMagnetInfo.mockResolvedValue(freeInfo(500, 500));
+			const root = renderModal(insufficientFunds({ available_kopeks: 500 }), '/c/123', {
+				models: [PAID, FREE],
+				blockedModelId: 'gpt-5',
+				onContinueFree: vi.fn()
+			});
+			await vi.waitFor(() => expect(find(root, 'Continue for free')).toBeTruthy());
+			const text = root.querySelector('[data-testid="billing-blocked-modal"]')?.textContent ?? '';
+			for (const word of ['Reserved', 'Shortfall', 'wallet', 'quota']) {
+				expect(text.toLowerCase()).not.toContain(word.toLowerCase());
+			}
+		});
+	});
 });
