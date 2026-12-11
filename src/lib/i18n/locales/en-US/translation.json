@@ -6116,5 +6116,14 @@
 	"Free limit renews {{time}}.": "Free limit renews {{time}}.",
 	"Needed: up to {{required}}. On balance: {{available}}.": "Needed: up to {{required}}. On balance: {{available}}.",
 	"Only the cost of the reply is charged. Top-ups stay on your balance.": "Only the cost of the reply is charged. Top-ups stay on your balance.",
-	"Continue for free": "Continue for free"
+	"Continue for free": "Continue for free",
+	"Reply to an email": "Reply to an email",
+	"I will draft a polite answer": "I will draft a polite answer",
+	"Help me reply to an email. Ask me to paste the email and tell you what I want to say, then write a ready-to-send reply. If I have no email yet, show a short polite example.": "Help me reply to an email. Ask me to paste the email and tell you what I want to say, then write a ready-to-send reply. If I have no email yet, show a short polite example.",
+	"Understand a document": "Understand a document",
+	"Plain words and the main points": "Plain words and the main points",
+	"Help me understand a document or text. Ask me to paste it, then explain it in plain words and list the main points and anything I must do.": "Help me understand a document or text. Ask me to paste it, then explain it in plain words and list the main points and anything I must do.",
+	"Make an action plan": "Make an action plan",
+	"Break a task into steps": "Break a task into steps",
+	"Help me make an action plan. Ask what I want to get done and by when, then break it into clear steps with a realistic order.": "Help me make an action plan. Ask what I want to get done and by when, then break it into clear steps with a realistic order."
 }

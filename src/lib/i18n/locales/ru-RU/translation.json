@@ -6696,5 +6696,14 @@
 	"Free limit renews {{time}}.": "Бесплатный лимит обновится {{time}}.",
 	"Needed: up to {{required}}. On balance: {{available}}.": "Нужно: до {{required}}. На балансе: {{available}}.",
 	"Only the cost of the reply is charged. Top-ups stay on your balance.": "Спишется только стоимость ответа. Пополнение остаётся на вашем балансе.",
-	"Continue for free": "Продолжить бесплатно"
+	"Continue for free": "Продолжить бесплатно",
+	"Reply to an email": "Ответить на письмо",
+	"I will draft a polite answer": "Составлю вежливый ответ",
+	"Help me reply to an email. Ask me to paste the email and tell you what I want to say, then write a ready-to-send reply. If I have no email yet, show a short polite example.": "Помоги мне ответить на письмо. Попроси меня вставить текст письма и сказать, что я хочу ответить, а затем напиши готовый ответ. Если письма пока нет, покажи короткий вежливый пример.",
+	"Understand a document": "Разобраться в документе",
+	"Plain words and the main points": "Простыми словами и главное",
+	"Help me understand a document or text. Ask me to paste it, then explain it in plain words and list the main points and anything I must do.": "Помоги мне разобраться в документе или тексте. Попроси меня вставить его, затем объясни простыми словами и перечисли главное и то, что мне нужно сделать.",
+	"Make an action plan": "Составить план действий",
+	"Break a task into steps": "Разложу задачу по шагам",
+	"Help me make an action plan. Ask what I want to get done and by when, then break it into clear steps with a realistic order.": "Помоги мне составить план действий. Спроси, что я хочу сделать и к какому сроку, затем разбей задачу на понятные шаги в разумном порядке."
 }
