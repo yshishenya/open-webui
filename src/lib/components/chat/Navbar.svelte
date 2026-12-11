@@ -92,7 +92,7 @@
 {/snippet}
 
 {#snippet renderTabBarActions()}
-	<HeaderBillingAccess className="hidden sm:block" />
+	<HeaderBillingAccess />
 	{@render renderTemporaryChatToggle()}
 	{#if liveParticipants.length > 0}
 		<div class="flex h-6 shrink-0 items-center px-1">
@@ -238,7 +238,7 @@
 				</div>
 
 				<div class="lg:me-1 flex flex-none items-center gap-2 self-center">
-					{#if !tabbed}<HeaderBillingAccess className="hidden sm:block" />{/if}
+					{#if !tabbed}<HeaderBillingAccess />{/if}
 					<!-- <div class="md:hidden flex self-center w-[0.0625rem] h-5 mx-2 bg-base-300 dark:bg-stone-700" /> -->
 
 					{#if !tabbed}{@render renderChatActions()}{/if}

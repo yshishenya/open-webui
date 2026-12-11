@@ -3,11 +3,13 @@
 	import type { Readable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
 	import { trackEvent } from '$lib/utils/analytics';
-	import { getI18nLocale } from '$lib/utils/airis/i18n_locale';
+	import { publicPricingLocale, publicPricingT } from '$lib/utils/airis/public_pricing_i18n';
 	import type { PublicRateCardModel } from '$lib/apis/billing';
 
 	const i18n = getContext<Readable<I18n>>('i18n');
-	$: locale = getI18nLocale($i18n);
+	// Russian labels and number formats until the UI language has loaded (SSR, first paint).
+	$: t = publicPricingT($i18n);
+	$: locale = publicPricingLocale($i18n);
 
 	export let models: PublicRateCardModel[] = [];
 	export let currency: string = 'RUB';
@@ -117,14 +119,14 @@
 	<div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
 		<div class="flex flex-col gap-2">
 			<label class="text-sm font-medium text-gray-700 dark:text-gray-200" for="rates-search"
-				>{$i18n.t('Search models')}</label
+				>{t('Search models')}</label
 			>
 			<input
 				id="rates-search"
 				type="search"
 				value={searchQuery}
 				on:input={(event) => handleSearch((event.target as HTMLInputElement).value)}
-				placeholder={$i18n.t('Search models')}
+				placeholder={t('Search models')}
 				class="min-h-11 w-full rounded-full border border-gray-200 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/60"
 			/>
 		</div>
@@ -140,7 +142,7 @@
 							: 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
 					}`}
 				>
-					{$i18n.t(option.label)}
+					{t(option.label)}
 				</button>
 			{/each}
 		</div>
@@ -148,7 +150,7 @@
 
 	{#if showUpdatedAt}
 		<p class="text-xs text-gray-500 dark:text-gray-400">
-			{$i18n.t('Rates updated {{date}}', { date: updatedAtLabel })}
+			{t('Rates updated {{date}}', { date: updatedAtLabel ?? '' })}
 		</p>
 	{/if}
 
@@ -168,7 +170,7 @@
 		</div>
 	{:else if visibleModels.length === 0}
 		<div class="rounded-2xl border border-gray-200 bg-white p-6 text-sm text-gray-600">
-			{$i18n.t('No models match these filters.')}
+			{t('No models match these filters.')}
 		</div>
 	{:else}
 		<div class="grid gap-3 md:hidden">
@@ -180,7 +182,7 @@
 						{#each [{ label: 'Input: 1,000 tokens', rate: model.rates.text_in_1000_tokens }, { label: 'Reply: 1,000 tokens', rate: model.rates.text_out_1000_tokens }, { label: 'Image: 1024px', rate: model.rates.image_1024 }, { label: 'Speech: 1,000 characters', rate: model.rates.tts_1000_chars }, { label: 'Transcription: 1 minute', rate: model.rates.stt_minute }] as item}{#if item.rate !== null}<div
 									class="flex justify-between gap-3"
 								>
-									<dt>{$i18n.t(item.label)}</dt>
+									<dt>{t(item.label)}</dt>
 									<dd class="shrink-0 tabular-nums">{formatRate(item.rate, locale)}</dd>
 								</div>{/if}{/each}
 					</dl>
@@ -190,28 +192,28 @@
 			<table class="min-w-[840px] w-full text-sm text-gray-700 tabular-nums">
 				<thead class="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
 					<tr>
-						<th class="sticky left-0 bg-gray-50 z-10 text-left px-4 py-3">{$i18n.t('Model')}</th>
+						<th class="sticky left-0 bg-gray-50 z-10 text-left px-4 py-3">{t('Model')}</th>
 						<th class="text-left px-4 py-3">
-							<span title={$i18n.t('Input is your request. Price per 1,000 tokens.')}
-								>{$i18n.t('Input: 1,000 tokens')}</span
+							<span title={t('Input is your request. Price per 1,000 tokens.')}
+								>{t('Input: 1,000 tokens')}</span
 							>
 						</th>
 						<th class="text-left px-4 py-3">
-							<span title={$i18n.t('Reply is the model response. Price per 1,000 tokens.')}
-								>{$i18n.t('Reply: 1,000 tokens')}</span
+							<span title={t('Reply is the model response. Price per 1,000 tokens.')}
+								>{t('Reply: 1,000 tokens')}</span
 							>
 						</th>
 						<th class="text-left px-4 py-3">
-							<span title={$i18n.t('Image at a fixed rate.')}>{$i18n.t('Image: 1024px')}</span>
+							<span title={t('Image at a fixed rate.')}>{t('Image: 1024px')}</span>
 						</th>
 						<th class="text-left px-4 py-3">
-							<span title={$i18n.t('Speech price per 1,000 characters.')}
-								>{$i18n.t('Speech: 1,000 characters')}</span
+							<span title={t('Speech price per 1,000 characters.')}
+								>{t('Speech: 1,000 characters')}</span
 							>
 						</th>
 						<th class="text-left px-4 py-3">
-							<span title={$i18n.t('Transcription price per minute.')}
-								>{$i18n.t('Transcription: 1 minute')}</span
+							<span title={t('Transcription price per minute.')}
+								>{t('Transcription: 1 minute')}</span
 							>
 						</th>
 					</tr>
@@ -241,7 +243,7 @@
 				on:click={handleShowAll}
 				class="rounded-full border border-gray-300 px-5 py-2 text-sm font-semibold text-gray-700 hover:border-gray-400 hover:text-gray-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/60"
 			>
-				{$i18n.t('Show all models ({{count}})', { count: filteredModels.length })}
+				{t('Show all models ({{count}})', { count: filteredModels.length })}
 			</button>
 		{/if}
 	{/if}

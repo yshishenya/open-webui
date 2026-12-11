@@ -27,7 +27,7 @@
 	import type { Readable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
 	import { trackEvent } from '$lib/utils/analytics';
-	import { getI18nLocale } from '$lib/utils/airis/i18n_locale';
+	import { publicPricingLocale, publicPricingT } from '$lib/utils/airis/public_pricing_i18n';
 	import type { PublicRateCardResponse, PublicRateCardModel } from '$lib/apis/billing';
 	import {
 		calculateTextEstimate,
@@ -36,7 +36,9 @@
 	} from '$lib/utils/airis/pricing_estimator';
 
 	const i18n = getContext<Readable<I18n>>('i18n');
-	$: locale = getI18nLocale($i18n);
+	// Russian labels and number formats until the UI language has loaded (SSR, first paint).
+	$: t = publicPricingT($i18n);
+	$: locale = publicPricingLocale($i18n);
 
 	export let config: PricingEstimatorConfig;
 	export let rateCard: PublicRateCardResponse | null = null;
@@ -222,7 +224,7 @@
 
 <div class="space-y-8">
 	<p class="text-xs text-gray-500">
-		{$i18n.t(
+		{t(
 			'Choose a model and scenario. This estimate excludes your free allowance and is not a guaranteed charge.'
 		)}
 	</p>
@@ -240,12 +242,12 @@
 
 			{#if !availableTabs.length}
 				<p class="text-sm text-gray-500">
-					{$i18n.t(
+					{t(
 						'The estimate is temporarily unavailable: there is no current rate for the selected features.'
 					)}
 				</p>
 			{:else}
-				<div role="group" aria-label={$i18n.t('Task type')} class="flex flex-wrap gap-2">
+				<div role="group" aria-label={t('Task type')} class="flex flex-wrap gap-2">
 					{#each availableTabs as tab}
 						<button
 							type="button"
@@ -259,7 +261,7 @@
 									: 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
 							}`}
 						>
-							{$i18n.t(tab.label)}
+							{t(tab.label)}
 						</button>
 					{/each}
 				</div>
@@ -273,7 +275,7 @@
 							class="space-y-4"
 						>
 							<label class="block text-sm text-gray-700"
-								>{$i18n.t('Model')}
+								>{t('Model')}
 								<select
 									value={textModel?.id ?? ''}
 									on:change={(event) => {
@@ -288,19 +290,19 @@
 								</select></label
 							>
 							<label class="block text-sm text-gray-700"
-								>{$i18n.t('Conversation style')}
+								>{t('Conversation style')}
 								<select
 									bind:value={textScenario}
 									on:change={scheduleEstimatorChange}
 									class="mt-2 block min-h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-gray-900"
-									><option value="separate">{$i18n.t('Each request starts a new chat')}</option
-									><option value="continuous">{$i18n.t('All messages in one long chat')}</option
+									><option value="separate">{t('Each request starts a new chat')}</option><option
+										value="continuous">{t('All messages in one long chat')}</option
 									></select
 								></label
 							>
 							<div class="grid gap-4 md:grid-cols-[minmax(0,18rem)_1fr] md:items-end">
 								<label class="text-sm text-gray-600">
-									{$i18n.t('Messages per day')}
+									{t('Messages per day')}
 									<input
 										type="number"
 										min="1"
@@ -311,12 +313,12 @@
 									/>
 								</label>
 								<p class="text-xs text-gray-500">
-									{$i18n.t(
+									{t(
 										textScenario === 'continuous'
 											? 'Over 30 days, the previous conversation is sent to the model again and included in the cost.'
 											: '30 days without previous messages: each request starts an empty chat.'
 									)}
-									{$i18n.t(
+									{t(
 										'Example: {{input}} input tokens and {{output}} reply tokens. Tokens are short pieces of text.',
 										{
 											input: new Intl.NumberFormat(locale).format(config.text.tokensInPerMessage),
@@ -326,7 +328,7 @@
 								</p>
 							</div>
 							<div class="text-lg font-semibold text-gray-900 tabular-nums">
-								≈ {formatRange(textEstimate, locale)} / {$i18n.t('month')}
+								≈ {formatRange(textEstimate, locale)} / {t('month')}
 							</div>
 						</div>
 					{:else if activeTab === 'image'}
@@ -337,7 +339,7 @@
 							class="space-y-4"
 						>
 							<label class="block text-sm text-gray-700"
-								>{$i18n.t('Model')}<select
+								>{t('Model')}<select
 									value={imageModel?.id ?? ''}
 									on:change={(event) => {
 										selectedImageModel = event.currentTarget.value;
@@ -350,7 +352,7 @@
 								></label
 							>
 							<label class="text-sm text-gray-600">
-								{$i18n.t('Number of images')}
+								{t('Number of images')}
 								<input
 									type="number"
 									min="1"
@@ -373,7 +375,7 @@
 							class="space-y-4"
 						>
 							<label class="block text-sm text-gray-700"
-								>{$i18n.t('Model')}<select
+								>{t('Model')}<select
 									value={audioModel?.id ?? ''}
 									on:change={(event) => {
 										selectedAudioModel = event.currentTarget.value;
@@ -399,13 +401,13 @@
 												: 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
 										}`}
 									>
-										{$i18n.t(mode.id === 'tts' ? 'Text to speech' : 'Speech recognition')}
+										{t(mode.id === 'tts' ? 'Text to speech' : 'Speech recognition')}
 									</button>
 								{/each}
 							</div>
 							{#if audioMode === 'tts'}
 								<label class="text-sm text-gray-600">
-									{$i18n.t('Characters for speech')}
+									{t('Characters for speech')}
 									<input
 										type="number"
 										min="1"
@@ -418,7 +420,7 @@
 								</label>
 							{:else}
 								<label class="text-sm text-gray-600">
-									{$i18n.t('Transcription minutes')}
+									{t('Transcription minutes')}
 									<input
 										type="number"
 										min="0.01"
@@ -442,7 +444,7 @@
 					class="mt-4 text-sm text-red-700"
 					role="alert"
 				>
-					{$i18n.t(
+					{t(
 						activeTab === 'text'
 							? 'Enter a whole number of messages from 1 to 1,000.'
 							: activeTab === 'image'
@@ -458,14 +460,14 @@
 					class="inline-flex min-h-11 items-center justify-center rounded-full bg-black px-6 py-2 text-sm font-semibold text-white transition-colors hover:bg-gray-900"
 					on:click={handlePrimaryAction}
 				>
-					{primaryLabel ?? $i18n.t('Start for free')}
+					{primaryLabel ?? t('Start for free')}
 				</button>
 				<button
 					type="button"
 					class="min-h-11 text-sm font-semibold text-gray-600 hover:text-gray-900"
 					on:click={scrollToCalculation}
 				>
-					{$i18n.t('How the cost is calculated')}
+					{t('How the cost is calculated')}
 				</button>
 			</div>
 		{/if}

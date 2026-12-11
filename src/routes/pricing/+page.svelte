@@ -302,7 +302,7 @@
 					<div class="space-y-2">
 						{#if hasTopupAmounts}
 							<TopUpAmountsInline amountsRub={topupAmounts} variant="inline" trackId="hero" />
-						{:else}
+						{:else if !loadingRates}
 							<div class="text-xs text-gray-500">Суммы пополнения временно недоступны.</div>
 						{/if}
 						{#if !$user}
@@ -386,7 +386,7 @@
 						</div>
 					{/each}
 				</div>
-			{:else}
+			{:else if !loadingRates}
 				<p class="mt-6 text-sm text-gray-500">
 					Бесплатные функции сейчас недоступны. Актуальные возможности показаны в каталоге моделей.
 				</p>
@@ -459,7 +459,11 @@
 		<div class="mx-auto max-w-[1200px] px-4">
 			<SectionHeader id="faq" title="Часто задаваемые вопросы" />
 			<div class="mt-8 max-w-3xl">
-				<FaqAccordion items={faqItems} topUpAmounts={topupAmounts} />
+				<FaqAccordion
+					items={faqItems}
+					topUpAmounts={topupAmounts}
+					topUpAmountsLoading={loadingRates}
+				/>
 			</div>
 		</div>
 	</section>
