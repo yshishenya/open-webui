@@ -2,10 +2,10 @@
 
 import time
 from collections import Counter, defaultdict
-from typing import Literal, get_args
+from typing import Literal
 
 from open_webui.internal.db import get_async_db_context
-from open_webui.models.email_delivery import EmailDelivery, EmailType
+from open_webui.models.email_delivery import OBSERVED_EMAIL_TYPES, EmailDelivery
 from open_webui.models.email_observation import REASONS, RULE_VERSION
 from open_webui.models.email_observation_schema import (
     EmailObservationMember,
@@ -233,7 +233,7 @@ def _types(
         'diagnostic_scope' if scope.mode != 'dispatch' else coverage.reasons[0] if coverage.reasons else None
     )
     output: list[ScopeMailType] = []
-    for kind in get_args(EmailType):
+    for kind in OBSERVED_EMAIL_TYPES:
         rows = [row for row in observations if row.type == kind and row.first_observed_at <= coverage.source_cutoff_at]
         scenarios = [row for row in rows if row.scenario_key != 'no_scenario_v1']
         pairs, invalid = _associations(scope, by_member, scenarios, by_job, now)

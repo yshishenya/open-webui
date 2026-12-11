@@ -16,6 +16,7 @@ from open_webui.models.email_delivery import (
 from open_webui.models.email_preferences import EmailPreference, preference_for_user
 from open_webui.models.task_success import TaskSuccess
 from open_webui.models.users import User
+from open_webui.utils.airis.email_return import ReturnCampaign, reconcile_return_news, return_news_decision
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -62,7 +63,11 @@ class EmailQueueConfig:
             self.enabled
             and not self.dry_run
             and (not self.pilot_only or user_id in self.pilot_user_ids)
-            and ((self.release_a and email_type in RELEASE_A) or (self.release_b and email_type in RELEASE_B))
+            and (
+                (self.release_a and email_type in RELEASE_A)
+                or (self.release_b and email_type in RELEASE_B)
+                or (email_type == 'return_news' and ReturnCampaign.from_env().active)
+            )
         )
 
 
@@ -248,6 +253,10 @@ async def scenario_decision(session: AsyncSession, user: User, job: DeliveryView
             )
         )
         return ScenarioDecision('ready' if credited else 'credit_unconfirmed')
+    if job.type == 'return_news':
+        return return_news_decision(
+            user, job, ReturnCampaign.from_env(), now, pilot=EmailQueueConfig.from_env().pilot_only
+        )
     minimum = {
         'welcome': user.created_at,
         'activation_24h': user.created_at + DAY,
@@ -272,6 +281,7 @@ async def scenario_decision(session: AsyncSession, user: User, job: DeliveryView
 # ponytail: each instance scans bounded pages; persist cursors only if restart churn prevents completing a scan.
 _account_cursor: tuple[int, str] = (0, '')
 _payment_cursor: tuple[int, str] = (0, '')
+_return_cursor: tuple[int, str] = (0, '')
 
 
 def account_scenarios(user: User, config: EmailQueueConfig, now: int) -> list[tuple[EmailType, int, int]]:
@@ -365,7 +375,7 @@ async def reconcile_email_candidates(config: EmailQueueConfig, limit: int = 100)
     """Recover missing jobs after source commits; no registration/payment transaction waits for SMTP."""
     from open_webui.utils.airis.email_dispatch import enqueue_observed_email, lock_dispatch_scope
 
-    global _account_cursor, _payment_cursor
+    global _account_cursor, _payment_cursor, _return_cursor
     if not config.enabled:
         return 0
     now, count, limit = int(time.time()), 0, min(max(limit, 1), 100)
@@ -390,6 +400,10 @@ async def reconcile_email_candidates(config: EmailQueueConfig, limit: int = 100)
                     await enqueue_observed_email(
                         session, scope, user, email_type, ONBOARDING_VERSION, due_at, expires_at, now=now
                     )
+        planned, return_cursor = await reconcile_return_news(
+            session, config, ReturnCampaign.from_env(), now, limit, _return_cursor
+        )
+        count += planned
         payments = await payment_candidates(session, config, now, limit)
         for payment in payments:
             user = await session.get(
@@ -407,4 +421,5 @@ async def reconcile_email_candidates(config: EmailQueueConfig, limit: int = 100)
         await session.commit()
     _account_cursor = (accounts[-1].created_at, accounts[-1].id) if len(accounts) == limit else (0, '')
     _payment_cursor = (payments[-1].created_at, payments[-1].id) if len(payments) == limit else (0, '')
+    _return_cursor = return_cursor
     return count

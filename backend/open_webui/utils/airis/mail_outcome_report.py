@@ -1,9 +1,9 @@
 """Observed queue units are separate from unrecorded eligibility and delivery coverage."""
 
 from collections import defaultdict
-from typing import Literal, get_args
+from typing import Literal
 
-from open_webui.models.email_delivery import EmailDelivery, EmailType
+from open_webui.models.email_delivery import OBSERVED_EMAIL_TYPES, EmailDelivery
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,7 +95,7 @@ async def mail_outcomes(session: AsyncSession, ids: list[str], now: int) -> list
 
 def summarize_mail_outcomes(outcomes: list[MailOutcome], accounts: dict[str, int], now: int) -> list[MailTypeSummary]:
     """Conserve every recorded job; preserve unexpected legacy types rather than dropping rows."""
-    kinds = list(get_args(EmailType))
+    kinds = list(OBSERVED_EMAIL_TYPES)
     kinds.extend(sorted({row.type for row in outcomes} - set(kinds)))
     summaries: list[MailTypeSummary] = []
     for kind in kinds:

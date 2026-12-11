@@ -149,7 +149,7 @@ async def execute_email(job: DeliveryView, config: EmailQueueConfig) -> None:
         return
     # Templates are shipped separately; an unavailable template is a proven-unsent failure.
     try:
-        if job.template_version not in {'onboarding_v1', 'credited_v1'}:
+        if job.template_version not in {'onboarding_v1', 'credited_v1', 'return_v1'}:
             raise ValueError('Unsupported email template version')
         html, text = await asyncio.to_thread(
             email_service.render_template, f'{job.template_version}/{job.type}', **recipient.context
@@ -167,18 +167,19 @@ async def execute_email(job: DeliveryView, config: EmailQueueConfig) -> None:
 
     subjects = {
         'welcome': 'Добро пожаловать в AIRIS',
-        'activation_24h': 'Первая задача в AIRIS',
-        'paid_value_72h': 'Возможности AIRIS для следующей задачи',
+        'activation_24h': 'Первая задача в AIRIS: три готовых варианта',
+        'paid_value_72h': 'Когда в AIRIS стоит выбрать сильную модель',
         'payment_help_72h': 'Помощь с пополнением AIRIS',
         'feedback_14d': 'Как прошли первые две недели в AIRIS?',
         'topup_credited': 'Баланс AIRIS пополнен',
     }
+    subject = recipient.context['subject'] if job.type == 'return_news' else subjects[job.type]
     try:
         async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
             if job.category == 'product':
                 result = await email_service.send_product_email(
                     job.user_id,
-                    subjects[job.type],
+                    subject,
                     html,
                     text,
                     message_id=job.provider_id,
@@ -189,7 +190,7 @@ async def execute_email(job: DeliveryView, config: EmailQueueConfig) -> None:
             else:
                 result = await email_service.send_email_result(
                     recipient.email,
-                    subjects[job.type],
+                    subject,
                     html,
                     text,
                     retry_count=1,

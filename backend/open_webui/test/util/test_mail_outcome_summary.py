@@ -1,10 +1,9 @@
 """Controlled populations verify observed units, coverage limits and read-only export."""
 
-from typing import get_args
 from unittest.mock import AsyncMock
 
 import pytest
-from open_webui.models.email_delivery import EmailDelivery, EmailType, enqueue_email
+from open_webui.models.email_delivery import OBSERVED_EMAIL_TYPES, EmailDelivery, EmailType, enqueue_email
 from open_webui.models.email_preferences import set_product_preference
 from open_webui.utils.airis import email_queue as worker
 from open_webui.utils.airis import email_scenarios as scenarios
@@ -57,7 +56,7 @@ async def test_six_types_zero_observations_keep_unknown_denominators(
 ) -> None:
     result = await report_tests.snapshot()
     for rows in [result.mail_summary, *(cohort.mail_summary for cohort in result.cohorts)]:
-        assert [row.type for row in rows] == list(get_args(EmailType))
+        assert [row.type for row in rows] == list(OBSERVED_EMAIL_TYPES)
         for row in rows:
             assert row.queued_jobs == row.queued_accounts == 0
             assert row.states_now == dict.fromkeys(mail.MAIL_STATES, 0)
@@ -77,7 +76,7 @@ async def test_every_state_is_conserved_and_distinct_accounts_are_not_jobs(
     database: async_sessionmaker[AsyncSession],
 ) -> None:
     async with database() as session:
-        for kind in get_args(EmailType):
+        for kind in OBSERVED_EMAIL_TYPES:
             for status in mail.MAIL_STATES:
                 await job(session, kind, status, status, reason='controlled' if status in mail.REASON_STATES else None)
             # Replay must not create a ninth job, including for credited payments.

@@ -177,6 +177,7 @@ def test_b_templates_have_both_formats_and_do_not_reuse_checkout() -> None:
     for kind in ['paid_value_72h', 'payment_help_72h']:
         context = dict(
             name='<script>',
+            greeting='<script>',
             guide_url='https://chat.airis.you/guide',
             history_url='https://chat.airis.you/billing/history?filter=topups',
             pricing_url='https://chat.airis.you/pricing#calculation',
@@ -188,10 +189,10 @@ def test_b_templates_have_both_formats_and_do_not_reuse_checkout() -> None:
         if kind == 'payment_help_72h':
             assert 'Не платите повторно' in text and 'отмене этой попытки' in text
         else:
-            assert 'не гарантирует' in text and 'не оплачивает' in text and '/pricing#calculation' in text
+            assert 'Гарантии, что платная модель ответит лучше, нет' in text and '/pricing#calculation' in text
 
 
-def test_measured_paid_example_same_facts_in_both_rendered_formats() -> None:
+def test_paid_value_same_facts_in_both_rendered_formats() -> None:
     from html import unescape
 
     from open_webui.utils import email
@@ -201,6 +202,7 @@ def test_measured_paid_example_same_facts_in_both_rendered_formats() -> None:
     html, text = service.render_template(
         'onboarding_v1/paid_value_72h',
         name='<script>',
+        greeting='<script>',
         guide_url='https://chat.airis.you/guide',
         pricing_url='https://chat.airis.you/pricing#calculation',
         paid_example_url='https://chat.airis.you/guide#costs',
@@ -208,20 +210,11 @@ def test_measured_paid_example_same_facts_in_both_rendered_formats() -> None:
     for rendered in [unescape(html), text]:
         content = ' '.join(rendered.split())
         for fact in [
-            '3 октября 2026 года',
-            '120 минут',
-            '480 минут',
-            '30 минут',
-            'Luna',
-            'Sol',
-            '0,42 ₽',
-            '12,06 ₽',
-            'тестовым кошельком',
-            'не подтверждают реальную оплату',
-            'бесплатна в пределах действующей квоты',
-            'не гарантирует лучший результат',
-            'история чата',
-            'новые ставки',
+            'Claude, GPT, Gemini, Grok и DeepSeek в одном окне',
+            'платите только за свои запросы',
+            'AIRIS предложит пополнить его или продолжить на бесплатной модели',
+            'Гарантии, что платная модель ответит лучше, нет',
+            'показали, сколько стоил каждый ответ',
             'https://chat.airis.you/guide#costs',
             'https://chat.airis.you/pricing#calculation',
         ]:
@@ -271,7 +264,7 @@ async def test_paid_example_email_still_requires_success_consent_and_verified_ad
 
 
 @pytest.mark.asyncio
-async def test_measured_paid_example_mime_is_submitted_once_after_first_success(
+async def test_paid_value_mime_is_submitted_once_after_first_success(
     database: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from unittest.mock import AsyncMock, Mock
@@ -304,7 +297,7 @@ async def test_measured_paid_example_mime_is_submitted_once_after_first_success(
     msg = smtp.send_message.call_args.args[0]
     parts = [part.get_payload(decode=True).decode() for part in msg.get_payload()]
     for part in parts:
-        assert '0,42 ₽' in part and '12,06 ₽' in part and 'тестовым кошельком' in part
+        assert 'Гарантии, что платная модель ответит лучше, нет' in ' '.join(part.split())
         assert 'utm_content=paid_value_72h' in part and '/pricing?' in part and '#calculation' in part
     assert msg['Reply-To'] == 'support@airis.you' and msg['List-Unsubscribe']
     assert msg['List-Unsubscribe-Post'] == 'List-Unsubscribe=One-Click'
