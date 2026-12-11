@@ -2536,7 +2536,7 @@
 									? $i18n.t('Daily cap reached')
 									: $i18n.t('Max reply cost limit reached');
 
-						message.error = { content: inlineMessage };
+						message.error = { content: inlineMessage, billing_block: billingBlocked.error };
 						message.done = true;
 					} else {
 						message.error = data.error;
@@ -6096,7 +6096,8 @@
 							: $i18n.t('Max reply cost limit reached');
 
 				responseMessage.error = {
-					content: inlineMessage
+					content: inlineMessage,
+					billing_block: billingBlocked.error
 				};
 
 				responseMessage.done = true;

@@ -52,6 +52,7 @@
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	import Error from './Error.svelte';
+	import BillingErrorActions from '$lib/components/airis/BillingErrorActions.svelte';
 	import Citations from './Citations.svelte';
 	import CodeExecutions from './CodeExecutions.svelte';
 	import ContentRenderer from './ContentRenderer.svelte';
@@ -1089,6 +1090,13 @@
 									content={typeof message.error === 'object'
 										? message.error.content
 										: message.content}
+								/>
+							{/if}
+							{#if typeof message?.error === 'object' && message.error.billing_block && isLastMessage && !readOnly}
+								<BillingErrorActions
+									kind={message.error.billing_block}
+									returnTo={chatId ? `/c/${chatId}` : null}
+									onRetry={() => regenerateResponse(message)}
 								/>
 							{/if}
 
