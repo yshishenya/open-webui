@@ -166,7 +166,8 @@
 		(balance?.balance_topup_kopeks ?? 0) + (balance?.balance_included_kopeks ?? 0);
 	$: currency = balance?.currency ?? 'RUB';
 	$: freeAvailable =
-		hasFreeTextQuota(freeInfo) && ($models?.some((model) => model.info?.meta?.lead_magnet) ?? false);
+		hasFreeTextQuota(freeInfo) &&
+		($models?.some((model) => model.info?.meta?.lead_magnet) ?? false);
 	$: isLowBalance =
 		balance !== null &&
 		!hasError &&
@@ -216,7 +217,8 @@
 				title={amountLabel}
 			>
 				{amountLabel}
-				{#if freeAvailable}<span class="ml-1 text-xs text-emerald-700 dark:text-emerald-300"
+				{#if freeAvailable}<span
+						class="ml-1 hidden text-xs text-emerald-700 sm:inline dark:text-emerald-300"
 						>{$i18n.t('Free')}</span
 					>{/if}
 				{#if refreshing}

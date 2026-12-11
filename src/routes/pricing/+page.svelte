@@ -22,13 +22,20 @@
 	} from '$lib/apis/billing';
 	import type { PricingEstimatorConfig } from '$lib/components/pricing/Estimator.svelte';
 	import type { FaqItem } from '$lib/components/pricing/FaqAccordion.svelte';
+	import {
+		snapshotLeadMagnetConfig,
+		snapshotPricingConfig,
+		snapshotRateCard
+	} from '$lib/utils/airis/public_pricing_snapshot';
 
 	const estimatorConfig = pricingEstimatorConfig as PricingEstimatorConfig;
 
-	let rateCard: PublicRateCardResponse | null = null;
-	let leadMagnetConfig: PublicLeadMagnetConfig | null = null;
-	let pricingConfig: PublicPricingConfig | null = null;
-	let loadingRates = true;
+	// Start from the build-time snapshot so the prerendered HTML carries real rates,
+	// top-up amounts and free limits; live data replaces it after mount.
+	let rateCard: PublicRateCardResponse | null = snapshotRateCard();
+	let leadMagnetConfig: PublicLeadMagnetConfig | null = snapshotLeadMagnetConfig();
+	let pricingConfig: PublicPricingConfig | null = snapshotPricingConfig();
+	let loadingRates = false;
 	let ratesError: string | null = null;
 
 	const formatNumber = (value: number): string => {
@@ -128,7 +135,6 @@
 	};
 
 	onMount(async () => {
-		loadingRates = true;
 		ratesError = null;
 		try {
 			const [rateCardResult, leadMagnetResult, pricingConfigResult] = await Promise.all([
@@ -136,15 +142,18 @@
 				getPublicLeadMagnetConfig(),
 				getPublicPricingConfig()
 			]);
-			rateCard = rateCardResult;
-			leadMagnetConfig = leadMagnetResult;
-			pricingConfig = pricingConfigResult;
-			if (!rateCardResult) {
+			// A failed request keeps the snapshot instead of blanking the page.
+			rateCard = rateCardResult ?? rateCard;
+			leadMagnetConfig = leadMagnetResult ?? leadMagnetConfig;
+			pricingConfig = pricingConfigResult ?? pricingConfig;
+			if (!rateCard) {
 				ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
 			}
 		} catch (error) {
 			console.error('Failed to load pricing data:', error);
-			ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
+			if (!rateCard) {
+				ratesError = 'Ставки временно недоступны. Попробуйте обновить страницу.';
+			}
 		} finally {
 			loadingRates = false;
 		}

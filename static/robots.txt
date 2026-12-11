@@ -1,6 +1,7 @@
 User-agent: *
 Disallow: /
 Allow: /welcome
+Allow: /guide
 Allow: /features
 Allow: /pricing
 Allow: /prices
@@ -12,5 +13,6 @@ Allow: /documents
 Allow: /documents/
 Allow: /landing/
 Allow: /static/
+Allow: /_app/
 
 Sitemap: https://chat.airis.you/sitemap.xml
