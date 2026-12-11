@@ -85,9 +85,7 @@
 	type Translate = (key: string, values?: Record<string, string | null>) => string;
 
 	const withResetDate = (t: Translate, text: string, resetAt: number | null): string =>
-		resetAt
-			? `${text} ${t('Free limit renews {{time}}.', { time: formatDateTime(resetAt) })}`
-			: text;
+		resetAt ? `${text} ${t('Free limit renews {{time}}.', { time: formatDate(resetAt) })}` : text;
 
 	const buildPaywallText = (t: Translate, choice: PaywallChoice | null): string => {
 		if (!choice) return '';
@@ -173,6 +171,10 @@
 			minute: '2-digit'
 		});
 	};
+
+	// The free limit renews on a day, the exact minute would only add noise.
+	const formatDate = (timestamp: number, locale: string = getI18nLocale($i18n)): string =>
+		new Date(timestamp * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'long' });
 
 	const handleNavigate = async (href: string): Promise<void> => {
 		open = false;
