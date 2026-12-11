@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { browser } from '$app/environment';
+	import { readInjectedPublicPrices } from '$lib/utils/airis/public_prices_payload';
 	import { PublicPageLayout } from '$lib/components/landing';
 	import SectionHeader from '$lib/components/landing/SectionHeader.svelte';
 	import Estimator from '$lib/components/pricing/Estimator.svelte';
@@ -25,10 +27,13 @@
 
 	const estimatorConfig = pricingEstimatorConfig as PricingEstimatorConfig;
 
-	let rateCard: PublicRateCardResponse | null = null;
-	let leadMagnetConfig: PublicLeadMagnetConfig | null = null;
-	let pricingConfig: PublicPricingConfig | null = null;
-	let loadingRates = true;
+	// The server puts current prices (from the DB) into the page HTML; use them right away.
+	const injectedPrices = browser ? readInjectedPublicPrices() : null;
+
+	let rateCard: PublicRateCardResponse | null = injectedPrices?.rate_card ?? null;
+	let leadMagnetConfig: PublicLeadMagnetConfig | null = injectedPrices?.lead_magnet ?? null;
+	let pricingConfig: PublicPricingConfig | null = injectedPrices?.pricing_config ?? null;
+	let loadingRates = !injectedPrices;
 	let ratesError: string | null = null;
 
 	const formatNumber = (value: number): string => {
@@ -128,7 +133,7 @@
 	};
 
 	onMount(async () => {
-		loadingRates = true;
+		if (!injectedPrices) loadingRates = true;
 		ratesError = null;
 		try {
 			const [rateCardResult, leadMagnetResult, pricingConfigResult] = await Promise.all([
@@ -300,7 +305,9 @@
 						</a>
 					</div>
 					<div class="space-y-2">
-						{#if hasTopupAmounts}
+						{#if !browser}
+							<div data-airis-slot="topups"></div>
+						{:else if hasTopupAmounts}
 							<TopUpAmountsInline amountsRub={topupAmounts} variant="inline" trackId="hero" />
 						{:else if !loadingRates}
 							<div class="text-xs text-gray-500">Суммы пополнения временно недоступны.</div>
@@ -378,7 +385,9 @@
 				title="Бесплатный старт"
 				subtitle={`Можно начать бесплатно без карты. Лимиты обновляются каждые ${cycleDays} дней.`}
 			/>
-			{#if freeLimitItems.length}
+			{#if !browser}
+				<div data-airis-slot="free-limits"></div>
+			{:else if freeLimitItems.length}
 				<div class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm text-gray-700">
 					{#each freeLimitItems as item}
 						<div class="rounded-xl border border-gray-200/70 bg-gray-50 px-4 py-3">
@@ -415,15 +424,19 @@
 				subtitle="Сравните доступные модели и выберите ту, которая подходит вашей задаче. Каталог и ставки могут обновляться."
 			/>
 			<div class="mt-8">
-				<RatesTable
-					models={rateCard?.models ?? []}
-					currency={rateCard?.currency ?? 'RUB'}
-					updatedAt={rateCard?.updated_at ?? null}
-					{popularModelIds}
-					defaultView="popular"
-					loading={loadingRates}
-					error={ratesError}
-				/>
+				{#if !browser}
+					<div data-airis-slot="rates"></div>
+				{:else}
+					<RatesTable
+						models={rateCard?.models ?? []}
+						currency={rateCard?.currency ?? 'RUB'}
+						updatedAt={rateCard?.updated_at ?? null}
+						{popularModelIds}
+						defaultView="popular"
+						loading={loadingRates}
+						error={ratesError}
+					/>
+				{/if}
 			</div>
 		</div>
 	</section>

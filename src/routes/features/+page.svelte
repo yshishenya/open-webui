@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { browser } from '$app/environment';
+	import { readInjectedPublicPrices } from '$lib/utils/airis/public_prices_payload';
 	import { user } from '$lib/stores';
 	import { getPublicRateCards } from '$lib/apis/billing';
 	import type { PublicRateCardResponse } from '$lib/apis/billing';
@@ -34,8 +36,11 @@
 		'stt_transcribe'
 	];
 
-	let rateCard: PublicRateCardResponse | null = null;
-	let loadingModels = true;
+	// The server puts current prices/models (from the DB) into the page HTML; use them right away.
+	const injectedPrices = browser ? readInjectedPublicPrices() : null;
+
+	let rateCard: PublicRateCardResponse | null = injectedPrices?.rate_card ?? null;
+	let loadingModels = !injectedPrices;
 	let modelsError = false;
 	let selectedFilter: TaskFilter = 'all';
 
@@ -240,7 +245,9 @@
 					<p>Платите по тарифу выбранной модели и объёму запроса.</p>
 				</div>
 			</div>
-			{#if loadingModels}
+			{#if !browser}
+				<div data-airis-slot="models"></div>
+			{:else if loadingModels}
 				<p class="mt-6 text-sm text-[var(--airis-muted)]">Загружаем список доступных моделей…</p>
 			{:else if modelsError}
 				<p class="mt-6 text-sm text-[var(--airis-muted)]">
