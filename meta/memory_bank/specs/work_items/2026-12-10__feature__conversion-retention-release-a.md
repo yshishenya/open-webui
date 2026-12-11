@@ -29,7 +29,10 @@
       только при согласии, без текста запроса, ответа и ошибок.
 - [ ] Серверные события «запрос принят / поставлен в обработку / ответ начат / показан клиенту». `first_prompt_submitted`
       по-прежнему отправляет клиент (`Chat.svelte`) и срабатывает также для запросов, которые затем блокируются по балансу.
-- [ ] Сверка Метрики с ledger одним отчётом (payment_confirmed / wallet_credited / цель Метрики).
+- [x] Сверка Метрики с ledger одним отчётом: `GET /api/v1/analytics/revenue-reconciliation?start&end` (только админ, `no-store`).
+      Деньги берутся только из ledger. По каждой проводке: `recorded` / `missing` / `no_identity` / `no_consent` / `before_cutoff`,
+      затем состояние доставки в Метрику, первая оплата, события без проводки (`events_without_ledger`), флаг `consistent`.
+      Только агрегаты, без идентификаторов. Интерфейса в админке нет, только API.
 - [ ] Маркировка бесплатной модели (два ID под названием GPT 6 Luna).
 - [ ] Восстановление ответа после разрыва соединения без дубля `first_response_received`.
 
@@ -46,6 +49,7 @@
   - `utils/airis/analytics_chat.py` (новый): `record_response_completed`, `record_chat_failure`, `classify_failure`.
   - `models/task_success.py`: хук после `insert_success` в `record_success` и в `reconcile_success`.
   - `main.py`: хук в блоке `finally` обработки ошибок чата.
+  - `utils/airis/analytics_reconciliation.py` (новый) и маршрут в `routers/airis_analytics_reports.py` (+17 строк, fork-owned).
 - Frontend: N/A на этом шаге.
 - Config/Env: N/A.
 - Data model / migrations: N/A (`airis_analytics_delivery.state` это `Text` без CHECK).
@@ -76,10 +80,18 @@ Compose на хосте AIris не использовался: `container_name: 
 - До правок: `test_analytics_core.py` + `test_analytics_payments.py` = 29 passed.
 - Связанные наборы (аналитика, отчёты воронки, task_success, task_error_payload, onboarding, chat_dispatch_replay,
   chat_sparse_save, data_retention): 207 passed, 2 skipped.
-- Новые: 2 теста в `test_analytics_core.py`, 15 в `test_analytics_chat_outcomes.py`.
+- Новые: 2 теста в `test_analytics_core.py`, 15 в `test_analytics_chat_outcomes.py`, 7 в `test_analytics_reconciliation.py`.
+- Связанные наборы после сверки: 114 passed, 1 skipped (аналитика, платежи, исходы, сверка, отчёты воронки, task_success).
+- Мутации сверки (7): тестовые платежи как деньги, игнор согласия, игнор «сирот», окно первой оплаты, один чанк, игнор cutoff,
+  «пропуск не дефект». Первый прогон не ловил последнюю: добавлены изолированные тесты на единичный пропуск.
 - Мутационная проверка: снятие хука в `record_success`, не-идемпотентный ключ, утечка текста ошибки в свойства и снятие
   предпроверки без блокировки: каждая мутация роняет хотя бы один тест.
 - `black --check` чист для моих файлов. `ruff` в образе отсутствует, не запускался.
+- Прод, только чтение (SQL, без запуска кода ветки: импорт `open_webui` на проде может запустить миграции).
+  25 настоящих зачислений (8 200 ₽); у 15 из них пользователь с согласием, у 10 нет аналитической идентичности.
+  Из 15: 4 записаны, 11 до запуска аналитики (`AIRIS_ANALYTICS_ENABLED_AT` = 2026-10-01 19:08 UTC), пропущенных 0.
+  Метрика по 4 `payment_confirmed`: 2 доставлены, 1 `unmatched` (Метрика не связала), 1 без `client_id`;
+  `first_payment_confirmed` без `client_id`. Вывод: событийная сторона исправна, потери только в Метрике.
 - Хук в `main.py` юнит-тестом не покрыт (огромный обработчик): проверена только компиляция. Нужна проверка на стенде:
   тестовый пользователь без баланса -> одно событие `request_blocked` в PostHog.
 - Полный backend набор и frontend проверки не выполнялись.
