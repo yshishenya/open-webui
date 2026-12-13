@@ -4616,6 +4616,9 @@ async def non_streaming_chat_response_handler(response: Response | dict, ctx: di
                             },
                         }
                     )
+                    from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                    await safely_record_chat_milestone(user.id, metadata, 'response_shown')
 
                     # Save message in the database
                     usage = normalize_usage(response_data.get('usage', {}) or {})
@@ -7083,6 +7086,10 @@ async def streaming_chat_response_handler(
                         'data': data,
                     }
                 )
+                if not success_stream.failed and current_output:
+                    from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                    await safely_record_chat_milestone(user.id, metadata, 'response_shown')
 
                 ctx['assistant_message'] = {
                     'content': (
@@ -7174,6 +7181,7 @@ async def streaming_chat_response_handler(
             success_message = {}
             audit_enabled = bool(getattr(request.state, 'audit_request_id', None))
             current_usage = None
+            response_shown = False
             try:
                 message = {}
                 outlet_task = None
@@ -7241,6 +7249,15 @@ async def streaming_chat_response_handler(
                                 ctx['assistant_message'] = message
                                 # Start before yielding [DONE], which may trigger a disconnect.
                                 outlet_task = asyncio.create_task(outlet_filter_handler(ctx))
+                        if (
+                            not response_shown
+                            and not success_stream.failed
+                            and (success_message.get('content') or success_message.get('output'))
+                        ):
+                            from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                            await safely_record_chat_milestone(user.id, metadata, 'response_shown')
+                            response_shown = True
                         yield data
 
                 success_stream.capture(b'', success_message, update_assistant_message_from_stream, final=True)

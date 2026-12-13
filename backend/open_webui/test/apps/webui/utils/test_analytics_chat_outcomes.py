@@ -108,6 +108,39 @@ def test_first_server_response_is_recorded_once_and_content_free(run_case):
     run_case(case)
 
 
+def test_server_chat_milestones_are_content_free_and_idempotent(run_case):
+    async def case(factory):
+        await grant()
+        metadata = {**FOREGROUND, 'user_message': {'content': 'private prompt'}}
+        names = ['request_accepted', 'request_queued', 'response_started', 'response_shown']
+        for name in names:
+            assert await chat_outcomes.record_chat_milestone(USER.id, metadata, name)
+            assert not await chat_outcomes.record_chat_milestone(USER.id, metadata, name)
+        recorded = await events(factory)
+        milestones = [event for event in recorded if event.event_name in names]
+        assert {event.event_name for event in milestones} == set(names)
+        assert len(milestones) == len(names)
+        assert all(event.properties == {'origin': 'server'} for event in milestones)
+        assert 'private prompt' not in repr(milestones)
+
+    run_case(case)
+
+
+def test_server_chat_milestones_require_foreground_consent_and_known_name(run_case):
+    async def case(factory):
+        assert not await chat_outcomes.record_chat_milestone(USER.id, FOREGROUND, 'request_accepted')
+        await grant('denied')
+        assert not await chat_outcomes.record_chat_milestone(USER.id, FOREGROUND, 'request_accepted')
+        await grant('granted')
+        assert not await chat_outcomes.record_chat_milestone(
+            USER.id, {**FOREGROUND, 'internal': True}, 'request_accepted'
+        )
+        assert not await chat_outcomes.record_chat_milestone(USER.id, FOREGROUND, 'unknown')
+        assert await events(factory) == []
+
+    run_case(case)
+
+
 def test_later_replies_and_unconsented_users_never_take_the_identity_lock(run_case, monkeypatch):
     calls: list[str] = []
     real = core.record_account_event
