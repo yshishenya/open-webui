@@ -77,4 +77,4 @@ Executed in the existing local test image:
 - [x] SDD spec activated and completed.
 - [x] Tests pass.
 - [x] Branch update moved to Done.
-- [ ] Commit pushed to `origin/codex/feature/server-funnel-events-20261213`.
+- [x] Commit pushed to `origin/codex/feature/server-funnel-events-20261213`.
