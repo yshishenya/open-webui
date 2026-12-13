@@ -1781,6 +1781,7 @@ async def _chat_completion(  # noqa: C901
                     from open_webui.utils.agents.runner import run as run_agent
                     from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
 
+                    await safely_record_chat_milestone(user.id, metadata, 'request_accepted')
                     await safely_record_chat_milestone(user.id, metadata, 'response_started')
                     response = await run_agent(request, form_data, user, metadata, model)
                     if tasks and TASKS.TITLE_GENERATION in tasks:
