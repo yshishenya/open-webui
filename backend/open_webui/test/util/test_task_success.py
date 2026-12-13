@@ -381,6 +381,57 @@ async def test_real_stream_handlers_use_common_completion_boundary(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('has_output', [True, False])
+async def test_stream_handler_records_response_shown_only_with_output(
+    monkeypatch: pytest.MonkeyPatch, has_output: bool
+) -> None:
+    from open_webui.utils import middleware
+    from open_webui.utils.airis import analytics_chat
+
+    for name in [
+        'get_system_oauth_token',
+        'get_filter_functions',
+        'outlet_filter_handler',
+        'background_tasks_handler',
+        'publish_chat_finished_event',
+    ]:
+        monkeypatch.setattr(middleware, name, AsyncMock(return_value=[] if name == 'get_filter_functions' else None))
+    monkeypatch.setattr(middleware.Config, 'get', AsyncMock(return_value=False))
+    monkeypatch.setattr(middleware, 'ENABLE_API_OUTLET_FILTERS', False)
+    monkeypatch.setattr(middleware, 'ENABLE_FUNCTIONS', False)
+    monkeypatch.setattr(middleware, 'record_success', AsyncMock())
+    milestone = AsyncMock()
+    monkeypatch.setattr(analytics_chat, 'safely_record_chat_milestone', milestone)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        if has_output:
+            yield b'data: {"choices":[{"delta":{"content":"visible result"}}]}\n\n'
+        yield b'data: [DONE]\n\n'
+
+    ctx = {
+        'request': SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(MODELS={}, redis=None)), state=SimpleNamespace()
+        ),
+        'form_data': {'model': 'test', 'messages': []},
+        'user': SimpleNamespace(id='owner', role='user'),
+        'model': {'id': 'test'},
+        'metadata': {'airis_operation_id': 'op', 'chat_id': 'temporary:1', 'message_id': 'message'},
+        'events': [],
+        'event_emitter': AsyncMock(),
+        'event_caller': None,
+    }
+    response = await middleware.streaming_chat_response_handler(
+        StreamingResponse(chunks(), media_type='text/event-stream'), ctx
+    )
+    if response is not None:
+        async for _ in response.body_iterator:
+            pass
+
+    shown = [call for call in milestone.await_args_list if call.args[2] == 'response_shown']
+    assert bool(shown) is has_output
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'with_emitter,error,output_only',
     [(False, False, False), (True, False, False), (False, True, False), (True, True, False), (True, False, True)],

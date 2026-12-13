@@ -62,7 +62,7 @@
 
 Executed in the existing local test image:
 
-- `80 passed, 1 skipped` for analytics chat outcomes, funnel reports and task-success regressions.
+- `82 passed, 1 skipped` for analytics chat outcomes, funnel reports and task-success regressions, including handler-level `response_shown` coverage.
 - `python -m compileall` passed for all changed Python modules.
 - `black --check --line-length 120 -S` passed for fork-owned changed modules and tests.
 - `main.py` and `utils/middleware.py` retain unrelated pre-existing formatting differences, so they were not reformatted.
