@@ -16,6 +16,6 @@
   - Owner: Codex
   - Branch: `codex/docs/airis-final-acceptance-20261213`
   - Done: 2026-12-13
-  - Summary: Ran the read-only live check, confirmed the foreign expanded campaign and internal health, removed temporary prepared-static assets, and corrected the documented Vite heap failure.
-  - Tests: SELECT-only database check and container health check. No writes, sends, consent changes, payment actions, or production restarts.
+  - Summary: Ran the read-only live check, confirmed the foreign expanded campaign and internal health, removed temporary prepared-static assets, corrected the documented Vite heap failure, and recorded the unavailable registry tag for a disposable exact-source run.
+  - Tests: SELECT-only database check and container health check. A read-only `docker pull` returned `manifest unknown`. No writes, sends, consent changes, payment actions, or production restarts.
   - Risks: Exact-source candidate image remains unbuilt because Docker memory and the 2048 MiB Vite heap were insufficient. Existing source/image evidence and external A/B gates remain separately bounded.
