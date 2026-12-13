@@ -69,6 +69,13 @@ ledger. Возврат — отдельно проверенный через AP
 что это уведомление включено в кабинете YooKassa. Пропущенный самим провайдером
 webhook требует отдельной сверки; обработчик не доказывает подписку в кабинете.
 
+Foreground chat milestones are recorded server-side as `request_accepted`,
+`request_queued`, `response_started` and `response_shown`. They contain only the
+fixed origin marker and use the operation id for idempotency. They require the
+current analytics consent and do not include prompt, response, address, token or
+payment data. A milestone is an observed server fact and does not prove delivery,
+Inbox placement, usefulness or payment.
+
 ## Метрика и PostHog
 
 Метрика используется для источников/рекламы/целей. Сервер отправляет реальные

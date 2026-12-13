@@ -21,6 +21,14 @@ log = logging.getLogger(__name__)
 
 ANALYTICS_TIMEOUT_SECONDS = 3
 FIRST_RESPONSE = 'first_response_received'
+CHAT_MILESTONES = frozenset(
+    {
+        'request_accepted',
+        'request_queued',
+        'response_started',
+        'response_shown',
+    }
+)
 Property = str | int | bool
 
 
@@ -81,6 +89,30 @@ async def record_chat_failure(
     )
 
 
+async def record_chat_milestone(
+    user_id: str,
+    metadata: dict[str, object],
+    event_name: str,
+    occurred_at: int | None = None,
+) -> bool:
+    """Record one content-free server milestone for a foreground operation."""
+    from open_webui.utils.airis.analytics import enabled_at, record_account_event
+    from open_webui.utils.airis.task_success import foreground
+
+    if event_name not in CHAT_MILESTONES or enabled_at() <= 0 or not foreground(metadata):
+        return False
+    operation_id = metadata.get('airis_operation_id')
+    if not isinstance(operation_id, str) or not operation_id:
+        return False
+    return await record_account_event(
+        user_id,
+        event_name,
+        f'{event_name}:{operation_id}',
+        {'origin': 'server'},
+        occurred_at=occurred_at or int(time.time()),
+    )
+
+
 async def _guarded(outcome: Awaitable[bool], what: str) -> None:
     try:
         await asyncio.wait_for(outcome, ANALYTICS_TIMEOUT_SECONDS)
@@ -99,3 +131,11 @@ async def safely_record_chat_failure(
     connection_closed: bool = False,
 ) -> None:
     await _guarded(record_chat_failure(user_id, metadata, ws_error, connection_closed), 'failure')
+
+
+async def safely_record_chat_milestone(
+    user_id: str,
+    metadata: dict[str, object],
+    event_name: str,
+) -> None:
+    await _guarded(record_chat_milestone(user_id, metadata, event_name), event_name)

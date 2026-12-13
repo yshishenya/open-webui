@@ -1643,6 +1643,10 @@ async def _chat_completion(  # noqa: C901
 
                         # A reply in this chat is still running: it takes this message at its next step.
                         if await queue_user_message(request, chat_id, user, user_message, parent_id):
+                            from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                            await safely_record_chat_milestone(user.id, metadata, 'request_accepted')
+                            await safely_record_chat_milestone(user.id, metadata, 'request_queued')
                             if user_message.get('parentId') != parent_id:
                                 event_emitter = await get_event_emitter(
                                     {**metadata, 'message_id': user_message['id']}, update_db=False
@@ -1775,7 +1779,10 @@ async def _chat_completion(  # noqa: C901
                     )
                 if model.get('agent'):
                     from open_webui.utils.agents.runner import run as run_agent
+                    from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
 
+                    await safely_record_chat_milestone(user.id, metadata, 'request_accepted')
+                    await safely_record_chat_milestone(user.id, metadata, 'response_started')
                     response = await run_agent(request, form_data, user, metadata, model)
                     if tasks and TASKS.TITLE_GENERATION in tasks:
                         title_tasks = {TASKS.TITLE_GENERATION: tasks[TASKS.TITLE_GENERATION]}
@@ -1793,6 +1800,9 @@ async def _chat_completion(  # noqa: C901
                 form_data, metadata, events, paused = await process_chat_payload(
                     request, form_data, user, metadata, model
                 )
+                from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                await safely_record_chat_milestone(user.id, metadata, 'request_accepted')
                 if paused:
                     return {'status': True, 'chat_id': metadata.get('chat_id'), 'paused': True}
                 # Titled after routing, on the model the router picked.
@@ -1810,6 +1820,9 @@ async def _chat_completion(  # noqa: C901
 
                     asyncio.create_task(run_router_title_generation())
 
+                from open_webui.utils.airis.analytics_chat import safely_record_chat_milestone
+
+                await safely_record_chat_milestone(user.id, metadata, 'response_started')
                 response = await chat_completion_handler(request, form_data, user)
 
                 if isinstance(response, Response) and response.status_code >= 400:
