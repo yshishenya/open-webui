@@ -19,6 +19,7 @@ Allow: /documents
 Allow: /documents/
 Allow: /landing/
 Allow: /static/
+Allow: /llms.txt
 Allow: /_app/
 Allow: /api/v1/billing/public/
 
