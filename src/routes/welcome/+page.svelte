@@ -34,6 +34,43 @@
 	let redirectUrl = '/';
 	let shouldAutoRedirect = false;
 
+	const welcomeJsonLd = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'Organization',
+				'@id': 'https://chat.airis.you/#organization',
+				name: 'Airis',
+				url: 'https://chat.airis.you/welcome',
+				logo: 'https://chat.airis.you/static/favicon.svg',
+				email: 'support@airis.you'
+			},
+			{
+				'@type': 'WebSite',
+				'@id': 'https://chat.airis.you/#website',
+				name: 'Airis',
+				url: 'https://chat.airis.you/welcome',
+				inLanguage: 'ru-RU',
+				publisher: { '@id': 'https://chat.airis.you/#organization' }
+			},
+			{
+				'@type': 'WebPage',
+				'@id': 'https://chat.airis.you/welcome#webpage',
+				url: 'https://chat.airis.you/welcome',
+				name: 'AI-модели без VPN — в одном чате | Airis',
+				description:
+					'GPT, Claude, Gemini и другие доступные AI-модели в Airis. Работайте без VPN, начинайте бесплатно и пополняйте баланс в рублях без обязательной подписки.',
+				inLanguage: 'ru-RU',
+				author: { '@id': 'https://chat.airis.you/#organization' },
+				dateModified: '2026-12-20',
+				isPartOf: { '@id': 'https://chat.airis.you/#website' },
+				about: { '@id': 'https://chat.airis.you/#organization' }
+			}
+		]
+	};
+	const welcomeJsonLdJson = JSON.stringify(welcomeJsonLd).replace(/</g, '\\u003c');
+	const welcomeJsonLdTag = `<script type="application/ld+json">${welcomeJsonLdJson}</` + 'script>';
+
 	const loadPublicLandingConfig = async (): Promise<void> => {
 		[leadMagnetConfig, rateCard] = await Promise.all([
 			getPublicLeadMagnetConfig(),
@@ -100,6 +137,8 @@
 		name="description"
 		content="GPT, Claude, Gemini и другие доступные AI-модели в Airis. Работайте без VPN, начинайте бесплатно и пополняйте баланс в рублях без обязательной подписки."
 	/>
+	<meta name="author" content="Команда Airis" />
+	<link rel="author" href="https://chat.airis.you/about" />
 	<link rel="canonical" href="https://chat.airis.you/welcome" />
 	<meta property="og:title" content="AI-модели без VPN — в одном чате | Airis" />
 	<meta
@@ -110,7 +149,19 @@
 	<meta property="og:url" content="https://chat.airis.you/welcome" />
 	<meta property="og:site_name" content="Airis" />
 	<meta property="og:locale" content="ru_RU" />
-	<meta name="twitter:card" content="summary" />
+	<meta property="og:image" content="https://chat.airis.you/landing/airis-hero@2x.png" />
+	<meta property="og:image:width" content="2400" />
+	<meta property="og:image:height" content="1395" />
+	<meta property="og:image:alt" content="Airis — AI-модели в одном чате" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="AI-модели без VPN — в одном чате | Airis" />
+	<meta
+		name="twitter:description"
+		content="GPT, Claude, Gemini и другие доступные AI-модели в Airis. Работайте без VPN и начинайте бесплатно."
+	/>
+	<meta name="twitter:image" content="https://chat.airis.you/landing/airis-hero@2x.png" />
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -- built from our own static page data -->
+	{@html welcomeJsonLdTag}
 </svelte:head>
 
 <div class="min-h-screen bg-[#17112f] text-white font-primary">

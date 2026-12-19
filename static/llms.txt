@@ -1,0 +1,37 @@
+# Airis
+
+Airis — веб-сервис, который объединяет доступные AI-модели (Claude, GPT, Gemini, DeepSeek, Qwen, Grok и другие) в одном чате. Сервис работает в России без VPN; можно выбирать модель, сравнивать ответы, работать с текстом, кодом и файлами, начинать бесплатно и пополнять баланс в рублях без обязательной подписки.
+
+## Основные страницы
+
+- [Главная страница](https://chat.airis.you/welcome): что такое Airis и как начать.
+- [Гайд](https://chat.airis.you/guide): примеры задач (текст, разбор темы, планирование).
+- [Возможности](https://chat.airis.you/features): сценарии для текста, файлов и других задач.
+- [Тарифы](https://chat.airis.you/pricing): актуальные условия оплаты и ставки моделей.
+- [О продукте](https://chat.airis.you/about): описание сервиса и принципов работы.
+- [Поддержка](https://chat.airis.you/contact): связь с командой (`support@airis.you`).
+
+## Страницы по моделям и задачам
+
+- [Claude без VPN](https://chat.airis.you/claude): модели Anthropic в чате Airis, оплата в рублях.
+- [ChatGPT без VPN](https://chat.airis.you/chatgpt): модели OpenAI GPT, оплата российской картой в рублях.
+- [Gemini без VPN](https://chat.airis.you/gemini): модели Google Gemini без аккаунта Google, оплата в рублях.
+- [Все нейросети в одном чате](https://chat.airis.you/neyroseti): агрегатор моделей с единым балансом.
+- [Нейросеть для текстов и документов](https://chat.airis.you/ai-dlya-tekstov): письма, конспекты, правка и разбор документов.
+- [Нейросеть для кода](https://chat.airis.you/ai-dlya-koda): разбор ошибок, объяснение и черновики кода.
+
+## Документы и правовая информация
+
+- [Документы](https://chat.airis.you/documents): все справочные и юридические материалы.
+- [Политика конфиденциальности](https://chat.airis.you/privacy): обработка и защита данных.
+- [Оферта](https://chat.airis.you/terms): условия использования сервиса.
+- [Правила допустимого использования](https://chat.airis.you/documents/acceptable-use)
+- [Согласие на обработку данных](https://chat.airis.you/documents/consent)
+- [Cookies](https://chat.airis.you/documents/cookies)
+- [DPA](https://chat.airis.you/documents/dpa)
+- [Возвраты](https://chat.airis.you/documents/returns)
+- [Субпроцессоры](https://chat.airis.you/documents/subprocessors)
+
+## Кратко
+
+Доступный каталог моделей, лимиты и стоимость могут меняться и показываются внутри Airis и на странице `/pricing`. Обязательная подписка не требуется.
